@@ -1,0 +1,30 @@
+name: Build MemoPad IPA
+
+on:
+  push:
+    paths:
+      - "memopad/**"
+      - ".github/workflows/build-memopad.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build unsigned IPA
+        working-directory: memopad
+        run: bash build.sh
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload memopad-v1 memopad/MemoPad.ipa --clobber || \
+          gh release create memopad-v1 memopad/MemoPad.ipa \
+            --title "MemoPad IPA" \
+            --notes "Unsigned IPA built by GitHub Actions. Sign and install with LiveContainer / SideStore / SayoSign."
