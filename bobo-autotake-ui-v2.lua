@@ -1,7 +1,9 @@
---[[ Bobo Auto-Take — UI redesign + rare-only filter by cc
+--[[ Bobo Auto-Take — UI redesign + rare filter + base registration by cc
      Original script: github.com/yusufxbenxs/DontstealtheboboAUTOTAKE (Main.lua)
-     Engine is the original, plus a rarity filter (Mythic / God / Secret / Limited).
-     Interface fully rebuilt. Re-execute this file to restart.
+     Changes from upstream: rare-only filter (Mythic / God / Secret / Limited),
+     plot selection replaced by BaseTP-style base registration (nearest plot
+     is auto-detected from the registered position). Interface fully rebuilt.
+     Re-execute this file to restart.
 --]]
 -- Settings & Services Setup
 local getService = function(service)
@@ -19,8 +21,9 @@ local localPlayer = Players.LocalPlayer
 
 -- Global States
 _G.SelectedPlayer = "Auto"
-_G.SelectedPlot = "Plot1"
 _G.SelectedLabubu = "Any (Random)"
+-- _G.BaseCFrame is intentionally NOT reset here: the registered base
+-- position survives re-executing the script within the same session.
 _G.AutoTakeRunning = false
 _G.KeepLabubus = false
 _G.SafeMode = true
@@ -126,11 +129,34 @@ local function executePromptFully(prompt)
     end
 end
 
--- Get Selected Target Plot Folder
+-- Get Target Plot Folder: the plot nearest to the registered base
+-- position (replaces manual plot selection)
 local function getTargetPlotFolder()
+    if not _G.BaseCFrame then return nil end
     local plotsFolder = Workspace:WaitForChild("Map", 5):WaitForChild("Plots", 5)
     if not plotsFolder then return nil end
-    return plotsFolder:FindFirstChild(_G.SelectedPlot) or plotsFolder:FindFirstChild("Plot1")
+
+    local basePos = _G.BaseCFrame.Position
+    local bestPlot, bestDist = nil, math.huge
+
+    for _, plotFolder in ipairs(plotsFolder:GetChildren()) do
+        local slotsFolder = plotFolder:FindFirstChild("Slots")
+        if slotsFolder then
+            for _, slotFolder in ipairs(slotsFolder:GetChildren()) do
+                local targetPart = (slotFolder:FindFirstChild("Pedestal") and slotFolder.Pedestal:FindFirstChild("Top")) or slotFolder:FindFirstChild("PromptAttachment")
+                if targetPart then
+                    local p = targetPart:IsA("Attachment") and targetPart.WorldPosition or targetPart.Position
+                    local d = (p - basePos).Magnitude
+                    if d < bestDist then
+                        bestDist = d
+                        bestPlot = plotFolder
+                    end
+                end
+            end
+        end
+    end
+
+    return bestPlot
 end
 
 -- Rarity detection (added for the rare-only filter):
@@ -645,20 +671,52 @@ playerDD.populate = function()
     end)
 end
 
--- Plot dropdown
-local plotDD = createDropdown(102, "プロット")
-plotDD.value.Text = _G.SelectedPlot
-plotDD.populate = function()
-    local entries = {}
-    for i = 1, 5 do
-        local n = "Plot" .. i
-        table.insert(entries, {value = n, label = n})
-    end
-    buildOptions(plotDD, entries, _G.SelectedPlot, function(picked)
-        _G.SelectedPlot = picked.value
-        plotDD.value.Text = picked.label
-    end)
+-- Base registration card (replaces the Plot dropdown, BaseTP-style)
+local baseCard = makeCard(102, 46)
+makeCaption(baseCard, "基地（戻る場所）")
+local baseVal = makeValue(baseCard)
+baseVal.Size = UDim2.new(1, -140, 0, 20)
+baseVal.Text = _G.BaseCFrame and "登録済み" or "未登録"
+
+local function baseSmallButton(xOffset, text, color, textColor)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 54, 0, 30)
+    b.Position = UDim2.new(1, xOffset, 0, 8)
+    b.BackgroundColor3 = color
+    b.Text = text
+    b.TextColor3 = textColor
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamBold
+    b.BorderSizePixel = 0
+    b.ZIndex = 12
+    b.Parent = baseCard
+    addCorner(b, 8)
+    addPress(b)
+    return b
 end
+
+local backBtn = baseSmallButton(-122, "戻る", C_SURFACE, C_TEXT)
+local regBtn = baseSmallButton(-62, "登録", C_DEEP, C_WHITE)
+
+regBtn.MouseButton1Click:Connect(function()
+    local targetPlr = getTargetPlayer()
+    local hrp = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        _G.BaseCFrame = hrp.CFrame
+        baseVal.Text = "登録済み"
+        showToast("基地を登録したよ")
+    else
+        showToast("キャラクターが見つからなかった")
+    end
+end)
+
+backBtn.MouseButton1Click:Connect(function()
+    if _G.BaseCFrame then
+        safeTeleport(_G.BaseCFrame + Vector3.new(0, 3, 0))
+    else
+        showToast("先に基地を登録してね")
+    end
+end)
 
 -- Labubu dropdown
 -- NPC names in this game are raw numeric IDs, so resolve a readable
@@ -936,6 +994,10 @@ runButton.MouseButton1Click:Connect(function()
         setRunningVisual(false)
         showToast("止めたよ")
     else
+        if not _G.BaseCFrame then
+            showToast("先に基地を登録してね")
+            return
+        end
         startAutoTake()
         setRunningVisual(true)
         showToast("開始したよ")
