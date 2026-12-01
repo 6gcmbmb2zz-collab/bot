@@ -490,16 +490,16 @@ end
 -- Dropdown factory (only one panel open at a time)
 local openPanel = nil
 
-local function buildOptions(dd, items, currentValue, onPick)
+local function buildOptions(dd, entries, currentValue, onPick)
     for _, child in ipairs(dd.panel:GetChildren()) do
         if child:IsA("TextButton") then child:Destroy() end
     end
-    for _, item in ipairs(items) do
-        local selected = (item == currentValue)
+    for _, entry in ipairs(entries) do
+        local selected = (entry.value == currentValue)
         local ob = Instance.new("TextButton")
         ob.Size = UDim2.new(1, 0, 0, 36)
         ob.BackgroundColor3 = selected and C_ACCENT or C_WHITE
-        ob.Text = item
+        ob.Text = entry.label
         ob.TextColor3 = selected and C_WHITE or C_TEXT
         ob.TextSize = 13
         ob.Font = Enum.Font.GothamBold
@@ -510,7 +510,7 @@ local function buildOptions(dd, items, currentValue, onPick)
         addCorner(ob, 8)
         addPress(ob)
         ob.MouseButton1Click:Connect(function()
-            onPick(item)
+            onPick(entry)
             dd.panel.Visible = false
             if openPanel == dd.panel then openPanel = nil end
         end)
@@ -588,16 +588,16 @@ end
 local playerDD = createDropdown(50, "プレイヤー")
 playerDD.value.Text = _G.SelectedPlayer
 playerDD.populate = function()
-    local items = {"Auto"}
+    local entries = {{value = "Auto", label = "Auto"}}
     local names = {}
     for _, plr in ipairs(Players:GetPlayers()) do
         table.insert(names, plr.DisplayName .. " (@" .. plr.Name .. ")")
     end
     table.sort(names)
-    for _, n in ipairs(names) do table.insert(items, n) end
-    buildOptions(playerDD, items, _G.SelectedPlayer, function(picked)
-        _G.SelectedPlayer = picked
-        playerDD.value.Text = picked
+    for _, n in ipairs(names) do table.insert(entries, {value = n, label = n}) end
+    buildOptions(playerDD, entries, _G.SelectedPlayer, function(picked)
+        _G.SelectedPlayer = picked.value
+        playerDD.value.Text = picked.label
     end)
 end
 
@@ -605,30 +605,62 @@ end
 local plotDD = createDropdown(102, "プロット")
 plotDD.value.Text = _G.SelectedPlot
 plotDD.populate = function()
-    local items = {}
-    for i = 1, 5 do table.insert(items, "Plot" .. i) end
-    buildOptions(plotDD, items, _G.SelectedPlot, function(picked)
-        _G.SelectedPlot = picked
-        plotDD.value.Text = picked
+    local entries = {}
+    for i = 1, 5 do
+        local n = "Plot" .. i
+        table.insert(entries, {value = n, label = n})
+    end
+    buildOptions(plotDD, entries, _G.SelectedPlot, function(picked)
+        _G.SelectedPlot = picked.value
+        plotDD.value.Text = picked.label
     end)
 end
 
 -- Labubu dropdown
-local labubuDD = createDropdown(154, "ねらう Labubu")
-labubuDD.value.Text = _G.SelectedLabubu
-labubuDD.populate = function()
-    local items = {"Any (Random)"}
-    local npcFolder = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Zones") and Workspace.Map.Zones:FindFirstChild("Field") and Workspace.Map.Zones.Field:FindFirstChild("NPC")
-    if npcFolder then
-        for _, npc in ipairs(npcFolder:GetChildren()) do
-            if not table.find(items, npc.Name) then
-                table.insert(items, npc.Name)
+-- NPC names in this game are raw numeric IDs, so resolve a readable
+-- label from the NPC's in-game name tag (BillboardGui) or attributes.
+local function getNpcLabel(npc)
+    for _, d in ipairs(npc:GetDescendants()) do
+        if d:IsA("BillboardGui") then
+            for _, t in ipairs(d:GetDescendants()) do
+                if t:IsA("TextLabel") and t.Text ~= "" then
+                    return (t.Text:gsub("<[^>]*>", ""))
+                end
             end
         end
     end
-    buildOptions(labubuDD, items, _G.SelectedLabubu, function(picked)
-        _G.SelectedLabubu = picked
-        labubuDD.value.Text = picked
+    local ok, attrs = pcall(function() return npc:GetAttributes() end)
+    if ok and attrs then
+        local parts = {}
+        for _, key in ipairs({"Rarity", "Tier", "Value", "Price", "Cost"}) do
+            if attrs[key] ~= nil then
+                table.insert(parts, key .. ": " .. tostring(attrs[key]))
+            end
+        end
+        if #parts > 0 then
+            return "ID " .. npc.Name .. "（" .. table.concat(parts, ", ") .. "）"
+        end
+    end
+    return "ID " .. npc.Name
+end
+
+local labubuDD = createDropdown(154, "ねらう Labubu")
+labubuDD.value.Text = _G.SelectedLabubu
+labubuDD.populate = function()
+    local entries = {{value = "Any (Random)", label = "Any (Random)"}}
+    local seen = {["Any (Random)"] = true}
+    local npcFolder = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Zones") and Workspace.Map.Zones:FindFirstChild("Field") and Workspace.Map.Zones.Field:FindFirstChild("NPC")
+    if npcFolder then
+        for _, npc in ipairs(npcFolder:GetChildren()) do
+            if not seen[npc.Name] then
+                seen[npc.Name] = true
+                table.insert(entries, {value = npc.Name, label = getNpcLabel(npc)})
+            end
+        end
+    end
+    buildOptions(labubuDD, entries, _G.SelectedLabubu, function(picked)
+        _G.SelectedLabubu = picked.value
+        labubuDD.value.Text = picked.label
     end)
 end
 
