@@ -1,5 +1,6 @@
-// valorant-presence.js
+// valorant-presence.js v2
 // Discord に「VALORANT をプレイ中」と表示し続ける常駐スクリプト（Swipterm / Node.js 用）
+// 切断時はセッション再開（Resume）で即復帰するので、表示が消えにくい
 // 使い方: node valorant-presence.js
 // 初回だけトークンを聞いて token.txt に保存する（この端末内のみ・外部に送信しない）
 const fs = require("fs");
@@ -28,13 +29,31 @@ async function getToken() {
   return t;
 }
 
-let ws = null, hb = null, seq = null, startedAt = Date.now(), retry = 0, stopped = false;
+let ws = null, hb = null;
+let seq = null, sessionId = null, token = null;
+let startedAt = Date.now(), retry = 0, stopped = false;
 
 function activity() {
   return { name: "VALORANT", type: 0, application_id: APP_ID, timestamps: { start: startedAt } };
 }
 
-function connect(token) {
+function sendIdentify() {
+  startedAt = Date.now();
+  ws.send(JSON.stringify({
+    op: 2,
+    d: {
+      token: token,
+      properties: { $os: "Windows", $browser: "Chrome", $device: "" },
+      presence: { since: null, activities: [activity()], status: STATUS, afk: false }
+    }
+  }));
+}
+
+function sendResume() {
+  ws.send(JSON.stringify({ op: 6, d: { token: token, session_id: sessionId, seq: seq } }));
+}
+
+function connect() {
   ws = new WebSocket("wss://gateway.discord.gg/?v=10&encoding=json");
   ws.onopen = function () { console.log(new Date().toLocaleTimeString(), "gateway connected"); };
   ws.onmessage = function (ev) {
@@ -47,23 +66,18 @@ function connect(token) {
       hb = setInterval(function () {
         try { ws.send(JSON.stringify({ op: 1, d: seq })); } catch (e) {}
       }, interval);
-      startedAt = Date.now();
-      ws.send(JSON.stringify({
-        op: 2,
-        d: {
-          token: token,
-          properties: { $os: "Windows", $browser: "Chrome", $device: "" },
-          presence: { since: null, activities: [activity()], status: STATUS, afk: false }
-        }
-      }));
+      if (sessionId && seq != null) sendResume(); else sendIdentify();
     } else if (m.t === "READY") {
+      sessionId = m.d.session_id;
       retry = 0;
       console.log(new Date().toLocaleTimeString(), "READY — VALORANT をプレイ中と表示しています");
+    } else if (m.t === "RESUMED") {
+      retry = 0;
+      console.log(new Date().toLocaleTimeString(), "セッション再開 — 表示はそのままです");
     } else if (m.op === 7) {
       try { ws.close(); } catch (e) {}
     } else if (m.op === 9) {
-      console.log("セッション無効。トークンを確認してください");
-      stopped = true;
+      if (!m.d) { sessionId = null; seq = null; }
       try { ws.close(); } catch (e) {}
     }
   };
@@ -72,14 +86,14 @@ function connect(token) {
     if (stopped) { console.log("停止しました"); return; }
     if (ev.code === 4004) { console.log("認証失敗（4004）。トークンが違う可能性があります"); return; }
     retry++;
-    const wait = Math.min(30000, 3000 * retry);
+    const wait = Math.min(15000, 1000 * retry);
     console.log(new Date().toLocaleTimeString(), "切断。再接続します " + retry + " 回目（" + (wait / 1000) + "秒後）");
-    setTimeout(function () { connect(token); }, wait);
+    setTimeout(connect, wait);
   };
   ws.onerror = function () { try { ws.close(); } catch (e) {} };
 }
 
 (async function () {
-  const token = await getToken();
-  connect(token);
+  token = await getToken();
+  connect();
 })();
