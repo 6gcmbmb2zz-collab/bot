@@ -1,7 +1,7 @@
---[[ Bobo Auto-Take — UI redesign by cc
+--[[ Bobo Auto-Take — UI redesign + rare-only filter by cc
      Original script: github.com/yusufxbenxs/DontstealtheboboAUTOTAKE (Main.lua)
-     Core logic is the original, byte-identical. Only the interface was rebuilt.
-     NOTE: the in-game reload button was removed; re-execute this file to restart.
+     Engine is the original, plus a rarity filter (Mythic / God / Secret / Limited).
+     Interface fully rebuilt. Re-execute this file to restart.
 --]]
 -- Settings & Services Setup
 local getService = function(service)
@@ -27,6 +27,7 @@ _G.SafeMode = true
 _G.SellCooldown = 50
 _G.TweenSpeed = 350 -- Studs per second
 _G.InteractionMethod = "Auto" -- Modes: "Auto", "Hold E/Q", "Touch"
+_G.RareOnly = true -- When true, "Any (Random)" targets only Mythic / God / Secret / Limited
 
 if _G.AutoTakeThread then
     task.cancel(_G.AutoTakeThread)
@@ -132,6 +133,45 @@ local function getTargetPlotFolder()
     return plotsFolder:FindFirstChild(_G.SelectedPlot) or plotsFolder:FindFirstChild("Plot1")
 end
 
+-- Rarity detection (added for the rare-only filter):
+-- NPC names are numeric IDs, so the tier is read from the NPC's
+-- name-tag text, attributes, and String/Number values inside it.
+local TARGET_TIERS = {
+    {name = "神話級", keys = {"mythic", "神話"}},
+    {name = "秘密", keys = {"secret", "秘密", "シークレット"}},
+    {name = "限定", keys = {"limited", "限定", "リミテッド"}},
+    {name = "神", keys = {"god", "ゴッド"}},
+}
+
+local function getNpcTier(npc)
+    local texts = {}
+    local ok, attrs = pcall(function() return npc:GetAttributes() end)
+    if ok and attrs then
+        for k, v in pairs(attrs) do
+            table.insert(texts, tostring(k) .. "=" .. tostring(v))
+        end
+    end
+    for _, d in ipairs(npc:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Text ~= "" then
+            table.insert(texts, (d.Text:gsub("<[^>]*>", "")))
+        elseif d:IsA("StringValue") or d:IsA("IntValue") or d:IsA("NumberValue") then
+            table.insert(texts, d.Name .. "=" .. tostring(d.Value))
+        end
+    end
+    local hay = string.lower(table.concat(texts, " | "))
+    for _, tier in ipairs(TARGET_TIERS) do
+        for _, key in ipairs(tier.keys) do
+            if string.find(hay, string.lower(key), 1, true) then
+                return tier.name
+            end
+        end
+    end
+    if string.find(hay, "神", 1, true) then
+        return "神"
+    end
+    return nil
+end
+
 -- Initialize Queue & Target Base Slots
 local function initializeQueue()
     table.clear(labubuQueue)
@@ -140,7 +180,11 @@ local function initializeQueue()
     local npcFolder = Workspace:WaitForChild("Map", 5):WaitForChild("Zones", 5):WaitForChild("Field", 5):WaitForChild("NPC", 5)
     if npcFolder then
         for _, npc in ipairs(npcFolder:GetChildren()) do
-            if _G.SelectedLabubu == "Any (Random)" or npc.Name == _G.SelectedLabubu then
+            if _G.SelectedLabubu == "Any (Random)" then
+                if not _G.RareOnly or getNpcTier(npc) ~= nil then
+                    table.insert(labubuQueue, npc)
+                end
+            elseif npc.Name == _G.SelectedLabubu then
                 table.insert(labubuQueue, npc)
             end
         end
@@ -378,7 +422,7 @@ addPress(miniBtn)
 
 -- Main window
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 296, 0, 494)
+mainFrame.Size = UDim2.new(0, 296, 0, 546)
 mainFrame.Position = UDim2.new(0.02, 0, 0.08, 0)
 mainFrame.BackgroundColor3 = C_BG
 mainFrame.BorderSizePixel = 0
@@ -620,28 +664,38 @@ end
 -- NPC names in this game are raw numeric IDs, so resolve a readable
 -- label from the NPC's in-game name tag (BillboardGui) or attributes.
 local function getNpcLabel(npc)
+    local base = nil
     for _, d in ipairs(npc:GetDescendants()) do
         if d:IsA("BillboardGui") then
             for _, t in ipairs(d:GetDescendants()) do
                 if t:IsA("TextLabel") and t.Text ~= "" then
-                    return (t.Text:gsub("<[^>]*>", ""))
+                    base = (t.Text:gsub("<[^>]*>", ""))
+                    break
                 end
             end
         end
+        if base then break end
     end
-    local ok, attrs = pcall(function() return npc:GetAttributes() end)
-    if ok and attrs then
-        local parts = {}
-        for _, key in ipairs({"Rarity", "Tier", "Value", "Price", "Cost"}) do
-            if attrs[key] ~= nil then
-                table.insert(parts, key .. ": " .. tostring(attrs[key]))
+    if not base then
+        local ok, attrs = pcall(function() return npc:GetAttributes() end)
+        if ok and attrs then
+            local parts = {}
+            for _, key in ipairs({"Rarity", "Tier", "Value", "Price", "Cost"}) do
+                if attrs[key] ~= nil then
+                    table.insert(parts, key .. ": " .. tostring(attrs[key]))
+                end
+            end
+            if #parts > 0 then
+                base = "ID " .. npc.Name .. "（" .. table.concat(parts, ", ") .. "）"
             end
         end
-        if #parts > 0 then
-            return "ID " .. npc.Name .. "（" .. table.concat(parts, ", ") .. "）"
-        end
     end
-    return "ID " .. npc.Name
+    if not base then base = "ID " .. npc.Name end
+    local tier = getNpcTier(npc)
+    if tier then
+        return "【" .. tier .. "】" .. base
+    end
+    return base
 end
 
 local labubuDD = createDropdown(154, "ねらう Labubu")
@@ -823,10 +877,15 @@ createToggle(362, "セーフモード", _G.SafeMode, function(state)
     showToast(state and "セーフモード ON：なめらかに移動" or "セーフモード OFF：瞬間移動（速いけど目立つ）")
 end)
 
+createToggle(414, "高レアだけ狙う", _G.RareOnly, function(state)
+    _G.RareOnly = state
+    showToast(state and "高レアだけ：神話級・神・秘密・限定のみ" or "高レアだけ OFF：全部が対象")
+end)
+
 -- Run / Stop button (single toggle)
 local runButton = Instance.new("TextButton")
 runButton.Size = UDim2.new(1, -24, 0, 50)
-runButton.Position = UDim2.new(0, 12, 0, 414)
+runButton.Position = UDim2.new(0, 12, 0, 466)
 runButton.BackgroundColor3 = C_DEEP
 runButton.Text = "スタート"
 runButton.TextColor3 = C_WHITE
@@ -841,7 +900,7 @@ addPress(runButton)
 -- Status line
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(1, -24, 0, 18)
-statusLabel.Position = UDim2.new(0, 12, 0, 470)
+statusLabel.Position = UDim2.new(0, 12, 0, 522)
 statusLabel.BackgroundTransparency = 1
 statusLabel.Text = "状態：待機中"
 statusLabel.TextColor3 = C_MUTED
