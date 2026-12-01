@@ -1,9 +1,9 @@
---[[ Bobo Auto-Take — UI redesign + rare filter + base registration by cc
-     Original script: github.com/yusufxbenxs/DontstealtheboboAUTOTAKE (Main.lua)
+--[[ Bobo Auto-Take — UI redesign + rare filter + base registration + BaseTP by cc
+     Original farm script: github.com/yusufxbenxs/DontstealtheboboAUTOTAKE (Main.lua)
      Changes from upstream: rare-only filter (Mythic / God / Secret / Limited),
-     plot selection replaced by BaseTP-style base registration (nearest plot
-     is auto-detected from the registered position). Interface fully rebuilt.
-     Re-execute this file to restart.
+     plot selection replaced by base registration (nearest plot auto-detected),
+     and the BaseTP mini panel merged in (shares the same registered base).
+     Interface fully rebuilt. Re-execute this file to restart.
 --]]
 -- Settings & Services Setup
 local getService = function(service)
@@ -1006,6 +1006,7 @@ end)
 
 task.spawn(function()
     while screenGui.Parent do
+        baseVal.Text = _G.BaseCFrame and "登録済み" or "未登録"
         if _G.AutoTakeRunning ~= uiRunning then
             local wasRunning = uiRunning
             setRunningVisual(_G.AutoTakeRunning)
@@ -1096,3 +1097,295 @@ minimizeButton.MouseButton1Click:Connect(function()
 end)
 
 closeButton.MouseButton1Click:Connect(killEverything)
+
+-- ============================================================
+-- BaseTP mini panel (merged from BaseTP v3)
+-- Shares the same registered base (_G.BaseCFrame) with the farm:
+-- registering in either place updates both. Its teleport is the
+-- original BaseTP behavior: instant, local player, +3 studs up.
+-- This panel lives in its own ScreenGui, so closing the farm
+-- window does not remove it.
+-- ============================================================
+if guiParent:FindFirstChild("BaseTP") then
+    guiParent.BaseTP:Destroy()
+end
+
+local btpGui = Instance.new("ScreenGui")
+btpGui.Name = "BaseTP"
+btpGui.ResetOnSpawn = false
+btpGui.DisplayOrder = 9
+btpGui.Parent = guiParent
+
+local function btpPress(b, s)
+    b.MouseButton1Down:Connect(function()
+        TweenService:Create(s, TweenInfo.new(0.08), {Scale = 0.92}):Play()
+    end)
+    b.MouseButton1Up:Connect(function()
+        TweenService:Create(s, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+    end)
+    b.MouseLeave:Connect(function()
+        TweenService:Create(s, TweenInfo.new(0.15), {Scale = 1}):Play()
+    end)
+end
+
+local btpFrame = Instance.new("Frame")
+btpFrame.Size = UDim2.new(0, 176, 0, 144)
+btpFrame.Position = UDim2.new(1, -186, 0.35, 0)
+btpFrame.BackgroundColor3 = C_BG
+btpFrame.BorderSizePixel = 0
+btpFrame.ZIndex = 10
+btpFrame.Parent = btpGui
+addCorner(btpFrame, 12)
+local btpStroke = Instance.new("UIStroke")
+btpStroke.Color = C_ACCENT
+btpStroke.Transparency = 0.45
+btpStroke.Thickness = 1
+btpStroke.Parent = btpFrame
+local btpScale = Instance.new("UIScale")
+btpScale.Scale = 0
+btpScale.Parent = btpFrame
+
+local btpHandle = Instance.new("TextButton")
+btpHandle.Size = UDim2.new(0, 124, 0, 26)
+btpHandle.Position = UDim2.new(0, 10, 0, 8)
+btpHandle.Text = "≡  BaseTP"
+btpHandle.Font = Enum.Font.GothamBold
+btpHandle.TextSize = 13
+btpHandle.BackgroundColor3 = C_SURFACE
+btpHandle.TextColor3 = C_TEXT
+btpHandle.BorderSizePixel = 0
+btpHandle.AutoButtonColor = false
+btpHandle.ZIndex = 11
+btpHandle.Parent = btpFrame
+addCorner(btpHandle, 12)
+
+local btpClose = Instance.new("TextButton")
+btpClose.Size = UDim2.new(0, 26, 0, 26)
+btpClose.Position = UDim2.new(0, 140, 0, 8)
+btpClose.Text = "✕"
+btpClose.Font = Enum.Font.GothamBold
+btpClose.TextSize = 13
+btpClose.BackgroundColor3 = C_ACCENT
+btpClose.TextColor3 = C_WHITE
+btpClose.BorderSizePixel = 0
+btpClose.AutoButtonColor = false
+btpClose.ZIndex = 11
+btpClose.Parent = btpFrame
+addCorner(btpClose, 12)
+local btpCloseScale = Instance.new("UIScale")
+btpCloseScale.Parent = btpClose
+btpPress(btpClose, btpCloseScale)
+
+local btpOpen = Instance.new("TextButton")
+btpOpen.Size = UDim2.new(0, 46, 0, 46)
+btpOpen.Position = UDim2.new(1, -56, 0.35, 0)
+btpOpen.Text = "TP"
+btpOpen.Font = Enum.Font.GothamBold
+btpOpen.TextSize = 15
+btpOpen.BackgroundColor3 = C_ACCENT
+btpOpen.TextColor3 = C_WHITE
+btpOpen.BorderSizePixel = 0
+btpOpen.AutoButtonColor = false
+btpOpen.Visible = false
+btpOpen.ZIndex = 10
+btpOpen.Parent = btpGui
+addCircle(btpOpen)
+local btpOpenStroke = Instance.new("UIStroke")
+btpOpenStroke.Color = C_ACCENT
+btpOpenStroke.Transparency = 0.45
+btpOpenStroke.Thickness = 1
+btpOpenStroke.Parent = btpOpen
+local btpOpenScale = Instance.new("UIScale")
+btpOpenScale.Parent = btpOpen
+btpPress(btpOpen, btpOpenScale)
+
+local btpPanelOpen = true
+local function btpSetPanel(open)
+    if open == btpPanelOpen then return end
+    btpPanelOpen = open
+    if open then
+        btpFrame.Visible = true
+        btpOpen.Visible = false
+        TweenService:Create(btpScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+    else
+        btpOpen.Visible = true
+        local tw = TweenService:Create(btpScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = 0})
+        tw:Play()
+        tw.Completed:Connect(function()
+            if not btpPanelOpen then btpFrame.Visible = false end
+        end)
+    end
+end
+
+btpClose.MouseButton1Click:Connect(function() btpSetPanel(false) end)
+btpOpen.MouseButton1Click:Connect(function() btpSetPanel(true) end)
+
+local btpToast = Instance.new("TextLabel")
+btpToast.Size = UDim2.new(0, 260, 0, 38)
+btpToast.AnchorPoint = Vector2.new(0.5, 0)
+btpToast.Position = UDim2.new(0.5, 0, 0, -50)
+btpToast.BackgroundColor3 = C_SURFACE
+btpToast.TextColor3 = C_TEXT
+btpToast.Font = Enum.Font.Gotham
+btpToast.TextSize = 14
+btpToast.BorderSizePixel = 0
+btpToast.Visible = false
+btpToast.ZIndex = 50
+btpToast.Parent = btpGui
+addCorner(btpToast, 12)
+local btpToastStroke = Instance.new("UIStroke")
+btpToastStroke.Color = C_ACCENT
+btpToastStroke.Transparency = 0.45
+btpToastStroke.Thickness = 1
+btpToastStroke.Parent = btpToast
+
+local btpToastToken = 0
+local function btpShowToast(text)
+    btpToastToken = btpToastToken + 1
+    local my = btpToastToken
+    btpToast.Text = text
+    btpToast.Visible = true
+    TweenService:Create(btpToast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(0.5, 0, 0, 14)}):Play()
+    task.delay(1.8, function()
+        if my ~= btpToastToken then return end
+        local tw = TweenService:Create(btpToast, TweenInfo.new(0.25), {Position = UDim2.new(0.5, 0, 0, -50)})
+        tw:Play()
+        tw.Completed:Wait()
+        if my == btpToastToken then btpToast.Visible = false end
+    end)
+end
+
+local btpShaking = false
+local function btpShake()
+    if btpShaking then return end
+    btpShaking = true
+    local origin = btpFrame.Position
+    local steps = {8, -8, 5, -5, 0}
+    task.spawn(function()
+        for _, dx in ipairs(steps) do
+            local tw = TweenService:Create(btpFrame, TweenInfo.new(0.05), {Position = UDim2.new(origin.X.Scale, origin.X.Offset + dx, origin.Y.Scale, origin.Y.Offset)})
+            tw:Play()
+            tw.Completed:Wait()
+        end
+        btpFrame.Position = origin
+        btpShaking = false
+    end)
+end
+
+local function btpMakeBtn(text, y, color, textColor)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 156, 0, 42)
+    b.Position = UDim2.new(0, 10, 0, y)
+    b.Text = text
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 15
+    b.BackgroundColor3 = color
+    b.TextColor3 = textColor
+    b.BorderSizePixel = 0
+    b.ClipsDescendants = true
+    b.AutoButtonColor = false
+    b.ZIndex = 11
+    b.Parent = btpFrame
+    addCorner(b, 12)
+    local s = Instance.new("UIScale")
+    s.Parent = b
+    btpPress(b, s)
+    return b
+end
+
+local function btpRipple(b)
+    local mouse = localPlayer:GetMouse()
+    local rx = mouse.X - b.AbsolutePosition.X
+    local ry = mouse.Y - b.AbsolutePosition.Y
+    if rx < 0 or ry < 0 or rx > b.AbsoluteSize.X or ry > b.AbsoluteSize.Y then
+        rx = b.AbsoluteSize.X / 2
+        ry = b.AbsoluteSize.Y / 2
+    end
+    local r = Instance.new("Frame")
+    r.AnchorPoint = Vector2.new(0.5, 0.5)
+    r.Position = UDim2.new(0, rx, 0, ry)
+    r.Size = UDim2.new(0, 0, 0, 0)
+    r.BackgroundColor3 = C_WHITE
+    r.BackgroundTransparency = 0.45
+    r.BorderSizePixel = 0
+    r.ZIndex = 12
+    r.Parent = b
+    addCircle(r)
+    local d = math.max(b.AbsoluteSize.X, b.AbsoluteSize.Y) * 1.6
+    local tw = TweenService:Create(r, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(0, d, 0, d), BackgroundTransparency = 1})
+    tw:Play()
+    tw.Completed:Connect(function() r:Destroy() end)
+end
+
+local btpSave = btpMakeBtn("1: ベース登録", 42, C_ACCENT, C_WHITE)
+local btpTp = btpMakeBtn("2: ベースに戻る", 92, C_SURFACE, C_TEXT)
+local btpBusy = false
+
+btpSave.MouseButton1Click:Connect(function()
+    btpRipple(btpSave)
+    if btpBusy then return end
+    local hrp = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then
+        btpShake()
+        btpShowToast("キャラが見つからない…")
+        return
+    end
+    btpBusy = true
+    local cf = hrp.CFrame
+    btpSave.Text = "登録中…"
+    task.wait(0.4)
+    _G.BaseCFrame = cf
+    btpSave.Text = "✓ 登録OK!"
+    btpShowToast("ベースを登録したよ ✓")
+    task.wait(0.9)
+    btpSave.Text = "1: ベース登録"
+    btpBusy = false
+end)
+
+btpTp.MouseButton1Click:Connect(function()
+    btpRipple(btpTp)
+    if not _G.BaseCFrame then
+        btpShake()
+        btpShowToast("先に「1: ベース登録」を押してね")
+        return
+    end
+    local hrp = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then
+        btpShake()
+        btpShowToast("キャラが見つからない…")
+        return
+    end
+    hrp.CFrame = _G.BaseCFrame + Vector3.new(0, 3, 0)
+    btpShowToast("ベースに戻ったよ ✓")
+end)
+
+local btpDragging = false
+local btpDragInput, btpDragStart, btpStartPos
+
+btpHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        btpDragging = true
+        btpDragStart = input.Position
+        btpStartPos = btpFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                btpDragging = false
+            end
+        end)
+    end
+end)
+
+btpHandle.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+        btpDragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if btpDragging and input == btpDragInput then
+        local delta = input.Position - btpDragStart
+        btpFrame.Position = UDim2.new(btpStartPos.X.Scale, btpStartPos.X.Offset + delta.X, btpStartPos.Y.Scale, btpStartPos.Y.Offset + delta.Y)
+    end
+end)
+
+TweenService:Create(btpScale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
