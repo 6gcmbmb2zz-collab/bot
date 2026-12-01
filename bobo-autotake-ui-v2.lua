@@ -1218,7 +1218,8 @@ local function btpSetPanel(open)
 end
 
 btpClose.MouseButton1Click:Connect(function() btpSetPanel(false) end)
-btpOpen.MouseButton1Click:Connect(function() btpSetPanel(true) end)
+-- (btpOpen click handler is registered further below, after the
+-- teleport helper exists: single tap opens, double tap goes home)
 
 local btpToast = Instance.new("TextLabel")
 btpToast.Size = UDim2.new(0, 260, 0, 38)
@@ -1342,8 +1343,7 @@ btpSave.MouseButton1Click:Connect(function()
     btpBusy = false
 end)
 
-btpTp.MouseButton1Click:Connect(function()
-    btpRipple(btpTp)
+local function btpTeleportHome()
     if not _G.BaseCFrame then
         btpShake()
         btpShowToast("先に「1: ベース登録」を押してね")
@@ -1357,6 +1357,35 @@ btpTp.MouseButton1Click:Connect(function()
     end
     hrp.CFrame = _G.BaseCFrame + Vector3.new(0, 3, 0)
     btpShowToast("ベースに戻ったよ ✓")
+end
+
+btpTp.MouseButton1Click:Connect(function()
+    btpRipple(btpTp)
+    btpTeleportHome()
+end)
+
+-- Minimized TP button: single tap opens the panel (after a short
+-- wait to tell it apart), double tap teleports straight home.
+local btpLastTap = 0
+btpOpen.MouseButton1Click:Connect(function()
+    local now = tick()
+    if now - btpLastTap < 0.35 then
+        btpLastTap = 0
+        if not _G.BaseCFrame then
+            btpSetPanel(true)
+            btpShowToast("先に「1: ベース登録」を押してね")
+        else
+            btpTeleportHome()
+        end
+    else
+        btpLastTap = now
+        task.delay(0.36, function()
+            if btpLastTap == now then
+                btpLastTap = 0
+                btpSetPanel(true)
+            end
+        end)
+    end
 end)
 
 local btpDragging = false
