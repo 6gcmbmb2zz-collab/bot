@@ -1,1 +1,85 @@
-Ly8gdmFsb3JhbnQtcHJlc2VuY2UuanMKLy8gRGlzY29yZCDjgavjgIxWQUxPUkFOVCDjgpLjg5fjg6zjgqTkuK3jgI3jgajooajnpLrjgZfntprjgZHjgovluLjpp5Djgrnjgq/jg6rjg5fjg4jvvIhTd2lwdGVybSAvIE5vZGUuanMg55So77yJCi8vIOS9v+OBhOaWuTogbm9kZSB2YWxvcmFudC1wcmVzZW5jZS5qcwovLyDliJ3lm57jgaDjgZHjg4jjg7zjgq/jg7PjgpLogZ7jgYTjgaYgdG9rZW4udHh0IOOBq+S/neWtmOOBmeOCi++8iOOBk+OBruerr+acq+WGheOBruOBv+ODu+WklumDqOOBq+mAgeS/oeOBl+OBquOBhO+8iQpjb25zdCBmcyA9IHJlcXVpcmUoImZzIik7CmNvbnN0IHJlYWRsaW5lID0gcmVxdWlyZSgicmVhZGxpbmUiKTsKCmNvbnN0IEFQUF9JRCA9ICI3MDAxMzYwNzk1NjIzNzUyNTgiOwpjb25zdCBUT0tFTl9GSUxFID0gX19kaXJuYW1lICsgIi90b2tlbi50eHQiOwpjb25zdCBTVEFUVVMgPSBwcm9jZXNzLmVudi5TVEFUVVMgfHwgIm9ubGluZSI7CgpmdW5jdGlvbiBhc2socXVlc3Rpb24pIHsKICBjb25zdCBybCA9IHJlYWRsaW5lLmNyZWF0ZUludGVyZmFjZSh7IGlucHV0OiBwcm9jZXNzLnN0ZGluLCBvdXRwdXQ6IHByb2Nlc3Muc3Rkb3V0IH0pOwogIHJldHVybiBuZXcgUHJvbWlzZShmdW5jdGlvbiAocmVzb2x2ZSkgewogICAgcmwucXVlc3Rpb24ocXVlc3Rpb24sIGZ1bmN0aW9uIChhbnMpIHsgcmwuY2xvc2UoKTsgcmVzb2x2ZShhbnMudHJpbSgpKTsgfSk7CiAgfSk7Cn0KCmFzeW5jIGZ1bmN0aW9uIGdldFRva2VuKCkgewogIHRyeSB7CiAgICBjb25zdCB0ID0gZnMucmVhZEZpbGVTeW5jKFRPS0VOX0ZJTEUsICJ1dGY4IikudHJpbSgpOwogICAgaWYgKHQpIHJldHVybiB0OwogIH0gY2F0Y2ggKGUpIHt9CiAgY29uc3QgdCA9IGF3YWl0IGFzaygiRGlzY29yZOODiOODvOOCr+ODs+OCkuWFpeWKmzogIik7CiAgaWYgKCF0KSB7IGNvbnNvbGUubG9nKCLjg4jjg7zjgq/jg7PjgYznqbrjgafjgZnjgILntYLkuobjgZfjgb7jgZkiKTsgcHJvY2Vzcy5leGl0KDEpOyB9CiAgZnMud3JpdGVGaWxlU3luYyhUT0tFTl9GSUxFLCB0LCB7IG1vZGU6IDBvNjAwIH0pOwogIGNvbnNvbGUubG9nKCJ0b2tlbi50eHQg44Gr5L+d5a2Y44GX44G+44GX44GfIik7CiAgcmV0dXJuIHQ7Cn0KCmxldCB3cyA9IG51bGwsIGhiID0gbnVsbCwgc2VxID0gbnVsbCwgc3RhcnRlZEF0ID0gRGF0ZS5ub3coKSwgcmV0cnkgPSAwLCBzdG9wcGVkID0gZmFsc2U7CgpmdW5jdGlvbiBhY3Rpdml0eSgpIHsKICByZXR1cm4geyBuYW1lOiAiVkFMT1JBTlQiLCB0eXBlOiAwLCBhcHBsaWNhdGlvbl9pZDogQVBQX0lELCB0aW1lc3RhbXBzOiB7IHN0YXJ0OiBzdGFydGVkQXQgfSB9Owp9CgpmdW5jdGlvbiBjb25uZWN0KHRva2VuKSB7CiAgd3MgPSBuZXcgV2ViU29ja2V0KCJ3c3M6Ly9nYXRld2F5LmRpc2NvcmQuZ2cvP3Y9MTAmZW5jb2Rpbmc9anNvbiIpOwogIHdzLm9ub3BlbiA9IGZ1bmN0aW9uICgpIHsgY29uc29sZS5sb2cobmV3IERhdGUoKS50b0xvY2FsZVRpbWVTdHJpbmcoKSwgImdhdGV3YXkgY29ubmVjdGVkIik7IH07CiAgd3Mub25tZXNzYWdlID0gZnVuY3Rpb24gKGV2KSB7CiAgICBsZXQgbTsKICAgIHRyeSB7IG0gPSBKU09OLnBhcnNlKGV2LmRhdGEpOyB9IGNhdGNoIChlKSB7IHJldHVybjsgfQogICAgaWYgKG0ucykgc2VxID0gbS5zOwogICAgaWYgKG0ub3AgPT09IDEwKSB7CiAgICAgIGNvbnN0IGludGVydmFsID0gbS5kLmhlYXJ0YmVhdF9pbnRlcnZhbDsKICAgICAgaWYgKGhiKSBjbGVhckludGVydmFsKGhiKTsKICAgICAgaGIgPSBzZXRJbnRlcnZhbChmdW5jdGlvbiAoKSB7CiAgICAgICAgdHJ5IHsgd3Muc2VuZChKU09OLnN0cmluZ2lmeSh7IG9wOiAxLCBkOiBzZXEgfSkpOyB9IGNhdGNoIChlKSB7fQogICAgICB9LCBpbnRlcnZhbCk7CiAgICAgIHN0YXJ0ZWRBdCA9IERhdGUubm93KCk7CiAgICAgIHdzLnNlbmQoSlNPTi5zdHJpbmdpZnkoewogICAgICAgIG9wOiAyLAogICAgICAgIGQ6IHsKICAgICAgICAgIHRva2VuOiB0b2tlbiwKICAgICAgICAgIHByb3BlcnRpZXM6IHsgJG9zOiAiV2luZG93cyIsICRicm93c2VyOiAiQ2hyb21lIiwgJGRldmljZTogIiIgfSwKICAgICAgICAgIHByZXNlbmNlOiB7IHNpbmNlOiBudWxsLCBhY3Rpdml0aWVzOiBbYWN0aXZpdHkoKV0sIHN0YXR1czogU1RBVFVTLCBhZms6IGZhbHNlIH0KICAgICAgICB9CiAgICAgIH0pKTsKICAgIH0gZWxzZSBpZiAobS50ID09PSAiUkVBRFkiKSB7CiAgICAgIHJldHJ5ID0gMDsKICAgICAgY29uc29sZS5sb2cobmV3IERhdGUoKS50b0xvY2FsZVRpbWVTdHJpbmcoKSwgIlJFQURZIOKAlCBWQUxPUkFOVCDjgpLjg5fjg6zjgqTkuK3jgajooajnpLrjgZfjgabjgYTjgb7jgZkiKTsKICAgIH0gZWxzZSBpZiAobS5vcCA9PT0gNykgewogICAgICB0cnkgeyB3cy5jbG9zZSgpOyB9IGNhdGNoIChlKSB7fQogICAgfSBlbHNlIGlmIChtLm9wID09PSA5KSB7CiAgICAgIGNvbnNvbGUubG9nKCLjgrvjg4Pjgrfjg6fjg7PnhKHlirnjgILjg4jjg7zjgq/jg7PjgpLnorroqo3jgZfjgabjgY/jgaDjgZXjgYQiKTsKICAgICAgc3RvcHBlZCA9IHRydWU7CiAgICAgIHRyeSB7IHdzLmNsb3NlKCk7IH0gY2F0Y2ggKGUpIHt9CiAgICB9CiAgfTsKICB3cy5vbmNsb3NlID0gZnVuY3Rpb24gKGV2KSB7CiAgICBpZiAoaGIpIHsgY2xlYXJJbnRlcnZhbChoYik7IGhiID0gbnVsbDsgfQogICAgaWYgKHN0b3BwZWQpIHsgY29uc29sZS5sb2coIuWBnOatouOBl+OBvuOBl+OBnyIpOyByZXR1cm47IH0KICAgIGlmIChldi5jb2RlID09PSA0MDA0KSB7IGNvbnNvbGUubG9nKCLoqo3oqLzlpLHmlZfvvIg0MDA077yJ44CC44OI44O844Kv44Oz44GM6YGV44GG5Y+v6IO95oCn44GM44GC44KK44G+44GZIik7IHJldHVybjsgfQogICAgcmV0cnkrKzsKICAgIGNvbnN0IHdhaXQgPSBNYXRoLm1pbigzMDAwMCwgMzAwMCAqIHJldHJ5KTsKICAgIGNvbnNvbGUubG9nKG5ldyBEYXRlKCkudG9Mb2NhbGVUaW1lU3RyaW5nKCksICLliIfmlq3jgILlho3mjqXntprjgZfjgb7jgZkgIiArIHJldHJ5ICsgIiDlm57nm67vvIgiICsgKHdhaXQgLyAxMDAwKSArICLnp5LlvozvvIkiKTsKICAgIHNldFRpbWVvdXQoZnVuY3Rpb24gKCkgeyBjb25uZWN0KHRva2VuKTsgfSwgd2FpdCk7CiAgfTsKICB3cy5vbmVycm9yID0gZnVuY3Rpb24gKCkgeyB0cnkgeyB3cy5jbG9zZSgpOyB9IGNhdGNoIChlKSB7fSB9Owp9CgooYXN5bmMgZnVuY3Rpb24gKCkgewogIGNvbnN0IHRva2VuID0gYXdhaXQgZ2V0VG9rZW4oKTsKICBjb25uZWN0KHRva2VuKTsKfSkoKTsK
+// valorant-presence.js
+// Discord に「VALORANT をプレイ中」と表示し続ける常駐スクリプト（Swipterm / Node.js 用）
+// 使い方: node valorant-presence.js
+// 初回だけトークンを聞いて token.txt に保存する（この端末内のみ・外部に送信しない）
+const fs = require("fs");
+const readline = require("readline");
+
+const APP_ID = "700136079562375258";
+const TOKEN_FILE = __dirname + "/token.txt";
+const STATUS = process.env.STATUS || "online";
+
+function ask(question) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise(function (resolve) {
+    rl.question(question, function (ans) { rl.close(); resolve(ans.trim()); });
+  });
+}
+
+async function getToken() {
+  try {
+    const t = fs.readFileSync(TOKEN_FILE, "utf8").trim();
+    if (t) return t;
+  } catch (e) {}
+  const t = await ask("Discordトークンを入力: ");
+  if (!t) { console.log("トークンが空です。終了します"); process.exit(1); }
+  fs.writeFileSync(TOKEN_FILE, t, { mode: 0o600 });
+  console.log("token.txt に保存しました");
+  return t;
+}
+
+let ws = null, hb = null, seq = null, startedAt = Date.now(), retry = 0, stopped = false;
+
+function activity() {
+  return { name: "VALORANT", type: 0, application_id: APP_ID, timestamps: { start: startedAt } };
+}
+
+function connect(token) {
+  ws = new WebSocket("wss://gateway.discord.gg/?v=10&encoding=json");
+  ws.onopen = function () { console.log(new Date().toLocaleTimeString(), "gateway connected"); };
+  ws.onmessage = function (ev) {
+    let m;
+    try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.s) seq = m.s;
+    if (m.op === 10) {
+      const interval = m.d.heartbeat_interval;
+      if (hb) clearInterval(hb);
+      hb = setInterval(function () {
+        try { ws.send(JSON.stringify({ op: 1, d: seq })); } catch (e) {}
+      }, interval);
+      startedAt = Date.now();
+      ws.send(JSON.stringify({
+        op: 2,
+        d: {
+          token: token,
+          properties: { $os: "Windows", $browser: "Chrome", $device: "" },
+          presence: { since: null, activities: [activity()], status: STATUS, afk: false }
+        }
+      }));
+    } else if (m.t === "READY") {
+      retry = 0;
+      console.log(new Date().toLocaleTimeString(), "READY — VALORANT をプレイ中と表示しています");
+    } else if (m.op === 7) {
+      try { ws.close(); } catch (e) {}
+    } else if (m.op === 9) {
+      console.log("セッション無効。トークンを確認してください");
+      stopped = true;
+      try { ws.close(); } catch (e) {}
+    }
+  };
+  ws.onclose = function (ev) {
+    if (hb) { clearInterval(hb); hb = null; }
+    if (stopped) { console.log("停止しました"); return; }
+    if (ev.code === 4004) { console.log("認証失敗（4004）。トークンが違う可能性があります"); return; }
+    retry++;
+    const wait = Math.min(30000, 3000 * retry);
+    console.log(new Date().toLocaleTimeString(), "切断。再接続します " + retry + " 回目（" + (wait / 1000) + "秒後）");
+    setTimeout(function () { connect(token); }, wait);
+  };
+  ws.onerror = function () { try { ws.close(); } catch (e) {} };
+}
+
+(async function () {
+  const token = await getToken();
+  connect(token);
+})();
