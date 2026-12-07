@@ -34,7 +34,7 @@ let seq = null, sessionId = null, token = null;
 let startedAt = Date.now(), retry = 0, stopped = false;
 
 function activity() {
-  return { name: "League of Legends", type: 0, application_id: APP_ID, timestamps: { start: startedAt } };
+  return { name: "League of Legends", type: 0, application_id: APP_ID, state: "パーティでプレイ中", party: { id: "daiki-lol-party", size: [2, 5] }, timestamps: { start: startedAt } };
 }
 
 function sendIdentify() {
