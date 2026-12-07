@@ -1,7 +1,7 @@
-// yay-join.js (v3)
+// yay-join.js (v4)
 // ログイン済みプロファイル（~/yay-profile）で Yay のだれ通ルームに入室し、居座り続けるスクリプト
 // フロー: 投稿ページの Participate → call.yay.space の「Join this call?」で Join → 通話画面
-// v3: 画面遷移で評価コンテキストが壊れても落ちないよう全体を耐障害化し、状態機械で入室を判定する
+// v4: 常駐ループで30秒ごとにミュート状態を点検し、外れていたら即ミュートし直す（ミュート維持の強制）
 // 使い方: xvfb-run -a node yay-join.js <ルームURL>
 const puppeteer = require("puppeteer-core");
 
@@ -54,7 +54,6 @@ async function clickByText(page, name) {
       return false;
     }, name);
   } catch (e) {
-    // クリックで画面遷移が始まると評価コンテキストが壊れることがある。それは成功の兆候として扱う
     log("クリック後の遷移を検知:", name);
     return true;
   }
@@ -66,8 +65,21 @@ function isInCall(snap) {
   if (hasBtn(snap, "Participate")) return false;
   const m = snap.bodyText.match(/(\d+)\s+in call/);
   if (m && parseInt(m[1], 10) >= 2) return true;
-  if (hasBtn(snap, "Leave") || hasBtn(snap, "End call") || hasBtn(snap, "退出")) return true;
+  if (hasBtn(snap, "Leave call") || hasBtn(snap, "Leave") || hasBtn(snap, "退出")) return true;
   return false;
+}
+
+// ミュート強制: 「Mute」ボタンが見える=現在ミュートされていない → クリックしてミュート化
+// 「Unmute」ボタンが見える=ミュート済み → 何もしない
+async function enforceMute(page) {
+  const snap = await snapshot(page);
+  if (hasBtn(snap, "Unmute")) return "muted";
+  if (hasBtn(snap, "Mute")) {
+    await clickByText(page, "Mute");
+    log("ミュートを適用しました");
+    return "just-muted";
+  }
+  return "unknown";
 }
 
 async function joinStateMachine(page, maxSec) {
@@ -76,8 +88,7 @@ async function joinStateMachine(page, maxSec) {
   while (Date.now() < deadline) {
     const snap = await snapshot(page);
     if (isInCall(snap)) {
-      log("入室を確認: ", snap.url);
-      log("通話画面 BODYTEXT:", snap.bodyText);
+      log("入室を確認:", snap.url);
       return true;
     }
     if (hasBtn(snap, "Join") && hasBtn(snap, "Cancel")) {
@@ -105,12 +116,10 @@ async function joinStateMachine(page, maxSec) {
       idleChecks = 0;
       continue;
     }
-    // call.yay.space 上でダイアログも Participate も無い状態が続けば入室済みの可能性が高い
     if (snap.url.indexOf("call.yay.space") >= 0 && snap.bodyText.indexOf("Loading") < 0) {
       idleChecks++;
       if (idleChecks >= 3) {
         log("入室済みと判定（call画面で安定）:", snap.url);
-        log("通話画面 BODYTEXT:", snap.bodyText);
         log("通話画面 BUTTONS:", JSON.stringify(snap.buttons));
         return true;
       }
@@ -122,21 +131,6 @@ async function joinStateMachine(page, maxSec) {
   log("最終 BUTTONS:", JSON.stringify(snap.buttons));
   log("最終 BODYTEXT:", snap.bodyText);
   return false;
-}
-
-async function tryMute(page) {
-  try {
-    const r = await page.evaluate(function () {
-      const els = document.querySelectorAll("button, [role=button], a");
-      for (let i = 0; i < els.length; i++) {
-        const t = (els[i].innerText || els[i].textContent || "").trim();
-        const al = els[i].getAttribute("aria-label") || "";
-        if (t === "Mute" || /mute/i.test(al)) { els[i].click(); return t || al; }
-      }
-      return null;
-    });
-    if (r) log("ミュートボタンをクリック:", r);
-  } catch (e) { log("ミュート試行エラー:", e.message.slice(0, 60)); }
 }
 
 (async function () {
@@ -169,11 +163,17 @@ async function tryMute(page) {
   await sleep(5000);
   const joined = await joinStateMachine(page, 240);
   log("入室フロー結果:", joined);
-  if (joined) await tryMute(page);
-  log("常駐を開始します（切断されたら自動で再入室します）");
+  if (joined) {
+    for (let i = 0; i < 3; i++) {
+      const r = await enforceMute(page);
+      if (r !== "unknown") break;
+      await sleep(5000);
+    }
+  }
+  log("常駐を開始します（30秒ごとにミュート維持と接続を点検します）");
   let n = 0;
   while (true) {
-    await sleep(60000);
+    await sleep(30000);
     n++;
     try {
       const snap = await snapshot(page);
@@ -182,9 +182,9 @@ async function tryMute(page) {
         log("退出状態を検知。再入室します");
         const ok = await joinStateMachine(page, 240);
         log("再入室結果:", ok);
-        if (ok) await tryMute(page);
-      } else if (n % 12 === 0) {
-        log("生存確認 OK / URL:", snap.url);
+      } else {
+        await enforceMute(page);
+        if (n % 24 === 0) log("生存確認 OK / URL:", snap.url);
       }
     } catch (e) {
       log("監視エラー（継続します）:", e.message.slice(0, 80));
