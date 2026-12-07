@@ -1,7 +1,8 @@
-// yay-join.js
+// yay-join.js (v2)
 // ログイン済みプロファイル（~/yay-profile）で Yay のだれ通ルームに入室し、居座り続けるスクリプト
+// 部屋URLは call.yay.space に転送され、「Join this call?」確認ダイアログの Join を押すと入室できる
+// 入室後はミュート化を試み、退出状態を検知したら自動で再入室する
 // 使い方: xvfb-run -a node yay-join.js <ルームURL>
-// 12分ごとに生存確認ログを出し、退出状態（Participateボタン再出現）を検知したら再入室する
 const puppeteer = require("puppeteer-core");
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -19,30 +20,80 @@ if (!ROOM_URL || ROOM_URL.indexOf("http") !== 0) {
 async function snapshot(page) {
   return await page.evaluate(function () {
     const texts = [];
-    const els = document.querySelectorAll("button, [role=button], a");
+    const els = document.querySelectorAll("button, [role=button], a, [aria-label]");
     for (let i = 0; i < els.length; i++) {
       const t = (els[i].innerText || els[i].textContent || "").trim();
-      if (t && t.length <= 40) texts.push(t);
+      const al = els[i].getAttribute("aria-label") || "";
+      const v = t || al;
+      if (v && v.length <= 40) texts.push(v);
     }
     return {
       url: location.href,
-      buttons: texts.slice(0, 40),
+      buttons: texts.slice(0, 50),
       bodyText: (document.body.innerText || "").trim().replace(/\s+/g, " ").slice(0, 500)
     };
   });
 }
 
-async function tryJoin(page) {
-  const clicked = await page.evaluate(function () {
+function hasBtn(snap, name) { return snap.buttons.indexOf(name) >= 0; }
+
+async function clickByText(page, name) {
+  return await page.evaluate(function (name) {
     const els = document.querySelectorAll("button, [role=button], a");
     for (let i = 0; i < els.length; i++) {
       const t = (els[i].innerText || els[i].textContent || "").trim();
-      if (t === "Participate" || t === "参加する" || t === "Join") { els[i].click(); return t; }
+      if (t === name) { els[i].click(); return true; }
+    }
+    return false;
+  }, name);
+}
+
+async function joinFlow(page) {
+  // 出現を最大90秒待つ: Participate（旧UI）か Join（確認ダイアログ）
+  for (let i = 0; i < 45; i++) {
+    const snap = await snapshot(page);
+    if (hasBtn(snap, "Participate") || hasBtn(snap, "参加する")) {
+      log("Participate をクリックします");
+      await clickByText(page, hasBtn(snap, "Participate") ? "Participate" : "参加する");
+      await sleep(5000);
+      return true;
+    }
+    if (hasBtn(snap, "Join") && hasBtn(snap, "Cancel")) {
+      // ダイアログ内: Mic: On なら、まずマイク表示の要素をクリックして Off を試みる
+      const micState = await page.evaluate(function () {
+        const els = document.querySelectorAll("button, [role=button], a, div, span");
+        for (let i = 0; i < els.length; i++) {
+          const t = (els[i].innerText || els[i].textContent || "").trim();
+          if (t === "Mic: On") { els[i].click(); return "clicked"; }
+          if (t === "Mic: Off") return "already-off";
+        }
+        return "not-found";
+      });
+      log("マイク切替:", micState);
+      await sleep(1500);
+      const ok = await clickByText(page, "Join");
+      log("Join をクリック:", ok);
+      await sleep(8000);
+      return ok;
+    }
+    await sleep(2000);
+  }
+  log("入室ボタンが時間内に見つかりませんでした");
+  return false;
+}
+
+async function tryMute(page) {
+  const r = await page.evaluate(function () {
+    const els = document.querySelectorAll("button, [role=button], a");
+    for (let i = 0; i < els.length; i++) {
+      const t = (els[i].innerText || els[i].textContent || "").trim();
+      const al = els[i].getAttribute("aria-label") || "";
+      if (t === "Mute" || /mute/i.test(al)) { els[i].click(); return t || al; }
     }
     return null;
   });
-  if (clicked) log("入室ボタンをクリック:", clicked);
-  return clicked;
+  if (r) log("ミュートボタンをクリック:", r);
+  return r;
 }
 
 (async function () {
@@ -70,16 +121,17 @@ async function tryJoin(page) {
   page.setDefaultTimeout(120000);
   log("ルームを開きます:", ROOM_URL);
   await page.goto(ROOM_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
-  await sleep(10000);
+  await sleep(5000);
   let snap = await snapshot(page);
   log("URL:", snap.url);
-  log("BUTTONS:", JSON.stringify(snap.buttons));
   log("BODYTEXT:", snap.bodyText);
-  if (snap.url.indexOf("login") >= 0 || snap.buttons.indexOf("Login") >= 0) {
+  if (snap.buttons.indexOf("Login") >= 0 && snap.url.indexOf("call.") < 0) {
     log("WARN: ログイン状態が切れている可能性があります。先に yay-login.js を実行してください");
   }
-  await tryJoin(page);
-  await sleep(8000);
+  const joined = await joinFlow(page);
+  log("入室フロー結果:", joined);
+  await tryMute(page);
+  await sleep(3000);
   snap = await snapshot(page);
   log("入室後 URL:", snap.url);
   log("入室後 BUTTONS:", JSON.stringify(snap.buttons));
@@ -91,11 +143,11 @@ async function tryJoin(page) {
     n++;
     try {
       snap = await snapshot(page);
-      const hasParticipate = snap.buttons.indexOf("Participate") >= 0 || snap.buttons.indexOf("参加する") >= 0;
-      if (hasParticipate) {
+      const kicked = hasBtn(snap, "Participate") || hasBtn(snap, "参加する") || (hasBtn(snap, "Join") && hasBtn(snap, "Cancel"));
+      if (kicked) {
         log("退出状態を検知。再入室します");
-        await tryJoin(page);
-        await sleep(5000);
+        await joinFlow(page);
+        await tryMute(page);
       } else if (n % 12 === 0) {
         log("生存確認 OK / URL:", snap.url);
       }
