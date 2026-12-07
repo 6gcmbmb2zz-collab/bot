@@ -1,8 +1,9 @@
-// yay-login.js (v3 診断版)
+// yay-login.js (v4)
 // Yay ウェブ版にサブ垢（メール）でログインするスクリプト（Swipterm / Node.js 用）
 // 認証情報は ~/yay-login.txt（1行目: メールアドレス / 2行目: パスワード、権限600）から読む
-// v3: 送信ボタンの状態・ログイン通信のHTTPステータス・モーダル内テキストを記録する
-// 使い方: node yay-login.js
+// v4: 403（bot判定）対策。通常のChromeと同じUA・自動化フラグ除去・日本語ロケール。
+//      DISPLAY がある場合（xvfb-run 経由）はヘッドフルで動く
+// 使い方: xvfb-run -a node yay-login.js
 const fs = require("fs");
 const puppeteer = require("puppeteer-core");
 
@@ -26,21 +27,27 @@ function log() {
     console.error("ERROR: yay-login.txt の中身が不足しています（1行目メール・2行目パスワード）");
     process.exit(1);
   }
-  log("Chromium 起動中...");
+  const headless = !process.env.DISPLAY;
+  log("Chromium 起動中... headless =", headless);
   const browser = await puppeteer.launch({
     executablePath: "/usr/bin/chromium",
-    headless: true,
+    headless: headless,
     userDataDir: "/home/iphone/yay-profile",
+    ignoreDefaultArgs: ["--enable-automation"],
     args: [
       "--no-sandbox",
       "--disable-gpu",
       "--window-size=1280,900",
+      "--lang=ja-JP",
+      "--disable-blink-features=AutomationControlled",
       "--use-fake-device-for-media-stream",
       "--use-fake-ui-for-media-stream",
       "--autoplay-policy=no-user-gesture-required"
     ]
   });
   const page = await browser.newPage();
+  await page.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
+  await page.emulateTimezone("Asia/Tokyo");
   page.setDefaultTimeout(120000);
   page.on("response", function (res) {
     const u = res.url();
@@ -75,30 +82,15 @@ function log() {
     await page.waitForSelector('input[name="password"]', { visible: true, timeout: 60000 });
     await sleep(1000);
   }
-  await page.type('input[name="email"]', email, { delay: 30 });
-  await page.type('input[name="password"]', password, { delay: 30 });
+  await page.type('input[name="email"]', email, { delay: 60 });
+  await sleep(500);
+  await page.type('input[name="password"]', password, { delay: 60 });
   const diag = await page.evaluate(function () {
     const em = document.querySelector('input[name="email"]');
     const pw = document.querySelector('input[name="password"]');
-    const out = { emailLen: em ? em.value.length : -1, pwLen: pw ? pw.value.length : -1, buttons: [] };
-    let node = pw;
-    for (let depth = 0; depth < 8 && node; depth++) {
-      node = node.parentElement;
-      if (!node) break;
-      const btns = node.querySelectorAll("button, [role=button]");
-      for (let i = 0; i < btns.length; i++) {
-        out.buttons.push({
-          text: (btns[i].innerText || btns[i].textContent || "").trim().slice(0, 30),
-          type: btns[i].type || "",
-          disabled: !!btns[i].disabled
-        });
-      }
-      if (out.buttons.length) break;
-    }
-    return out;
+    return { emailLen: em ? em.value.length : -1, pwLen: pw ? pw.value.length : -1 };
   });
   log("入力確認: メール " + diag.emailLen + " 文字 / パスワード " + diag.pwLen + " 文字");
-  log("フォーム内ボタン:", JSON.stringify(diag.buttons));
   log("送信します");
   const btnHandle = await page.evaluateHandle(function () {
     const pw = document.querySelector('input[name="password"]');
@@ -131,14 +123,6 @@ function log() {
     let modalText = "";
     const dlg = document.querySelector('[role=dialog]');
     if (dlg) modalText = (dlg.innerText || "").trim().replace(/\s+/g, " ").slice(0, 1000);
-    if (!modalText) {
-      const pw = document.querySelector('input[name="password"]');
-      if (pw) {
-        let node = pw;
-        for (let d = 0; d < 6 && node; d++) node = node.parentElement;
-        if (node) modalText = (node.innerText || "").trim().replace(/\s+/g, " ").slice(0, 1000);
-      }
-    }
     return {
       url: location.href,
       hasEmailInput: !!document.querySelector('input[name="email"]'),
@@ -148,7 +132,7 @@ function log() {
     };
   });
   log("URL:", state.url);
-  log("STATE: メール入力欄 =", state.hasEmailInput, "/ Loginボタン =", state.hasLoginButton);
+  log("STATE: メール入力欄 =", state.hasEmailInput, "/ Loginボタン =", state.hasLoginButton, "（両方 false ならログイン成功の可能性大）");
   log("MODALTEXT:", state.modalText || "(なし)");
   log("BODYTEXT:", state.bodyText);
   await browser.close();
