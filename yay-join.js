@@ -1,9 +1,10 @@
-// yay-join.js (v4)
+// yay-join.js (v5)
 // ログイン済みプロファイル（~/yay-profile）で Yay のだれ通ルームに入室し、居座り続けるスクリプト
-// フロー: 投稿ページの Participate → call.yay.space の「Join this call?」で Join → 通話画面
-// v4: 常駐ループで30秒ごとにミュート状態を点検し、外れていたら即ミュートし直す（ミュート維持の強制）
-// 使い方: xvfb-run -a node yay-join.js <ルームURL>
+// 通常モード: ミュート維持を30秒ごとに強制
+// 音楽モード: --music <WAVファイル> を付けると、そのファイルをマイク入力としてループ再生し、ミュート解除を維持する
+// 使い方: xvfb-run -a node yay-join.js <ルームURL> [--music /home/iphone/song.wav]
 const puppeteer = require("puppeteer-core");
+const fs = require("fs");
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function log() {
@@ -12,8 +13,15 @@ function log() {
 }
 
 const ROOM_URL = process.argv[2];
+let MUSIC_FILE = null;
+const mi = process.argv.indexOf("--music");
+if (mi >= 0 && process.argv[mi + 1]) MUSIC_FILE = process.argv[mi + 1];
 if (!ROOM_URL || ROOM_URL.indexOf("http") !== 0) {
-  console.error("使い方: node yay-join.js <ルームURL>");
+  console.error("使い方: node yay-join.js <ルームURL> [--music song.wav]");
+  process.exit(1);
+}
+if (MUSIC_FILE && !fs.existsSync(MUSIC_FILE)) {
+  console.error("音楽ファイルが見つかりません:", MUSIC_FILE);
   process.exit(1);
 }
 
@@ -69,8 +77,7 @@ function isInCall(snap) {
   return false;
 }
 
-// ミュート強制: 「Mute」ボタンが見える=現在ミュートされていない → クリックしてミュート化
-// 「Unmute」ボタンが見える=ミュート済み → 何もしない
+// ミュート強制（通常モード）: 「Mute」が見える=未ミュート → クリック
 async function enforceMute(page) {
   const snap = await snapshot(page);
   if (hasBtn(snap, "Unmute")) return "muted";
@@ -78,6 +85,18 @@ async function enforceMute(page) {
     await clickByText(page, "Mute");
     log("ミュートを適用しました");
     return "just-muted";
+  }
+  return "unknown";
+}
+
+// ミュート解除の維持（音楽モード）: 「Unmute」が見える=ミュート中 → クリックして解除
+async function enforceUnmute(page) {
+  const snap = await snapshot(page);
+  if (hasBtn(snap, "Mute")) return "unmuted";
+  if (hasBtn(snap, "Unmute")) {
+    await clickByText(page, "Unmute");
+    log("ミュートを解除しました（音楽再生のため）");
+    return "just-unmuted";
   }
   return "unknown";
 }
@@ -92,17 +111,21 @@ async function joinStateMachine(page, maxSec) {
       return true;
     }
     if (hasBtn(snap, "Join") && hasBtn(snap, "Cancel")) {
-      const micState = await page.evaluate(function () {
-        const els = document.querySelectorAll("button, [role=button], a, div, span");
-        for (let i = 0; i < els.length; i++) {
-          const t = (els[i].innerText || els[i].textContent || "").trim();
-          if (t === "Mic: On") { els[i].click(); return "clicked"; }
-          if (t === "Mic: Off") return "already-off";
-        }
-        return "not-found";
-      }).catch(function () { return "error"; });
-      log("マイク切替:", micState);
-      await sleep(1200);
+      if (!MUSIC_FILE) {
+        const micState = await page.evaluate(function () {
+          const els = document.querySelectorAll("button, [role=button], a, div, span");
+          for (let i = 0; i < els.length; i++) {
+            const t = (els[i].innerText || els[i].textContent || "").trim();
+            if (t === "Mic: On") { els[i].click(); return "clicked"; }
+            if (t === "Mic: Off") return "already-off";
+          }
+          return "not-found";
+        }).catch(function () { return "error"; });
+        log("マイク切替:", micState);
+        await sleep(1200);
+      } else {
+        log("音楽モード: マイクは ON のまま入室します");
+      }
       log("Join をクリックします");
       await clickByText(page, "Join");
       await sleep(8000);
@@ -135,22 +158,24 @@ async function joinStateMachine(page, maxSec) {
 
 (async function () {
   const headless = !process.env.DISPLAY;
-  log("Chromium 起動中... headless =", headless);
+  log("Chromium 起動中... headless =", headless, "/ 音楽モード =", !!MUSIC_FILE);
+  const launchArgs = [
+    "--no-sandbox",
+    "--disable-gpu",
+    "--window-size=1280,900",
+    "--lang=ja-JP",
+    "--disable-blink-features=AutomationControlled",
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+    "--autoplay-policy=no-user-gesture-required"
+  ];
+  if (MUSIC_FILE) launchArgs.push("--use-file-for-fake-audio-capture=" + MUSIC_FILE);
   const browser = await puppeteer.launch({
     executablePath: "/usr/bin/chromium",
     headless: headless,
     userDataDir: "/home/iphone/yay-profile",
     ignoreDefaultArgs: ["--enable-automation"],
-    args: [
-      "--no-sandbox",
-      "--disable-gpu",
-      "--window-size=1280,900",
-      "--lang=ja-JP",
-      "--disable-blink-features=AutomationControlled",
-      "--use-fake-device-for-media-stream",
-      "--use-fake-ui-for-media-stream",
-      "--autoplay-policy=no-user-gesture-required"
-    ]
+    args: launchArgs
   });
   const page = await browser.newPage();
   await page.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
@@ -165,12 +190,12 @@ async function joinStateMachine(page, maxSec) {
   log("入室フロー結果:", joined);
   if (joined) {
     for (let i = 0; i < 3; i++) {
-      const r = await enforceMute(page);
+      const r = MUSIC_FILE ? await enforceUnmute(page) : await enforceMute(page);
       if (r !== "unknown") break;
       await sleep(5000);
     }
   }
-  log("常駐を開始します（30秒ごとにミュート維持と接続を点検します）");
+  log("常駐を開始します（30秒ごとに状態を点検します）");
   let n = 0;
   while (true) {
     await sleep(30000);
@@ -183,7 +208,7 @@ async function joinStateMachine(page, maxSec) {
         const ok = await joinStateMachine(page, 240);
         log("再入室結果:", ok);
       } else {
-        await enforceMute(page);
+        if (MUSIC_FILE) await enforceUnmute(page); else await enforceMute(page);
         if (n % 24 === 0) log("生存確認 OK / URL:", snap.url);
       }
     } catch (e) {
