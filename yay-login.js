@@ -1,8 +1,7 @@
-// yay-login.js (v4)
+// yay-login.js (v5 診断版2)
 // Yay ウェブ版にサブ垢（メール）でログインするスクリプト（Swipterm / Node.js 用）
 // 認証情報は ~/yay-login.txt（1行目: メールアドレス / 2行目: パスワード、権限600）から読む
-// v4: 403（bot判定）対策。通常のChromeと同じUA・自動化フラグ除去・日本語ロケール。
-//      DISPLAY がある場合（xvfb-run 経由）はヘッドフルで動く
+// v5: ログインAPIのエラー本文と、送信データの「キー名だけ」（値は出さない）を記録する
 // 使い方: xvfb-run -a node yay-login.js
 const fs = require("fs");
 const puppeteer = require("puppeteer-core");
@@ -49,10 +48,33 @@ function log() {
   await page.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
   await page.emulateTimezone("Asia/Tokyo");
   page.setDefaultTimeout(120000);
-  page.on("response", function (res) {
+  page.on("request", function (req) {
+    const u = req.url();
+    if (/login_with_email/i.test(u) && req.method() === "POST") {
+      let keys = "(なし)";
+      try {
+        const pd = req.postData();
+        if (pd) {
+          try {
+            keys = Object.keys(JSON.parse(pd)).join(",");
+          } catch (e2) {
+            keys = pd.split("&").map(function (kv) { return kv.split("=")[0]; }).join(",");
+          }
+        }
+      } catch (e) { keys = "(取得失敗)"; }
+      log("REQKEYS:", keys);
+    }
+  });
+  page.on("response", async function (res) {
     const u = res.url();
     if (/login|auth|session|sign/i.test(u)) {
       log("NET:", res.status(), u.slice(0, 120));
+      if (/login_with_email/i.test(u) && res.status() >= 400) {
+        try {
+          const t = await res.text();
+          log("ERRBODY:", t.replace(/\s+/g, " ").slice(0, 500));
+        } catch (e) { log("ERRBODY: (取得失敗)"); }
+      }
     }
   });
   log("yay.space を開きます");
@@ -120,20 +142,15 @@ function log() {
     for (let i = 0; i < els.length; i++) {
       if ((els[i].innerText || els[i].textContent || "").trim() === "Login") { loginBtn = true; break; }
     }
-    let modalText = "";
-    const dlg = document.querySelector('[role=dialog]');
-    if (dlg) modalText = (dlg.innerText || "").trim().replace(/\s+/g, " ").slice(0, 1000);
     return {
       url: location.href,
       hasEmailInput: !!document.querySelector('input[name="email"]'),
       hasLoginButton: loginBtn,
-      modalText: modalText,
       bodyText: (document.body.innerText || "").trim().replace(/\s+/g, " ").slice(0, 400)
     };
   });
   log("URL:", state.url);
   log("STATE: メール入力欄 =", state.hasEmailInput, "/ Loginボタン =", state.hasLoginButton, "（両方 false ならログイン成功の可能性大）");
-  log("MODALTEXT:", state.modalText || "(なし)");
   log("BODYTEXT:", state.bodyText);
   await browser.close();
   log("完了");
