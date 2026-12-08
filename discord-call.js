@@ -1,8 +1,9 @@
-// discord-call.js (v2)
-// 指定したユーザーIDとの1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
+// discord-call.js (v3)
+// 指定した相手との1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
 // ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
+// 対象は DMチャンネルID でも ユーザーID でも指定できる（チャンネルIDならそのDMの相手が対象になる）
 // token は lol-presence.js と同じ token.txt を使う
-// 使い方: node discord-call.js <ユーザーID>
+// 使い方: node discord-call.js <DMチャンネルID または ユーザーID>
 // 止め方: pkill -f discord-call.js
 const fs = require("fs");
 const { Client } = require("discord.js-selfbot-v13");
@@ -14,9 +15,9 @@ function log() {
   console.log(new Date().toLocaleTimeString(), a.join(" "));
 }
 
-const USER_ID = process.argv[2];
-if (!USER_ID || !/^\d{15,20}$/.test(USER_ID)) {
-  console.error("使い方: node discord-call.js <ユーザーID>");
+const TARGET = process.argv[2];
+if (!TARGET || !/^\d{15,20}$/.test(TARGET)) {
+  console.error("使い方: node discord-call.js <DMチャンネルID または ユーザーID>");
   process.exit(1);
 }
 
@@ -32,6 +33,7 @@ try {
 const client = new Client({ checkUpdate: false });
 
 let dmChannel = null;
+let recipientId = null;
 let connection = null;
 let joining = false;
 let recipientSeen = false;   // 相手が一度でも通話に入ったか
@@ -43,9 +45,21 @@ async function joinCall(withRing) {
   joining = true;
   try {
     if (!dmChannel) {
-      const user = await client.users.fetch(USER_ID);
-      dmChannel = await user.createDM();
-      log("DM を開きました channel:", dmChannel.id, "相手:", user.username);
+      // まず DMチャンネルID として解決を試し、ダメなら ユーザーID として DM を開く
+      try {
+        const ch = await client.channels.fetch(TARGET);
+        if (ch && (ch.type === "DM" || ch.type === "GROUP_DM")) dmChannel = ch;
+      } catch (e) {}
+      if (!dmChannel) {
+        const user = await client.users.fetch(TARGET);
+        dmChannel = await user.createDM();
+      }
+      if (dmChannel.recipient) {
+        recipientId = dmChannel.recipient.id;
+        log("対象 DM:", dmChannel.id, "相手:", dmChannel.recipient.username);
+      } else {
+        log("対象 DM:", dmChannel.id, "(グループDM)");
+      }
     }
     if (connection) {
       try { connection.destroy(); } catch (e) {}
@@ -89,9 +103,11 @@ client.on("callCreate", (call) => log("callCreate:", call.channelId));
 client.on("callUpdate", (call) => log("callUpdate:", call.channelId));
 client.on("callDelete", (call) => log("callDelete:", call.channelId));
 client.on("voiceStateUpdate", (oldS, newS) => {
-  if (dmChannel && newS.channelId === dmChannel.id && newS.user && newS.user.id === USER_ID) {
-    if (!recipientSeen) log("相手が通話に入りました");
-    recipientSeen = true;
+  if (dmChannel && newS.channelId === dmChannel.id && newS.user && newS.user.id !== client.user.id) {
+    if (!recipientId || newS.user.id === recipientId) {
+      if (!recipientSeen) log("相手が通話に入りました");
+      recipientSeen = true;
+    }
   }
 });
 
