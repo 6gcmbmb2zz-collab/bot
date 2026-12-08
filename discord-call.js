@@ -1,5 +1,6 @@
-// discord-call.js (v1)
-// 指定したユーザーIDとの1対1DM通話に接続し、無音（ミュート＋スピーカーミュート）で居座り続けるスクリプト
+// discord-call.js (v2)
+// 指定したユーザーIDとの1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
+// ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
 // token は lol-presence.js と同じ token.txt を使う
 // 使い方: node discord-call.js <ユーザーID>
 // 止め方: pkill -f discord-call.js
@@ -50,13 +51,13 @@ async function joinCall(withRing) {
       try { connection.destroy(); } catch (e) {}
       connection = null;
     }
-    log("通話に接続します (selfMute/selfDeaf = ON)");
+    log("通話に接続します (ミュートなし・音声送信なし)");
     connection = joinVoiceChannel({
       channelId: dmChannel.id,
       guildId: dmChannel.id,
       adapterCreator: dmChannel.voiceAdapterCreator,
-      selfMute: true,
-      selfDeaf: true,
+      selfMute: false,
+      selfDeaf: false,
     });
     connection.on("stateChange", (o, n) => log("voice state:", o.status, "->", n.status));
     connection.on("error", (e) => log("voice error:", e.message));
@@ -72,7 +73,7 @@ async function joinCall(withRing) {
     }
     try {
       await entersState(connection, VoiceConnectionStatus.Ready, 30000);
-      log("接続完了。無音で通話に入っています");
+      log("接続完了。ミュートなし・無音で通話に入っています");
     } catch (e) {
       log("30秒以内に Ready になりませんでした。現在:", connection.state.status);
     }
