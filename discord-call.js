@@ -1,19 +1,27 @@
-// discord-call.js (v6)
+// discord-call.js (v7)
 // 指定した相手との1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
-// ミュート／スピーカーミュートはしない（見た目は通常参加）。音声は一切送らない
-// v6: @discordjs/voice をやめ、selfbot-v13 純正の client.voice.joinChannel に変更
-//     （DM通話では guild_id=null が正しく、外部ライブラリ方式だと signalling で止まるため）
+// ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
+// v7: @discordjs/voice（DAVE対応の現行スタック）に戻し、DM通話用に送信ペイロードの guild_id を null へ書き換えるアダプタラッパーを追加
+//     v3方式は guild_id=チャンネルID のため signalling で停止、v6の純正方式は音声WSが 404 で切断されたための対策
 // 対象は DMチャンネルID でも ユーザーID でも指定できる
 // token は token-call.txt があればそちらを優先（別アカウント用）、なければ token.txt を使う
 // 使い方: node discord-call.js <DMチャンネルID または ユーザーID>
 // 止め方: pkill -f discord-call.js
 const fs = require("fs");
 const { Client } = require("discord.js-selfbot-v13");
+const { joinVoiceChannel, VoiceConnectionStatus, entersState } = require("@discordjs/voice");
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function log() {
   const a = Array.prototype.slice.call(arguments);
   console.log(new Date().toLocaleTimeString(), a.join(" "));
+}
+
+try {
+  require("@snazzah/davey");
+  log("DAVE ライブラリ読み込み OK");
+} catch (e) {
+  log("DAVE ライブラリ読み込み失敗:", e.message);
 }
 
 const TARGET = process.argv[2];
@@ -38,11 +46,42 @@ const client = new Client({ checkUpdate: false });
 
 let dmChannel = null;
 let recipientId = null;
+let connection = null;
 let joining = false;
+let joinStartedAt = 0;
 let recipientSeen = false;   // 相手が一度でも通話に入ったか
 let ringAttempts = 0;        // 相手が出るまでの呼び出し回数
 const MAX_RING_ATTEMPTS = 5; // これを超えたら鳴らさずに入り直すだけにする
-let lastStatus = "";
+let vsuLogged = false;
+let vsoLogged = false;
+
+// DM通話用アダプタ: selfbot純正アダプタを包み、送信時の guild_id を null に書き換える
+function dmAdapterCreator(channel) {
+  return (methods) => {
+    const wrapped = Object.assign({}, methods, {
+      onVoiceStateUpdate: (p) => {
+        if (!vsuLogged) { vsuLogged = true; log("VOICE_STATE_UPDATE を受信"); }
+        return methods.onVoiceStateUpdate(p);
+      },
+      onVoiceServerUpdate: (p) => {
+        if (!vsoLogged) { vsoLogged = true; log("VOICE_SERVER_UPDATE を受信"); }
+        return methods.onVoiceServerUpdate(p);
+      },
+    });
+    const adapter = channel.voiceAdapterCreator(wrapped);
+    const origSend = adapter.sendPayload;
+    adapter.sendPayload = (payload) => {
+      try {
+        if (payload && payload.d && payload.d.guild_id) {
+          payload = JSON.parse(JSON.stringify(payload));
+          payload.d.guild_id = null;
+        }
+      } catch (e) {}
+      return origSend(payload);
+    };
+    return adapter;
+  };
+}
 
 async function resolveTarget() {
   if (dmChannel) return;
@@ -68,8 +107,23 @@ async function joinCall(withRing) {
   joining = true;
   try {
     await resolveTarget();
+    if (connection) {
+      try { connection.destroy(); } catch (e) {}
+      connection = null;
+    }
     log("通話に接続します (ミュートなし・音声送信なし)");
-    const joinPromise = client.voice.joinChannel(dmChannel, { selfMute: false, selfDeaf: false });
+    joinStartedAt = Date.now();
+    vsuLogged = false;
+    vsoLogged = false;
+    connection = joinVoiceChannel({
+      channelId: dmChannel.id,
+      guildId: dmChannel.id,
+      adapterCreator: dmAdapterCreator(dmChannel),
+      selfMute: false,
+      selfDeaf: false,
+    });
+    connection.on("stateChange", (o, n) => log("voice state:", o.status, "->", n.status));
+    connection.on("error", (e) => log("voice error:", e.message));
     if (withRing) {
       ringAttempts++;
       await sleep(1000);
@@ -80,20 +134,16 @@ async function joinCall(withRing) {
         log("呼び出し失敗:", e.message);
       }
     }
-    const conn = await Promise.race([
-      joinPromise,
-      sleep(45000).then(() => { throw new Error("join timeout (45s)"); }),
-    ]);
-    log("接続完了。ミュートなし・無音で通話に入っています (status:", conn.status + ")");
-    conn.on("disconnect", () => log("voice disconnect"));
-    conn.on("error", (e) => log("voice error:", e.message));
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 30000);
+      log("接続完了。ミュートなし・無音で通話に入っています");
+    } catch (e) {
+      log("30秒以内に Ready になりませんでした。現在:", connection.state.status, "→ 破棄して入り直します");
+      try { connection.destroy(); } catch (e2) {}
+      connection = null;
+    }
   } catch (e) {
     log("接続失敗:", e.message);
-    // 詰まった接続をリセットして次の監視周期で入り直せるようにする
-    try {
-      const c = client.voice.connection;
-      if (c) c.disconnect();
-    } catch (e2) {}
   } finally {
     joining = false;
   }
@@ -117,12 +167,16 @@ client.once("ready", async () => {
   await joinCall(true);
   // 30秒ごとの生存確認
   setInterval(async () => {
-    const conn = client.voice.connection;
-    if (conn && conn.status !== lastStatus) {
-      lastStatus = conn.status;
-      log("voice status:", lastStatus);
+    // signalling / connecting のまま45秒以上止まっていたら詰まりとみなして破棄する
+    if (connection && !joining) {
+      const st = connection.state.status;
+      if ((st === VoiceConnectionStatus.Signalling || st === VoiceConnectionStatus.Connecting) && Date.now() - joinStartedAt > 45000) {
+        log("接続が", st, "のまま止まっているので破棄します");
+        try { connection.destroy(); } catch (e) {}
+        connection = null;
+      }
     }
-    if (!conn && !joining) {
+    if (!connection || connection.state.status === VoiceConnectionStatus.Destroyed) {
       log("接続が切れているので入り直します");
       if (recipientSeen) {
         await joinCall(false);
