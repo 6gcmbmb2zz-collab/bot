@@ -1,4 +1,4 @@
-// discord-call.js (v8)
+// discord-call.js (v9)
 // 指定した相手との1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
 // ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
 // v7: @discordjs/voice（DAVE対応の現行スタック）に戻し、DM通話用に送信ペイロードの guild_id を null へ書き換えるアダプタラッパーを追加
@@ -121,6 +121,7 @@ async function joinCall(withRing) {
       adapterCreator: dmAdapterCreator(dmChannel),
       selfMute: false,
       selfDeaf: false,
+      debug: true,
     });
     connection.on("stateChange", (o, n) => log("voice state:", o.status, "->", n.status));
     connection.on("error", (e) => log("voice error:", e.message));
