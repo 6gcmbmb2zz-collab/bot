@@ -1,4 +1,4 @@
-// discord-call.js (v3)
+// discord-call.js (v4)
 // 指定した相手との1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
 // ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
 // 対象は DMチャンネルID でも ユーザーID でも指定できる（チャンネルIDならそのDMの相手が対象になる）
@@ -36,6 +36,7 @@ let dmChannel = null;
 let recipientId = null;
 let connection = null;
 let joining = false;
+let joinStartedAt = 0;
 let recipientSeen = false;   // 相手が一度でも通話に入ったか
 let ringAttempts = 0;         // 相手が出るまでの呼び出し回数
 const MAX_RING_ATTEMPTS = 5;  // これを超えたら鳴らさずに入り直すだけにする
@@ -66,6 +67,7 @@ async function joinCall(withRing) {
       connection = null;
     }
     log("通話に接続します (ミュートなし・音声送信なし)");
+    joinStartedAt = Date.now();
     connection = joinVoiceChannel({
       channelId: dmChannel.id,
       guildId: dmChannel.id,
@@ -89,7 +91,9 @@ async function joinCall(withRing) {
       await entersState(connection, VoiceConnectionStatus.Ready, 30000);
       log("接続完了。ミュートなし・無音で通話に入っています");
     } catch (e) {
-      log("30秒以内に Ready になりませんでした。現在:", connection.state.status);
+      log("30秒以内に Ready になりませんでした。現在:", connection.state.status, "→ 破棄して入り直します");
+      try { connection.destroy(); } catch (e2) {}
+      if (connection && connection.state.status === VoiceConnectionStatus.Destroyed) connection = null;
     }
   } catch (e) {
     log("接続失敗:", e.message);
@@ -116,6 +120,15 @@ client.once("ready", async () => {
   await joinCall(true);
   // 30秒ごとの生存確認（yay-join.js と同じ方式）
   setInterval(async () => {
+    // signalling / connecting のまま45秒以上止まっていたら詰まりとみなして破棄する
+    if (connection && !joining) {
+      const st = connection.state.status;
+      if ((st === VoiceConnectionStatus.Signalling || st === VoiceConnectionStatus.Connecting) && Date.now() - joinStartedAt > 45000) {
+        log("接続が", st, "のまま止まっているので破棄します");
+        try { connection.destroy(); } catch (e) {}
+        connection = null;
+      }
+    }
     if (!connection || connection.state.status === VoiceConnectionStatus.Destroyed) {
       log("接続が切れているので入り直します");
       if (recipientSeen) {
