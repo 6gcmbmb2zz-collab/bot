@@ -1,8 +1,8 @@
-// discord-call.js (v4)
+// discord-call.js (v5)
 // 指定した相手との1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
 // ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
 // 対象は DMチャンネルID でも ユーザーID でも指定できる（チャンネルIDならそのDMの相手が対象になる）
-// token は lol-presence.js と同じ token.txt を使う
+// token は token-call.txt があればそちらを優先（サブ垢など別アカウント用）、なければ lol-presence.js と同じ token.txt を使う
 // 使い方: node discord-call.js <DMチャンネルID または ユーザーID>
 // 止め方: pkill -f discord-call.js
 const fs = require("fs");
@@ -21,12 +21,15 @@ if (!TARGET || !/^\d{15,20}$/.test(TARGET)) {
   process.exit(1);
 }
 
-const TOKEN_FILE = __dirname + "/token.txt";
+const TOKEN_FILE = fs.existsSync(__dirname + "/token-call.txt")
+  ? __dirname + "/token-call.txt"
+  : __dirname + "/token.txt";
 let token;
 try {
   token = fs.readFileSync(TOKEN_FILE, "utf8").trim();
+  console.log("使用トークンファイル:", TOKEN_FILE.split("/").pop());
 } catch (e) {
-  console.error("token.txt が読めません:", e.message);
+  console.error("トークンファイルが読めません:", e.message);
   process.exit(1);
 }
 
