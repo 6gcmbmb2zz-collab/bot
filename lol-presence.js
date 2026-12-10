@@ -3,11 +3,13 @@
 // 切断時はセッション再開（Resume）で即復帰するので、表示が消えにくい
 // 使い方: node lol-presence.js
 // 初回だけトークンを聞いて token.txt に保存する（この端末内のみ・外部に送信しない）
+// token-tracker.txt があればそちらを優先する（表示させる垢を変えたい時用。消すと token.txt の垢に戻る）
 const fs = require("fs");
 const readline = require("readline");
 
 const APP_ID = "401518684763586560";
 const TOKEN_FILE = __dirname + "/token.txt";
+const TOKEN_TRACKER_FILE = __dirname + "/token-tracker.txt";
 const STATUS = process.env.STATUS || "online";
 
 function ask(question) {
@@ -18,6 +20,10 @@ function ask(question) {
 }
 
 async function getToken() {
+  try {
+    const t = fs.readFileSync(TOKEN_TRACKER_FILE, "utf8").trim();
+    if (t) { console.log("token-tracker.txt の垢で表示します"); return t; }
+  } catch (e) {}
   try {
     const t = fs.readFileSync(TOKEN_FILE, "utf8").trim();
     if (t) return t;
