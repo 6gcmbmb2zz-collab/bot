@@ -1,8 +1,12 @@
-// discord-call.js (v9)
+// discord-call.js (v10)
 // 指定した相手との1対1DM通話に接続し、ミュートせず無音のまま居座り続けるスクリプト
 // ミュート／スピーカーミュートはしない（見た目は通常参加）。音声プレイヤーを使わないので音は一切送らない
 // v7: @discordjs/voice（DAVE対応の現行スタック）に戻し、DM通話用に送信ペイロードの guild_id を null へ書き換えるアダプタラッパーを追加
 //     v3方式は guild_id=チャンネルID のため signalling で停止、v6の純正方式は音声WSが 404 で切断されたための対策
+// v10: 音声WS切断の真因を特定。@discordjs/voice は Identify の server_id を VOICE_SERVER_UPDATE の guild_id から取るため、
+//      DM通話（guild_id=null）では server_id=null で送られ、Hello直後の Identify で音声サーバーにWSを閉じられていた。
+//      対策として、受信側 onVoiceServerUpdate で guild_id をチャンネルIDに書き換えてから本体へ渡す（DM通話の正式仕様はこちら）。
+//      送信側（ゲートウェイの voice state）は従来どおり guild_id=null のまま。
 // 対象は DMチャンネルID でも ユーザーID でも指定できる
 // token は token-call.txt があればそちらを優先（別アカウント用）、なければ token.txt を使う
 // 使い方: node discord-call.js <DMチャンネルID または ユーザーID>
@@ -65,6 +69,11 @@ function dmAdapterCreator(channel) {
       },
       onVoiceServerUpdate: (p) => {
         if (!vsoLogged) { vsoLogged = true; log("VOICE_SERVER_UPDATE を受信"); }
+        // DM通話では guild_id が null で届くが、@discordjs/voice はこれを Identify の server_id に使う。
+        // server_id=null だと音声サーバーがWSを閉じてしまうため、チャンネルIDに書き換えて渡す。
+        if (p && !p.guild_id) {
+          p = Object.assign({}, p, { guild_id: channel.id });
+        }
         return methods.onVoiceServerUpdate(p);
       },
     });
