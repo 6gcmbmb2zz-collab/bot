@@ -9,8 +9,9 @@
 //      送信側（ゲートウェイの voice state）は従来どおり guild_id=null のまま。
 // 対象は DMチャンネルID でも ユーザーID でも指定できる
 // token は token-call.txt があればそちらを優先（別アカウント用）、なければ token.txt を使う
-// 使い方: node discord-call.js <DMチャンネルID または ユーザーID>
-// 止め方: pkill -f discord-call.js
+// 第2引数でトークンファイルを指定すると2垢目として同時起動できる（例: token-call2.txt）
+// 使い方: node discord-call.js <DMチャンネルID または ユーザーID> [トークンファイル名]
+// 止め方: pkill -f discord-call.js（2垢目だけ止めるなら pkill -f token-call2）
 const fs = require("fs");
 const { Client } = require("discord.js-selfbot-v13");
 const { joinVoiceChannel, VoiceConnectionStatus, entersState } = require("@discordjs/voice");
@@ -34,9 +35,16 @@ if (!TARGET || !/^\d{15,20}$/.test(TARGET)) {
   process.exit(1);
 }
 
-const TOKEN_FILE = fs.existsSync(__dirname + "/token-call.txt")
-  ? __dirname + "/token-call.txt"
-  : __dirname + "/token.txt";
+const TOKEN_ARG = process.argv[3];
+if (TOKEN_ARG && !/^token[\w-]*\.txt$/.test(TOKEN_ARG)) {
+  console.error("トークンファイル名が不正です:", TOKEN_ARG);
+  process.exit(1);
+}
+const TOKEN_FILE = TOKEN_ARG
+  ? __dirname + "/" + TOKEN_ARG
+  : fs.existsSync(__dirname + "/token-call.txt")
+    ? __dirname + "/token-call.txt"
+    : __dirname + "/token.txt";
 let token;
 try {
   token = fs.readFileSync(TOKEN_FILE, "utf8").trim();
