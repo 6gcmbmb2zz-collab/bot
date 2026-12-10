@@ -1,4 +1,5 @@
-// yay-join.js (v5)
+// yay-join.js (v6)
+// v6: Participateクリックの不発対策（可視要素優先・実マウスクリック・別タブ追従・失敗時リロード）
 // ログイン済みプロファイル（~/yay-profile）で Yay のだれ通ルームに入室し、居座り続けるスクリプト
 // 通常モード: ミュート維持を30秒ごとに強制
 // 音楽モード: --music <WAVファイル> を付けると、そのファイルをマイク入力としてループ再生し、ミュート解除を維持する
@@ -53,18 +54,47 @@ function hasBtn(snap, name) { return snap.buttons.indexOf(name) >= 0; }
 
 async function clickByText(page, name) {
   try {
-    return await page.evaluate(function (name) {
+    const pt = await page.evaluate(function (name) {
       const els = document.querySelectorAll("button, [role=button], a");
+      let fallback = null;
       for (let i = 0; i < els.length; i++) {
         const t = (els[i].innerText || els[i].textContent || "").trim();
-        if (t === name) { els[i].click(); return true; }
+        if (t !== name) continue;
+        if (els[i].disabled) continue;
+        const r = els[i].getBoundingClientRect();
+        const visible = r.width > 0 && r.height > 0 && getComputedStyle(els[i]).visibility !== "hidden";
+        if (!visible) { if (!fallback) fallback = els[i]; continue; }
+        els[i].scrollIntoView({ block: "center" });
+        const r2 = els[i].getBoundingClientRect();
+        return { x: r2.left + r2.width / 2, y: r2.top + r2.height / 2 };
       }
-      return false;
+      if (fallback) { fallback.click(); return { fallback: true }; }
+      return null;
     }, name);
+    if (!pt) return false;
+    if (pt.fallback) return true;
+    await page.mouse.click(pt.x, pt.y);
+    return true;
   } catch (e) {
     log("クリック後の遷移を検知:", name);
     return true;
   }
+}
+
+// Participate クリックで別タブが開いたら、そちらへ乗り換える
+async function followCallTab(state) {
+  try {
+    const pages = await state.page.browser().pages();
+    for (let i = 0; i < pages.length; i++) {
+      const u = pages[i].url();
+      if (u.indexOf("call.yay.space") >= 0 && pages[i] !== state.page) {
+        log("通話タブを検知。切り替えます:", u);
+        state.page = pages[i];
+        return true;
+      }
+    }
+  } catch (e) {}
+  return false;
 }
 
 function isInCall(snap) {
@@ -101,10 +131,13 @@ async function enforceUnmute(page) {
   return "unknown";
 }
 
-async function joinStateMachine(page, maxSec) {
+async function joinStateMachine(state, maxSec) {
+  let page = state.page;
+  let participateClicks = 0;
   const deadline = Date.now() + maxSec * 1000;
   let idleChecks = 0;
   while (Date.now() < deadline) {
+    if (await followCallTab(state)) page = state.page;
     const snap = await snapshot(page);
     if (isInCall(snap)) {
       log("入室を確認:", snap.url);
@@ -133,9 +166,22 @@ async function joinStateMachine(page, maxSec) {
       continue;
     }
     if (hasBtn(snap, "Participate") || hasBtn(snap, "参加する")) {
-      log("Participate をクリックします");
-      await clickByText(page, hasBtn(snap, "Participate") ? "Participate" : "参加する");
+      participateClicks++;
+      log("Participate をクリックします (" + participateClicks + "回目)");
+      const ok = await clickByText(page, hasBtn(snap, "Participate") ? "Participate" : "参加する");
+      if (!ok) log("Participate 要素が見つかりませんでした");
       await sleep(6000);
+      if (await followCallTab(state)) { page = state.page; participateClicks = 0; }
+      else if (participateClicks >= 3) {
+        const s2 = await snapshot(page);
+        log("Participate が効いていません。状態 URL:", s2.url);
+        log("BUTTONS:", JSON.stringify(s2.buttons));
+        log("BODYTEXT:", s2.bodyText);
+        log("ルームを読み込み直します");
+        try { await page.goto(ROOM_URL, { waitUntil: "domcontentloaded", timeout: 60000 }); } catch (e) {}
+        await sleep(5000);
+        participateClicks = 0;
+      }
       idleChecks = 0;
       continue;
     }
@@ -177,7 +223,8 @@ async function joinStateMachine(page, maxSec) {
     ignoreDefaultArgs: ["--enable-automation"],
     args: launchArgs
   });
-  const page = await browser.newPage();
+  const state = { page: await browser.newPage() };
+  const page = state.page;
   await page.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
   await page.emulateTimezone("Asia/Tokyo");
   page.setDefaultTimeout(120000);
@@ -186,11 +233,11 @@ async function joinStateMachine(page, maxSec) {
     await page.goto(ROOM_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
   } catch (e) { log("goto エラー（継続します）:", e.message.slice(0, 80)); }
   await sleep(5000);
-  const joined = await joinStateMachine(page, 240);
+  const joined = await joinStateMachine(state, 240);
   log("入室フロー結果:", joined);
   if (joined) {
     for (let i = 0; i < 3; i++) {
-      const r = MUSIC_FILE ? await enforceUnmute(page) : await enforceMute(page);
+      const r = MUSIC_FILE ? await enforceUnmute(state.page) : await enforceMute(state.page);
       if (r !== "unknown") break;
       await sleep(5000);
     }
@@ -201,14 +248,15 @@ async function joinStateMachine(page, maxSec) {
     await sleep(30000);
     n++;
     try {
-      const snap = await snapshot(page);
+      await followCallTab(state);
+      const snap = await snapshot(state.page);
       const kicked = hasBtn(snap, "Participate") || hasBtn(snap, "参加する") || (hasBtn(snap, "Join") && hasBtn(snap, "Cancel"));
       if (kicked) {
         log("退出状態を検知。再入室します");
-        const ok = await joinStateMachine(page, 240);
+        const ok = await joinStateMachine(state, 240);
         log("再入室結果:", ok);
       } else {
-        if (MUSIC_FILE) await enforceUnmute(page); else await enforceMute(page);
+        if (MUSIC_FILE) await enforceUnmute(state.page); else await enforceMute(state.page);
         if (n % 24 === 0) log("生存確認 OK / URL:", snap.url);
       }
     } catch (e) {
