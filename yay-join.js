@@ -1,4 +1,5 @@
-// yay-join.js (v6)
+// yay-join.js (v7)
+// v7: 「Try again」エラー画面を入室済みと誤判定する問題を修正（クリックして再試行、監視中も検知）
 // v6: Participateクリックの不発対策（可視要素優先・実マウスクリック・別タブ追従・失敗時リロード）
 // ログイン済みプロファイル（~/yay-profile）で Yay のだれ通ルームに入室し、居座り続けるスクリプト
 // 通常モード: ミュート維持を30秒ごとに強制
@@ -99,6 +100,7 @@ async function followCallTab(state) {
 
 function isInCall(snap) {
   if (snap.url.indexOf("call.yay.space") < 0) return false;
+  if (hasBtn(snap, "Try again")) return false;
   if (hasBtn(snap, "Join") && hasBtn(snap, "Cancel")) return false;
   if (hasBtn(snap, "Participate")) return false;
   const m = snap.bodyText.match(/(\d+)\s+in call/);
@@ -142,6 +144,14 @@ async function joinStateMachine(state, maxSec) {
     if (isInCall(snap)) {
       log("入室を確認:", snap.url);
       return true;
+    }
+    if (hasBtn(snap, "Try again")) {
+      log("エラー画面（Try again）を検知。BODYTEXT:", snap.bodyText);
+      log("Try again をクリックします");
+      await clickByText(page, "Try again");
+      await sleep(8000);
+      idleChecks = 0;
+      continue;
     }
     if (hasBtn(snap, "Join") && hasBtn(snap, "Cancel")) {
       if (!MUSIC_FILE) {
@@ -250,7 +260,7 @@ async function joinStateMachine(state, maxSec) {
     try {
       await followCallTab(state);
       const snap = await snapshot(state.page);
-      const kicked = hasBtn(snap, "Participate") || hasBtn(snap, "参加する") || (hasBtn(snap, "Join") && hasBtn(snap, "Cancel"));
+      const kicked = hasBtn(snap, "Try again") || hasBtn(snap, "Participate") || hasBtn(snap, "参加する") || (hasBtn(snap, "Join") && hasBtn(snap, "Cancel"));
       if (kicked) {
         log("退出状態を検知。再入室します");
         const ok = await joinStateMachine(state, 240);
