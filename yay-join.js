@@ -1,4 +1,5 @@
-// yay-join.js (v7)
+// yay-join.js (v8)
+// v8: 403（Failed to Start Call）対策。Try again連打をやめ、間隔を空けて再試行（上限あり）
 // v7: 「Try again」エラー画面を入室済みと誤判定する問題を修正（クリックして再試行、監視中も検知）
 // v6: Participateクリックの不発対策（可視要素優先・実マウスクリック・別タブ追従・失敗時リロード）
 // ログイン済みプロファイル（~/yay-profile）で Yay のだれ通ルームに入室し、居座り続けるスクリプト
@@ -136,6 +137,7 @@ async function enforceUnmute(page) {
 async function joinStateMachine(state, maxSec) {
   let page = state.page;
   let participateClicks = 0;
+  let tryAgainCount = 0;
   const deadline = Date.now() + maxSec * 1000;
   let idleChecks = 0;
   while (Date.now() < deadline) {
@@ -146,8 +148,15 @@ async function joinStateMachine(state, maxSec) {
       return true;
     }
     if (hasBtn(snap, "Try again")) {
-      log("エラー画面（Try again）を検知。BODYTEXT:", snap.bodyText);
-      log("Try again をクリックします");
+      tryAgainCount++;
+      log("エラー画面（Try again）を検知 (" + tryAgainCount + "回目)。BODYTEXT:", snap.bodyText);
+      if (tryAgainCount >= 6) {
+        log("再試行の上限に達しました。ログインセッション切れや垢制限の可能性があります。再ログインを試してください");
+        return false;
+      }
+      const waitSec = Math.min(15 * tryAgainCount, 90);
+      log(waitSec + "秒待ってから Try again をクリックします（連打防止）");
+      await sleep(waitSec * 1000);
       await clickByText(page, "Try again");
       await sleep(8000);
       idleChecks = 0;
@@ -263,8 +272,9 @@ async function joinStateMachine(state, maxSec) {
       const kicked = hasBtn(snap, "Try again") || hasBtn(snap, "Participate") || hasBtn(snap, "参加する") || (hasBtn(snap, "Join") && hasBtn(snap, "Cancel"));
       if (kicked) {
         log("退出状態を検知。再入室します");
-        const ok = await joinStateMachine(state, 240);
+        const ok = await joinStateMachine(state, 600);
         log("再入室結果:", ok);
+        if (!ok) { log("再入室に失敗。2分待ってから監視を続けます"); await sleep(120000); }
       } else {
         if (MUSIC_FILE) await enforceUnmute(state.page); else await enforceMute(state.page);
         if (n % 24 === 0) log("生存確認 OK / URL:", snap.url);
