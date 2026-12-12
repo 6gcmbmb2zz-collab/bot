@@ -43,6 +43,16 @@ const COMMANDS = [
     options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
   },
   {
+    name: "create-forum",
+    description: "掲示板（フォーラムチャンネル）を作る（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      { name: "name", description: "掲示板の名前", type: 3, required: true },
+      { name: "category_id", description: "置くカテゴリID（省略可）", type: 3, required: false },
+    ],
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -263,6 +273,21 @@ async function handleDeleteConfirm(d) {
 }
 
 
+
+
+async function handleCreateForum(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  try {
+    const body = { name: String(opts.name), type: 15 };
+    if (opts.category_id) body.parent_id = String(opts.category_id);
+    const ch = await api("POST", "/guilds/" + d.guild_id + "/channels", body);
+    await replyInteraction(d, { content: "掲示板を作ったよ: <#" + ch.id + ">" });
+  } catch (e) {
+    await replyInteraction(d, { content: "作成に失敗: " + e.message + "（サーバーがコミュニティ有効化されてるか確認してね）" });
+  }
+}
 
 async function handleListChannels(d) {
   const opts = {};
@@ -878,6 +903,8 @@ function connect() {
         try { await handleDeleteAllEmojis(d); } catch (e) { console.error("delete-all-emojisに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "list-channels") {
         try { await handleListChannels(d); } catch (e) { console.error("list-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "create-forum") {
+        try { await handleCreateForum(d); } catch (e) { console.error("create-forumに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
