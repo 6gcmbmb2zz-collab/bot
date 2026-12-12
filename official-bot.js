@@ -59,7 +59,7 @@ const COMMANDS = [
     description: "商品チャンネルに説明メッセージを投稿する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
-    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
+    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }, { name: "only", description: "このチャンネル名だけ投稿（例: reynard）", type: 3, required: false }],
   },
   {
     name: "setup-shop",
@@ -512,7 +512,8 @@ async function handlePostProductMessages(d) {
   const catId = ((d.data.options || []).find((o) => o.name === "category_id") || {}).value;
   await deferInteraction(d);
   const channels = await api("GET", "/guilds/" + guildId + "/channels");
-  const targets = channels.filter((c) => c.parent_id === catId && PRODUCT_MESSAGES[c.name]);
+  const only = ((d.data.options || []).find((o) => o.name === "only") || {}).value;
+  const targets = channels.filter((c) => c.parent_id === catId && PRODUCT_MESSAGES[c.name] && (!only || c.name === only));
   if (!targets.length) { await editDeferred(d, "そのカテゴリに商品チャンネルが見つからなかったよ。"); return; }
   const me = await api("GET", "/users/@me");
   const done = [];
