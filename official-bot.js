@@ -457,6 +457,13 @@ const PRODUCT_CHANNELS = [
   { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
   { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
   { name: "stremio-2-1-4-ios", topic: "Stremio 2.1.4 (iOS)｜映画・ドラマのカタログとアドオン再生に対応｜100円" },
+  { name: "ppsspp", topic: "PPSSPP｜PSPエミュレーター。自分で用意したゲームをiPhoneで遊べる｜100円" },
+  { name: "palladium-1-5-2", topic: "Palladium 1.5.2｜動画・音声をiPhoneにダウンロードできるダウンローダー｜100円" },
+  { name: "swipterm-0-1-2", topic: "Swipterm 0.1.2｜iPhoneでLinux（Debian）ターミナルが使える｜100円" },
+  { name: "swipt-0-1-0", topic: "Swipt 0.1.0｜SwiptermのJIT有効化用コンパニオンアプリ｜100円" },
+  { name: "hinoki-2-0-0", topic: "Hinoki 2.0.0｜PS Vita / 3DSエミュレーター（JIT必須）｜100円" },
+  { name: "stikdebug-3-2-2", topic: "StikDebug 3.2.2｜サイドロードアプリのJIT有効化ツール｜100円" },
+  { name: "ipadn-2-3-5", topic: "iPadn 2.3.5｜App StoreアプリのIPA取得・旧バージョン入手ツール｜100円" },
   { name: "署名・導入サポート", topic: "IPAを自分のiPhoneに入れるお手伝い｜Feather / SideStore導入案内｜価格：要相談" },
 ];
 async function handleAddProductChannels(d) {
