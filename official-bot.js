@@ -621,17 +621,16 @@ async function handleJoinLog(d) {
       await sleep(500);
     }
     members.sort((a, b) => new Date(a.joined_at) - new Date(b.joined_at));
-    let text = "# 入室ログ\n";
-    for (const m of members) {
-      const line = "- <@" + m.user.id + "> " + m.user.username + "（" + String(m.joined_at).slice(0, 10) + "）\n";
-      if (text.length + line.length > 1900) {
-        await api("POST", "/channels/" + d.channel_id + "/messages", { content: text, allowed_mentions: { parse: [] } });
-        text = "";
-        await sleep(800);
-      }
-      text += line;
+    for (let i = 0; i < members.length; i += 10) {
+      const embeds = members.slice(i, i + 10).map((m) => ({
+        title: "入室ログ",
+        description: "メンバー: <@" + m.user.id + ">\nID: " + m.user.id + "\n入室日: " + String(m.joined_at).slice(0, 10),
+        color: 0x57f287,
+        thumbnail: m.user.avatar ? { url: "https://cdn.discordapp.com/avatars/" + m.user.id + "/" + m.user.avatar + ".png" } : undefined,
+      }));
+      await api("POST", "/channels/" + d.channel_id + "/messages", { embeds, allowed_mentions: { parse: [] } });
+      await sleep(800);
     }
-    if (text) await api("POST", "/channels/" + d.channel_id + "/messages", { content: text, allowed_mentions: { parse: [] } });
     await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "入室ログを投稿したよ（" + members.length + "人）。" });
   } catch (e) {
     try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "入室ログに失敗: " + e.message + "（Server Members Intentが要るかも）" }); } catch (e2) { /* ignore */ }
