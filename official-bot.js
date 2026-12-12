@@ -471,6 +471,7 @@ const PRODUCT_CHANNELS = [
   { name: "hinoki-2-0-0", topic: "Hinoki 2.0.0｜PS Vita / 3DSエミュレーター（JIT必須）｜100円" },
   { name: "stikdebug-3-2-2", topic: "StikDebug 3.2.2｜サイドロードアプリのJIT有効化ツール｜100円" },
   { name: "ipadn-2-3-5", topic: "iPadn 2.3.5｜App StoreアプリのIPA取得・旧バージョン入手ツール｜100円" },
+  { name: "reynard", topic: "Reynard｜GeckoエンジンのiOSブラウザ。拡張機能・ユーザースクリプト対応｜100円" },
   { name: "署名・導入サポート", topic: "IPAを自分のiPhoneに入れるお手伝い｜Feather / SideStore導入案内｜価格：要相談" },
 ];
 async function handleAddProductChannels(d) {
@@ -502,6 +503,7 @@ const PRODUCT_MESSAGES = {
   "swipt-0-1-0": "# ⚡ Swipt\n\n> SwiptermのJIT有効化用コンパニオンアプリ\n\n- **最新バージョン：0.1.0**\n- Swiptermとセットで使う\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "hinoki-2-0-0": "# 🕹️ Hinoki\n\n> PS Vita / 3DSエミュレーター\n\n- **最新バージョン：2.0.0**\n- 自分で用意したゲーム・ファームウェアが必要\n- JIT必須\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "stikdebug-3-2-2": "# 🔧 StikDebug\n\n> サイドロードアプリのJIT有効化ツール\n\n- **最新バージョン：3.2.2**\n- エミュレーターの動作安定に必要\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
+  "reynard": "# 🦊 Reynard\n\n> GeckoエンジンのiOSブラウザ\n\n- **最新バージョン：0.24.3**\n- 拡張機能・ユーザースクリプトに対応\n- Firefox系の使い心地\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "ipadn-2-3-5": "# 📦 iPadn\n\n> App StoreアプリのIPA取得ツール\n\n- **最新バージョン：2.3.5**\n- 旧バージョンの入手にも対応\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。"
 };
 async function handlePostProductMessages(d) {
