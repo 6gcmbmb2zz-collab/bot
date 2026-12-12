@@ -330,6 +330,7 @@ async function handleBoardModal(d) {
     await api("POST", "/channels/" + channelId + "/messages", {
       content: "**" + num + " 名前：" + name + "**\n" + body,
       allowed_mentions: { parse: [] },
+      components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名で書き込む", custom_id: "board_write:anon:" + channelId }, { type: 2, style: 2, label: "名前付きで書き込む", custom_id: "board_write:named:" + channelId }] }],
     });
     await replyInteraction(d, { content: num + "番で投稿したよ。" });
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
