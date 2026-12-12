@@ -309,8 +309,8 @@ async function handleBoardWriteButton(d) {
   const mode = parts[1] === "named" ? "named" : "anon";
   const channelId = parts[2] || parts[1];
   const comps = mode === "named"
-    ? [{ type: 1, components: [{ type: 4, custom_id: "board_name", label: "名前", style: 1, required: true, max_length: 50 }] }, { type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }, { type: 1, components: [{ type: 4, custom_id: "board_image", label: "画像URL（省略可）", style: 1, required: false, max_length: 500 }] }]
-    : [{ type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }, { type: 1, components: [{ type: 4, custom_id: "board_image", label: "画像URL（省略可）", style: 1, required: false, max_length: 500 }] }];
+    ? [{ type: 1, components: [{ type: 4, custom_id: "board_name", label: "名前", style: 1, required: true, max_length: 50 }] }, { type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }, { type: 18, label: "画像（省略可）", component: { type: 19, custom_id: "board_image", required: false, min_values: 0, max_values: 4, file_types: ["image"] } }]
+    : [{ type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }, { type: 18, label: "画像（省略可）", component: { type: 19, custom_id: "board_image", required: false, min_values: 0, max_values: 4, file_types: ["image"] } }];
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
     data: {
@@ -325,7 +325,12 @@ async function handleBoardModal(d) {
   const mode = mparts[1] === "named" ? "named" : "anon";
   const channelId = mparts[2] || mparts[1];
   const fields = {};
-  for (const row of (d.data.components || [])) for (const c of (row.components || [])) fields[c.custom_id] = c.value || "";
+  for (const row of (d.data.components || [])) {
+    if (row.component) fields[row.component.custom_id] = row.component.values || row.component.value || "";
+    for (const c of (row.components || [])) fields[c.custom_id] = c.values || c.value || "";
+  }
+  const attachments = (d.data.resolved && d.data.resolved.attachments) || {};
+  const imageUrls = (Array.isArray(fields.board_image) ? fields.board_image : []).map((id) => attachments[id] && attachments[id].url).filter(Boolean);
   const name = mode === "named" ? (String(fields.board_name || "").trim() || "名無し") : "名無し";
   const body = String(fields.board_body || "").trim();
   if (!body) { await replyInteraction(d, { content: "本文が空だよ。" }); return; }
@@ -335,7 +340,7 @@ async function handleBoardModal(d) {
   try {
     const prevId = boardState.lastMessage && boardState.lastMessage[channelId];
     const posted = await api("POST", "/channels/" + channelId + "/messages", {
-      content: "**" + num + " 名前：" + name + "**\n" + body + (String(fields.board_image || "").trim() ? "\n" + String(fields.board_image).trim() : ""),
+      content: "**" + num + " 名前：" + name + "**\n" + body + (imageUrls.length ? "\n" + imageUrls.join("\n") : ""),
       allowed_mentions: { parse: [] },
       components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名", custom_id: "board_write:anon:" + channelId }, { type: 2, style: 2, label: "非匿名", custom_id: "board_write:named:" + channelId }] }],
     });
