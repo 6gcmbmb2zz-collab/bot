@@ -489,6 +489,22 @@ async function handleBackupServer(d) {
       channels: channels.map((c) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parent_id, position: c.position, topic: c.topic || null, permissionOverwrites: c.permission_overwrites || [] })),
       emojis: emojis.map((e) => ({ id: e.id, name: e.name, animated: !!e.animated })),
     };
+    backup.messages = {};
+    for (const c of channels.filter((x) => x.type === 0)) {
+      const all = [];
+      let before = null;
+      for (;;) {
+        const route = "/channels/" + c.id + "/messages?limit=100" + (before ? "&before=" + before : "");
+        let msgs;
+        try { msgs = await api("GET", route); } catch (e) { break; }
+        if (!msgs.length) break;
+        all.push(...msgs);
+        before = msgs[msgs.length - 1].id;
+        if (msgs.length < 100) break;
+        await sleep(500);
+      }
+      backup.messages[c.id] = all.reverse().map((m) => ({ id: m.id, authorId: m.author ? m.author.id : null, authorName: m.author ? m.author.username : null, content: m.content || "", attachments: (m.attachments || []).map((a) => a.url), timestamp: m.timestamp }));
+    }
     const file = path.join(__dirname, "backup-" + d.guild_id + ".json");
     fs.writeFileSync(file, JSON.stringify(backup, null, 2));
     await replyInteraction(d, { content: "バックアップを保存したよ: backup-" + d.guild_id + ".json（チャンネル" + channels.length + "個、ロール" + roles.length + "個、絵文字" + emojis.length + "個）" });
