@@ -130,10 +130,9 @@ const API = "https://discord.com/api/v10";
 async function api(method, route, body) {
   const res = await fetch(API + route, {
     method,
-    headers: {
-      Authorization: "Bot " + token,
-      "Content-Type": "application/json",
-    },
+    headers: body === undefined
+      ? { Authorization: "Bot " + token }
+      : { Authorization: "Bot " + token, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
