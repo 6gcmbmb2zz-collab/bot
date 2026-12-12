@@ -297,7 +297,7 @@ async function handleDeleteChannels(d) {
 
 async function getOrCreateVerifyRole(guildId) {
   const roles = await api("GET", "/guilds/" + guildId + "/roles");
-  let role = roles.find((r) => r.name === "認証済み");
+  let role = roles.find((r) => r.name === "客") || roles.find((r) => r.name === "認証済み");
   if (!role) {
     role = await api("POST", "/guilds/" + guildId + "/roles", { name: "認証済み", color: 0x7B6DC5, mentionable: false });
   }
@@ -327,7 +327,7 @@ async function handleSetupVerify(d) {
     } catch (e) { console.error("権限設定失敗 " + ch.name + ": " + e.message); }
     await sleep(400);
   }
-  await editDeferred(d, "認証を設定したよ。ロール「認証済み」を作成して、" + changed + "個のチャンネルを未認証から見えなくしたよ。\n次は #認証 で /verify-panel を打ってね。");
+  await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、" + changed + "個のチャンネルを未認証から見えなくしたよ。\n次は #認証 で /verify-panel を打ってね。");
 }
 
 async function handleVerifyPanel(d) {
