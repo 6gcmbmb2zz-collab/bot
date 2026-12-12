@@ -48,6 +48,13 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "add-product-channels",
+    description: "指定カテゴリに商品チャンネルを1つずつ作る（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -310,6 +317,49 @@ async function getOrCreateVerifyRole(guildId) {
   return role;
 }
 
+// 権限ビット
+const PERM_VIEW = 1024n;
+const PERM_SEND = 2048n;
+const PERM_SPEAK = 2097152n; // 1<<21
+const PERM_CREATE_PUBLIC_THREADS = 34359738368n; // 1<<35
+const PERM_CREATE_PRIVATE_THREADS = 68719476736n; // 1<<36
+const PERM_SEND_IN_THREADS = 274877906944n; // 1<<38
+const PERM_TALK = PERM_SEND | PERM_CREATE_PUBLIC_THREADS | PERM_CREATE_PRIVATE_THREADS | PERM_SEND_IN_THREADS;
+
+// 客ロールに絶対に見せないカテゴリ／チャンネル
+const PRIVATE_CATEGORY_NAMES = new Set(["運営", "チケット"]);
+const PRIVATE_CHANNEL_NAMES = new Set(["運営チャット", "注文ログ", "売上メモ", "moderator-only"]);
+
+function cloneOverwrites(ch) {
+  return (ch.permission_overwrites || []).map((o) => ({ id: o.id, type: o.type, allow: String(o.allow), deny: String(o.deny) }));
+}
+
+// 既存の上書きを消さずに、指定ビットだけ allow/deny に寄せる
+function mergeOverwrite(overwrites, id, allowBits, denyBits) {
+  let ow = overwrites.find((o) => o.id === id);
+  if (!ow) { ow = { id, type: 0, allow: "0", deny: "0" }; overwrites.push(ow); }
+  let allow = BigInt(ow.allow), deny = BigInt(ow.deny);
+  allow = (allow | allowBits) & ~denyBits;
+  deny = (deny | denyBits) & ~allowBits;
+  ow.allow = String(allow); ow.deny = String(deny);
+  return overwrites;
+}
+
+function isPrivateChannel(ch, channels) {
+  if (ch.type === 4) return PRIVATE_CATEGORY_NAMES.has(ch.name);
+  if (PRIVATE_CHANNEL_NAMES.has(ch.name)) return true;
+  const parent = channels.find((c) => c.id === ch.parent_id);
+  return !!(parent && PRIVATE_CATEGORY_NAMES.has(parent.name));
+}
+
+// もともと非公開だったチャンネルか（@everyone が見えず、客ロールにも閲覧許可が付いていない）
+function wasPrivateBefore(ch, guildId, roleId) {
+  const everyone = (ch.permission_overwrites || []).find((o) => o.id === guildId);
+  if (!everyone || !(BigInt(everyone.deny) & PERM_VIEW)) return false;
+  const roleOw = (ch.permission_overwrites || []).find((o) => o.id === roleId);
+  return !(roleOw && (BigInt(roleOw.allow) & PERM_VIEW));
+}
+
 async function handleSetupVerify(d) {
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -322,20 +372,32 @@ async function handleSetupVerify(d) {
     channels.push(verifyCh);
   }
   let changed = 0;
-  const ticketCats = new Set(channels.filter((c) => c.type === 4 && c.name === "チケット").map((c) => c.id));
+  let keptPrivate = 0;
   for (const ch of channels) {
-    if (ch.id === verifyCh.id) continue;
-    if (ticketCats.has(ch.id) || ticketCats.has(ch.parent_id)) continue;
-    const overwrites = (ch.permission_overwrites || []).filter((o) => o.id !== guildId && o.id !== role.id);
-    overwrites.push({ id: guildId, type: 0, deny: "1024", allow: "0" });
-    overwrites.push({ id: role.id, type: 0, allow: "1024", deny: "0" });
+    let overwrites = cloneOverwrites(ch);
+    if (ch.id === verifyCh.id) {
+      // 認証チャンネルだけは未認証でも見える。発言はさせない。
+      mergeOverwrite(overwrites, guildId, PERM_VIEW, PERM_TALK);
+      mergeOverwrite(overwrites, role.id, PERM_VIEW, PERM_TALK);
+    } else if (isPrivateChannel(ch, channels) || wasPrivateBefore(ch, guildId, role.id)) {
+      // 運営・チケット・もともと非公開のチャンネルは客ロールに見せない。
+      // 旧版で客ロールに閲覧許可が付いてしまっていた場合もここで剥がす。
+      overwrites = overwrites.filter((o) => o.id !== role.id);
+      mergeOverwrite(overwrites, guildId, 0n, PERM_VIEW);
+      keptPrivate++;
+    } else {
+      // 公開チャンネル: 未認証は見えず、客ロールだけ見える。
+      // /setup-talk で付けた発言拒否など、既存の上書きは消さない。
+      mergeOverwrite(overwrites, guildId, 0n, PERM_VIEW);
+      mergeOverwrite(overwrites, role.id, PERM_VIEW, 0n);
+    }
     try {
       await api("PATCH", "/channels/" + ch.id, { permission_overwrites: overwrites });
       changed++;
     } catch (e) { console.error("権限設定失敗 " + ch.name + ": " + e.message); }
     await sleep(400);
   }
-  await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、" + changed + "個のチャンネルを未認証から見えなくしたよ。\n次は #認証 で /verify-panel を打ってね。");
+  await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、未認証は #認証 だけ見えるようにしたよ（" + changed + "個を設定、運営・チケットなど非公開" + keptPrivate + "個は客ロールからも見えないまま）。\n次は #認証 で Unify の /verify を打ってね。");
 }
 
 async function handleVerifyPanel(d) {
@@ -366,27 +428,54 @@ async function handleSetupTalk(d) {
   await deferInteraction(d);
   const role = await getOrCreateVerifyRole(guildId);
   const channels = await api("GET", "/guilds/" + guildId + "/channels");
-  const ticketCats = new Set(channels.filter((c) => c.type === 4 && c.name === "チケット").map((c) => c.id));
   const talkNames = new Set(["詐欺報告", "雑談", "詐欺・迷惑報告-scam-report"]);
   let changed = 0;
   for (const ch of channels) {
     if (ch.type === 4) continue;
-    if (ticketCats.has(ch.parent_id)) continue;
-    const overwrites = (ch.permission_overwrites || []).map((o) => ({ id: o.id, type: o.type, allow: String(o.allow), deny: String(o.deny) }));
-    let ow = overwrites.find((o) => o.id === role.id);
-    if (!ow) { ow = { id: role.id, type: 0, allow: "0", deny: "0" }; overwrites.push(ow); }
-    let allow = BigInt(ow.allow), deny = BigInt(ow.deny);
-    const SEND = 2048n;
-    if (talkNames.has(ch.name)) { allow |= SEND; deny &= ~SEND; }
-    else { deny |= SEND; allow &= ~SEND; }
-    ow.allow = String(allow); ow.deny = String(deny);
+    let overwrites = cloneOverwrites(ch);
+    if (isPrivateChannel(ch, channels)) {
+      // 運営・チケット配下は客ロールの上書き自体を剥がす（チケット作成者本人の上書きは残る）
+      if (!overwrites.some((o) => o.id === role.id)) continue;
+      overwrites = overwrites.filter((o) => o.id !== role.id);
+    } else if (talkNames.has(ch.name)) {
+      mergeOverwrite(overwrites, role.id, PERM_SEND | PERM_SEND_IN_THREADS, 0n);
+    } else {
+      // スレッド経由の発言と、VCでの発話も止める
+      const denyBits = PERM_TALK | ((ch.type === 2 || ch.type === 13) ? PERM_SPEAK : 0n);
+      mergeOverwrite(overwrites, role.id, 0n, denyBits);
+    }
     try {
       await api("PATCH", "/channels/" + ch.id, { permission_overwrites: overwrites });
       changed++;
     } catch (e) { console.error("発言権限設定失敗 " + ch.name + ": " + e.message); }
     await sleep(400);
   }
-  await editDeferred(d, "客ロールが喋れるのは詐欺報告と雑談だけにしたよ（" + changed + "個のチャンネルを設定）。チケット内はそのまま喋れるよ。");
+  await editDeferred(d, "客ロールが喋れるのは詐欺報告と雑談だけにしたよ（" + changed + "個のチャンネルを設定、スレッドとVC発話も含む）。自分のチケット内はそのまま喋れるよ。");
+}
+
+const PRODUCT_CHANNELS = [
+  { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
+  { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
+  { name: "stremio-2-1-4-ios", topic: "Stremio 2.1.4 (iOS)｜映画・ドラマのカタログとアドオン再生に対応｜100円" },
+  { name: "署名・導入サポート", topic: "IPAを自分のiPhoneに入れるお手伝い｜Feather / SideStore導入案内｜価格：要相談" },
+];
+async function handleAddProductChannels(d) {
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const catId = optValue(d, "category_id");
+  await deferInteraction(d);
+  const channels = await api("GET", "/guilds/" + guildId + "/channels");
+  const cat = channels.find((c) => c.id === catId && c.type === 4);
+  if (!cat) { await editDeferred(d, "そのIDのカテゴリが見つからなかったよ。カテゴリIDを確認してね。"); return; }
+  const existing = new Set(channels.filter((c) => c.parent_id === catId).map((c) => c.name));
+  const made = [], skipped = [];
+  for (const item of PRODUCT_CHANNELS) {
+    if (existing.has(item.name)) { skipped.push(item.name); continue; }
+    await api("POST", "/guilds/" + guildId + "/channels", { name: item.name, type: 0, parent_id: catId, topic: item.topic });
+    made.push(item.name);
+    await sleep(400);
+  }
+  await editDeferred(d, "カテゴリ「" + cat.name + "」に商品チャンネルを作ったよ。\n作成: " + (made.join(", ") || "なし") + (skipped.length ? "\n既にあったのでスキップ: " + skipped.join(", ") : ""));
 }
 
 let seq = null;
@@ -444,6 +533,8 @@ function connect() {
         try { await handleVerifyPanel(d); } catch (e) { console.error("verify-panelに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-talk") {
         try { await handleSetupTalk(d); } catch (e) { console.error("setup-talkに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "add-product-channels") {
+        try { await handleAddProductChannels(d); } catch (e) { console.error("add-product-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
