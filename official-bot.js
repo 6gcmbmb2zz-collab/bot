@@ -299,7 +299,7 @@ async function handleBoardPanel(d) {
   try {
     await api("POST", "/channels/" + d.channel_id + "/messages", {
       content: "# 📋 掲示板\n\n> 下のボタンから書き込めます。",
-      components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名で書き込む", custom_id: "board_write:anon:" + String(opts.channel_id) }, { type: 2, style: 2, label: "名前付きで書き込む", custom_id: "board_write:named:" + String(opts.channel_id) }] }],
+      components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名", custom_id: "board_write:anon:" + String(opts.channel_id) }, { type: 2, style: 2, label: "非匿名", custom_id: "board_write:named:" + String(opts.channel_id) }] }],
     });
     await replyInteraction(d, { content: "掲示板パネルを投稿したよ。" });
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
@@ -309,8 +309,8 @@ async function handleBoardWriteButton(d) {
   const mode = parts[1] === "named" ? "named" : "anon";
   const channelId = parts[2] || parts[1];
   const comps = mode === "named"
-    ? [{ type: 1, components: [{ type: 4, custom_id: "board_name", label: "名前", style: 1, required: true, max_length: 50 }] }, { type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }]
-    : [{ type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }];
+    ? [{ type: 1, components: [{ type: 4, custom_id: "board_name", label: "名前", style: 1, required: true, max_length: 50 }] }, { type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }, { type: 1, components: [{ type: 4, custom_id: "board_image", label: "画像URL（省略可）", style: 1, required: false, max_length: 500 }] }]
+    : [{ type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] }, { type: 1, components: [{ type: 4, custom_id: "board_image", label: "画像URL（省略可）", style: 1, required: false, max_length: 500 }] }];
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
     data: {
@@ -335,9 +335,9 @@ async function handleBoardModal(d) {
   try {
     const prevId = boardState.lastMessage && boardState.lastMessage[channelId];
     const posted = await api("POST", "/channels/" + channelId + "/messages", {
-      content: "**" + num + " 名前：" + name + "**\n" + body,
+      content: "**" + num + " 名前：" + name + "**\n" + body + (String(fields.board_image || "").trim() ? "\n" + String(fields.board_image).trim() : ""),
       allowed_mentions: { parse: [] },
-      components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名で書き込む", custom_id: "board_write:anon:" + channelId }, { type: 2, style: 2, label: "名前付きで書き込む", custom_id: "board_write:named:" + channelId }] }],
+      components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名", custom_id: "board_write:anon:" + channelId }, { type: 2, style: 2, label: "非匿名", custom_id: "board_write:named:" + channelId }] }],
     });
     if (!boardState.lastMessage) boardState.lastMessage = {};
     boardState.lastMessage[channelId] = posted.id;
