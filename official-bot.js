@@ -85,6 +85,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "join-log",
+    description: "既存メンバーの入室ログを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -596,6 +602,39 @@ async function handleRestoreConfirm(d) {
     await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "復元完了: チャンネル" + made + "個作成、メッセージ" + posted + "件投稿したよ。" });
   } catch (e) {
     try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "復元に失敗: " + e.message }); } catch (e2) { /* ignore */ }
+  }
+}
+
+
+async function handleJoinLog(d) {
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
+  try {
+    const members = [];
+    let after = "0";
+    for (;;) {
+      const page = await api("GET", "/guilds/" + d.guild_id + "/members?limit=1000&after=" + after);
+      if (!page.length) break;
+      members.push(...page);
+      after = page[page.length - 1].user.id;
+      if (page.length < 1000) break;
+      await sleep(500);
+    }
+    members.sort((a, b) => new Date(a.joined_at) - new Date(b.joined_at));
+    let text = "# 入室ログ\n";
+    for (const m of members) {
+      const line = "- <@" + m.user.id + "> " + m.user.username + "（" + String(m.joined_at).slice(0, 10) + "）\n";
+      if (text.length + line.length > 1900) {
+        await api("POST", "/channels/" + d.channel_id + "/messages", { content: text, allowed_mentions: { parse: [] } });
+        text = "";
+        await sleep(800);
+      }
+      text += line;
+    }
+    if (text) await api("POST", "/channels/" + d.channel_id + "/messages", { content: text, allowed_mentions: { parse: [] } });
+    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "入室ログを投稿したよ（" + members.length + "人）。" });
+  } catch (e) {
+    try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "入室ログに失敗: " + e.message + "（Server Members Intentが要るかも）" }); } catch (e2) { /* ignore */ }
   }
 }
 
@@ -1249,6 +1288,8 @@ function connect() {
         try { await handleRestoreServer(d); } catch (e) { console.error("restore-serverに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("restore")) {
         try { await handleRestoreConfirm(d); } catch (e) { console.error("restore確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "join-log") {
+        try { await handleJoinLog(d); } catch (e) { console.error("join-logに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
