@@ -55,6 +55,13 @@ const COMMANDS = [
     options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
   },
   {
+    name: "post-product-messages",
+    description: "商品チャンネルに説明メッセージを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -485,6 +492,35 @@ async function handleAddProductChannels(d) {
   await editDeferred(d, "カテゴリ「" + cat.name + "」に商品チャンネルを作ったよ。\n作成: " + (made.join(", ") || "なし") + (skipped.length ? "\n既にあったのでスキップ: " + skipped.join(", ") : ""));
 }
 
+const PRODUCT_MESSAGES = {
+  "nuvio-1-1-0-beta7": "# 🎬 Nuvio\\n> 映画・アニメ・ドラマをまとめて見られるメディアアプリ\\n\\n- **最新バージョン：1.1.0 Beta 7**\\n- アドオンを追加して作品を検索・再生\\n- 日本語・韓国語字幕に対応したアドオンが使える\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "wqfiles-0-9-51": "# 📁 WQFiles\\n> iPhone内のファイルを扱えるファイルマネージャー\\n\\n- **最新バージョン：0.9.51**\\n- ファイルの閲覧・移動・名前変更\\n- ZIPなどの展開に対応\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "stremio-2-1-4-ios": "# 📺 Stremio（iOS）\\n> 映画・ドラマのカタログとアドオン再生に対応\\n\\n- **最新バージョン：2.1.4**\\n- アドオンで作品を検索・再生\\n- 字幕アドオンと組み合わせ可能\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "ppsspp": "# 🎮 PPSSPP\\n> PSPエミュレーター\\n\\n- **最新バージョン：2.0**\\n- 自分で用意したPSPゲームをiPhoneで遊べる\\n- JIT有効化で動作が安定\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "palladium-1-5-2": "# ⬇️ Palladium\\n> 動画・音声ダウンローダー\\n\\n- **最新バージョン：1.5.2**\\n- 動画や音声をiPhoneに保存できる\\n- 共有メニューからも使える\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "swipterm-0-1-2": "# 💻 Swipterm\\n> iPhoneでLinuxターミナルが使えるアプリ\\n\\n- **最新バージョン：0.1.2**\\n- Debianコンテナでコマンド実行\\n- botやスクリプトの常駐に便利\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "swipt-0-1-0": "# ⚡ Swipt\\n> SwiptermのJIT有効化用コンパニオンアプリ\\n\\n- **最新バージョン：0.1.0**\\n- Swiptermとセットで使う\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "hinoki-2-0-0": "# 🕹️ Hinoki\\n> PS Vita / 3DSエミュレーター\\n\\n- **最新バージョン：2.0.0**\\n- 自分で用意したゲーム・ファームウェアが必要\\n- JIT必須\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "stikdebug-3-2-2": "# 🔧 StikDebug\\n> サイドロードアプリのJIT有効化ツール\\n\\n- **最新バージョン：3.2.2**\\n- エミュレーターの動作安定に必要\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。",
+  "ipadn-2-3-5": "# 📦 iPadn\\n> App StoreアプリのIPA取得ツール\\n\\n- **最新バージョン：2.3.5**\\n- 旧バージョンの入手にも対応\\n- **価格：100円**\\n\\n購入・質問はチケットからお願いします。"
+};
+async function handlePostProductMessages(d) {
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const catId = ((d.data.options || []).find((o) => o.name === "category_id") || {}).value;
+  await deferInteraction(d);
+  const channels = await api("GET", "/guilds/" + guildId + "/channels");
+  const targets = channels.filter((c) => c.parent_id === catId && PRODUCT_MESSAGES[c.name]);
+  if (!targets.length) { await editDeferred(d, "そのカテゴリに商品チャンネルが見つからなかったよ。"); return; }
+  const done = [];
+  for (const ch of targets) {
+    await api("POST", "/channels/" + ch.id + "/messages", { content: PRODUCT_MESSAGES[ch.name] });
+    done.push(ch.name);
+    await sleep(500);
+  }
+  await editDeferred(d, done.length + "個のチャンネルに説明メッセージを投稿したよ。\n" + done.join(", "));
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -542,6 +578,8 @@ function connect() {
         try { await handleSetupTalk(d); } catch (e) { console.error("setup-talkに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "add-product-channels") {
         try { await handleAddProductChannels(d); } catch (e) { console.error("add-product-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "post-product-messages") {
+        try { await handlePostProductMessages(d); } catch (e) { console.error("post-product-messagesに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
