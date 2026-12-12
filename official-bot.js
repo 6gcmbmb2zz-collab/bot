@@ -60,6 +60,12 @@ const COMMANDS = [
     options: [{ name: "channel_id", description: "投稿先チャンネルID", type: 3, required: true }],
   },
   {
+    name: "nuke",
+    description: "このチャンネルのメッセージを全部消す（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -340,6 +346,55 @@ async function handleBoardModal(d) {
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 6 });
     try { await api("DELETE", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original"); } catch (e) { /* ignore */ }
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
+}
+
+
+const pendingNukes = new Map();
+async function handleNuke(d) {
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingNukes.set(key, { channelId: d.channel_id, userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
+  await replyInteraction(d, {
+    content: "本当にこのチャンネルのメッセージを全部消す？ 戻せないよ。",
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "全部消す", custom_id: "nuke:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "nuke-cancel:" + key },
+    ] }],
+  });
+}
+async function handleNukeConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("nuke-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingNukes.get(key);
+  pendingNukes.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!pending || pending.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度コマンドを実行してね。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) { await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" }); return; }
+  await replyInteraction(d, { content: "削除を開始するよ…" });
+  let done = 0;
+  for (;;) {
+    let msgs;
+    try { msgs = await api("GET", "/channels/" + pending.channelId + "/messages?limit=100"); }
+    catch (e) { console.error("nuke取得失敗:", e.message); break; }
+    if (!msgs.length) break;
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const bulk = msgs.filter((m) => new Date(m.timestamp).getTime() > cutoff);
+    const old = msgs.filter((m) => new Date(m.timestamp).getTime() <= cutoff);
+    if (bulk.length >= 2) {
+      try { await api("POST", "/channels/" + pending.channelId + "/messages/bulk-delete", { messages: bulk.map((m) => m.id) }); done += bulk.length; }
+      catch (e) { console.error("bulk-delete失敗:", e.message); break; }
+    } else if (bulk.length === 1) {
+      try { await api("DELETE", "/channels/" + pending.channelId + "/messages/" + bulk[0].id); done++; } catch (e) { break; }
+    }
+    for (const m of old) {
+      try { await api("DELETE", "/channels/" + pending.channelId + "/messages/" + m.id); done++; } catch (e) { /* ignore */ }
+      await sleep(800);
+    }
+    await sleep(1000);
+  }
+  console.log("nuke完了: " + done + "件削除");
 }
 
 async function handleCreateForum(d) {
@@ -978,6 +1033,10 @@ function connect() {
         try { await handleBoardWriteButton(d); } catch (e) { console.error("board_writeに失敗:", e.message); }
       } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("board_modal:")) {
         try { await handleBoardModal(d); } catch (e) { console.error("board_modalに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "nuke") {
+        try { await handleNuke(d); } catch (e) { console.error("nukeに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("nuke")) {
+        try { await handleNukeConfirm(d); } catch (e) { console.error("nuke確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
