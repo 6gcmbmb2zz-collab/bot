@@ -20,6 +20,12 @@ const COMMANDS = [
       { name: "dry_run", description: "trueなら消さずに一覧だけ表示", type: 5, required: false },
     ],
   },
+  {
+    name: "setup-shop",
+    description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -172,6 +178,80 @@ async function handleDeleteConfirm(d) {
   console.log("チャンネル一括削除完了: 成功" + done + " / 失敗" + failed);
 }
 
+// ショップ鯖の初期構成。Unify（商品・実績）/ Ticket Tool（チケット）/ Invite Tracker（招待特典）を置く場所を想定。
+const SHOP_LAYOUT = [
+  { category: "✨welcome✨", channels: ["詐欺・迷惑報告-scam-report", "出入口-joinlog", "お知らせ-announce", "ロール付与-roll", "利用規約-rules", "格安販売-cheap", "購入お問い合わせ-support", "対応状況-support-status", "実績ロール申請", "bot導入-setup", "コミュニティ-community", "仲介ランキング表", "支援", "常設イベント"] },
+  { category: "🤝Vouch🤝", channels: ["実績review", "自販機実績vd", "換金実績exc", "仲介実績-vouch", "相互実績mutual"] },
+  { category: "💰🛒マーケット🛒💰", channels: ["販売ルール-rules", "自由販売-free-market", "ltcその他換金-etc", "アカウント販売-acc", "代行・代理自由販売", "ファイト-販売", "ファイト-買取", "goup-販売", "goup-買取", "glow-販売", "glow-買取", "モンコレ-販売", "モンコレ-買取"] },
+  { category: "運営", private: true, channels: ["運営チャット", "注文ログ", "売上メモ"] },
+];
+
+async function deferInteraction(d) {
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 5,
+    data: { flags: 64 },
+  });
+}
+
+async function editDeferred(d, content) {
+  await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", {
+    content,
+  });
+}
+
+async function handleSetupShop(d) {
+  const guildId = d.guild_id;
+  if (!guildId) {
+    await replyInteraction(d, { content: "サーバー内で実行してね。" });
+    return;
+  }
+  await deferInteraction(d);
+  const existing = await api("GET", "/guilds/" + guildId + "/channels");
+  const byName = new Map(existing.map((c) => [c.type + ":" + c.name, c]));
+  const privateOverwrites = [{ id: guildId, type: 0, deny: "1024" }]; // @everyone: VIEW_CHANNEL拒否
+  let created = 0;
+  let skipped = 0;
+  const lines = [];
+  for (const group of SHOP_LAYOUT) {
+    let cat = byName.get("4:" + group.category);
+    if (!cat) {
+      cat = await api("POST", "/guilds/" + guildId + "/channels", {
+        name: group.category,
+        type: 4,
+        permission_overwrites: group.private ? privateOverwrites : undefined,
+      });
+      created++;
+      await sleep(400);
+    } else {
+      skipped++;
+    }
+    lines.push("【" + group.category + "】");
+    for (const name of group.channels) {
+      const found = existing.find((c) => c.type === 0 && c.name === name);
+      if (found) {
+        skipped++;
+        lines.push("- #" + name + "（既にあるのでスキップ）");
+        continue;
+      }
+      await api("POST", "/guilds/" + guildId + "/channels", {
+        name,
+        type: 0,
+        parent_id: cat.id,
+        permission_overwrites: group.private ? privateOverwrites : undefined,
+      });
+      created++;
+      lines.push("- #" + name);
+      await sleep(400);
+    }
+  }
+  await editDeferred(
+    d,
+    "ショップ鯖の初期構成を作ったよ（作成" + created + "個 / スキップ" + skipped + "個）\n" +
+      lines.join("\n") +
+      "\n\n次は #購入お問い合わせ-support にTicket Toolのパネルを置いてね。"
+  );
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -217,6 +297,8 @@ function connect() {
         try { await handleDeleteConfirm(d); } catch (e) { console.error("確認処理に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-channels") {
         try { await handleDeleteAllChannels(d); } catch (e) { console.error("削除コマンドに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
+        try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
