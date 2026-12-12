@@ -332,7 +332,8 @@ async function handleBoardModal(d) {
       allowed_mentions: { parse: [] },
       components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名で書き込む", custom_id: "board_write:anon:" + channelId }, { type: 2, style: 2, label: "名前付きで書き込む", custom_id: "board_write:named:" + channelId }] }],
     });
-    await replyInteraction(d, { content: num + "番で投稿したよ。" });
+    await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 6 });
+    try { await api("DELETE", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original"); } catch (e) { /* ignore */ }
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
 }
 
