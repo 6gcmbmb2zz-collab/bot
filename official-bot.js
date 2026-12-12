@@ -36,6 +36,13 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "list-channels",
+    description: "カテゴリ内のチャンネルIDを全部書き出す（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -255,6 +262,20 @@ async function handleDeleteConfirm(d) {
   console.log("チャンネル一括削除完了: 成功" + done + " / 失敗" + failed);
 }
 
+
+
+async function handleListChannels(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  let channels;
+  try { channels = await api("GET", "/guilds/" + d.guild_id + "/channels"); }
+  catch (e) { await replyInteraction(d, { content: "取得に失敗: " + e.message }); return; }
+  const targets = channels.filter((c) => c.parent_id === String(opts.category_id)).sort((a, b) => a.position - b.position);
+  if (!targets.length) { await replyInteraction(d, { content: "そのカテゴリにチャンネルはないよ。" }); return; }
+  const lines = targets.map((c) => c.name + " " + c.id);
+  await replyInteraction(d, { content: "```\n" + lines.join("\n").slice(0, 1800) + "\n```" });
+}
 
 const pendingEmojiDeletes = new Map();
 async function handleDeleteAllEmojis(d) {
@@ -855,6 +876,8 @@ function connect() {
         try { await handleDeleteEmojiConfirm(d); } catch (e) { console.error("絵文字削除確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-emojis") {
         try { await handleDeleteAllEmojis(d); } catch (e) { console.error("delete-all-emojisに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "list-channels") {
+        try { await handleListChannels(d); } catch (e) { console.error("list-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
