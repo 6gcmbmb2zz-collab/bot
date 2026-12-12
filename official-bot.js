@@ -478,6 +478,7 @@ const PRODUCT_CHANNELS = [
   { name: "stikdebug-3-2-2", topic: "StikDebug 3.2.2｜サイドロードアプリのJIT有効化ツール｜100円" },
   { name: "ipadn-2-3-5", topic: "iPadn 2.3.5｜App StoreアプリのIPA取得・旧バージョン入手ツール｜100円" },
   { name: "reynard-0-24-3", topic: "Reynard｜GeckoエンジンのiOSブラウザ。拡張機能・ユーザースクリプト対応｜100円" },
+  { name: "ipa作成", topic: "IPA作成｜オリジナルアプリ・ウィジェット作成｜500円" },
   { name: "署名・導入サポート", topic: "IPAを自分のiPhoneに入れるお手伝い｜Feather / SideStore導入案内｜価格：要相談" },
 ];
 async function handleAddProductChannels(d) {
@@ -516,6 +517,7 @@ const PRODUCT_MESSAGES = {
   "hinoki-2-0-0": "# 🕹️ Hinoki\n\n> PS Vita / 3DSエミュレーター\n\n- **最新バージョン：2.0.0**\n- 自分で用意したゲーム・ファームウェアが必要\n- JIT必須\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "stikdebug-3-2-2": "# 🔧 StikDebug\n\n> サイドロードアプリのJIT有効化ツール\n\n- **最新バージョン：3.2.2**\n- エミュレーターの動作安定に必要\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "reynard-0-24-3": "# 🦊 Reynard\n\n> 高速なGeckoエンジンのiOSブラウザ\n\n- **最新バージョン：0.24.3**\n- 拡張機能・ユーザースクリプトに対応\n- ページ表示が速く、Firefox系の使い心地\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
+  "ipa作成": "# 🛠️ IPA作成\n\n> オリジナルアプリのIPAを作成します\n\n- **ウィジェット作成も可能**\n- ホーム画面ウィジェット、ランチャー、Webラッパーなど\n- 作りたいものをチケットで相談してください\n\n- **価格：500円**\n\n購入・質問はチケットからお願いします。",
   "ipadn-2-3-5": "# 📦 iPadn\n\n> App StoreアプリのIPA取得ツール\n\n- **最新バージョン：2.3.5**\n- 旧バージョンの入手にも対応\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。"
 };
 async function handlePostProductMessages(d) {
