@@ -462,7 +462,7 @@ const PRODUCT_CHANNELS = [
 async function handleAddProductChannels(d) {
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
-  const catId = optValue(d, "category_id");
+  const catId = ((d.data.options || []).find((o) => o.name === "category_id") || {}).value;
   await deferInteraction(d);
   const channels = await api("GET", "/guilds/" + guildId + "/channels");
   const cat = channels.find((c) => c.id === catId && c.type === 4);
