@@ -1,4 +1,5 @@
-// yay-join.js (v9: 401/403セッション切れを検知したら自動でプロファイル削除→再ログイン→再入室)
+// yay-join.js (v10: ログイン画面への遷移・Try again上限・入室タイムアウトでも自動復旧する)
+// v9: 401/403セッション切れを検知したら自動でプロファイル削除→再ログイン→再入室
 // v8: 403（Failed to Start Call）対策。Try again連打をやめ、間隔を空けて再試行（上限あり）
 // v7: 「Try again」エラー画面を入室済みと誤判定する問題を修正（クリックして再試行、監視中も検知）
 // v6: Participateクリックの不発対策（可視要素優先・実マウスクリック・別タブ追従・失敗時リロード）
@@ -79,6 +80,14 @@ async function snapshot(page) {
 }
 
 function hasBtn(snap, name) { return snap.buttons.indexOf(name) >= 0; }
+
+// セッション切れでログイン画面に戻されている状態かどうか
+// （401/403のエラー画面にならず、Loginボタンだけ出る形でも自動再ログインへ回す）
+function isLoggedOut(snap) {
+  if (hasBtn(snap, "Participate") || hasBtn(snap, "参加する")) return false;
+  if (hasBtn(snap, "Join") && hasBtn(snap, "Cancel")) return false;
+  return hasBtn(snap, "Login") || hasBtn(snap, "Log in") || hasBtn(snap, "ログイン");
+}
 
 async function clickByText(page, name) {
   try {
@@ -173,6 +182,10 @@ async function joinStateMachine(state, maxSec) {
       log("セッション切れを検知（401/403）。BODYTEXT:", snap.bodyText);
       return "auth";
     }
+    if (isLoggedOut(snap)) {
+      log("ログイン画面に戻されているのを検知。自動再ログインへ回します。URL:", snap.url);
+      return "auth";
+    }
     if (isInCall(snap)) {
       log("入室を確認:", snap.url);
       return true;
@@ -181,8 +194,8 @@ async function joinStateMachine(state, maxSec) {
       tryAgainCount++;
       log("エラー画面（Try again）を検知 (" + tryAgainCount + "回目)。BODYTEXT:", snap.bodyText);
       if (tryAgainCount >= 6) {
-        log("再試行の上限に達しました。ログインセッション切れや垢制限の可能性があります。再ログインを試してください");
-        return false;
+        log("再試行の上限に達しました。セッション切れの可能性が高いため、自動再ログインへ回します");
+        return "auth";
       }
       const waitSec = Math.min(15 * tryAgainCount, 90);
       log(waitSec + "秒待ってから Try again をクリックします（連打防止）");
@@ -288,6 +301,11 @@ async function runSession() {
     try { await browser.close(); } catch (e) {}
     return "auth";
   }
+  if (!joined) {
+    log("入室を確認できないまま時間切れ。ブラウザを開き直して最初からやり直します");
+    try { await browser.close(); } catch (e) {}
+    return "restart";
+  }
   if (joined) {
     for (let i = 0; i < 3; i++) {
       const r = MUSIC_FILE ? await enforceUnmute(state.page) : await enforceMute(state.page);
@@ -303,8 +321,8 @@ async function runSession() {
     try {
       await followCallTab(state);
       const snap = await snapshot(state.page);
-      if (isAuthError(snap)) {
-        log("監視中にセッション切れを検知（401/403）");
+      if (isAuthError(snap) || isLoggedOut(snap)) {
+        log("監視中にセッション切れを検知（401/403、またはログイン画面）");
         try { await browser.close(); } catch (e) {}
         return "auth";
       }
@@ -317,7 +335,11 @@ async function runSession() {
           try { await browser.close(); } catch (e) {}
           return "auth";
         }
-        if (!ok) { log("再入室に失敗。2分待ってから監視を続けます"); await sleep(120000); }
+        if (!ok) {
+          log("再入室を確認できませんでした。ブラウザを開き直して最初からやり直します");
+          try { await browser.close(); } catch (e) {}
+          return "restart";
+        }
       } else {
         if (MUSIC_FILE) await enforceUnmute(state.page); else await enforceMute(state.page);
         if (n % 24 === 0) log("生存確認 OK / URL:", snap.url);
@@ -330,8 +352,17 @@ async function runSession() {
 
 (async function () {
   const reloginTimes = [];
+  let restartCount = 0;
   while (true) {
     const result = await runSession();
+    if (result === "restart") {
+      restartCount++;
+      const waitSec = Math.min(60 * restartCount, 300);
+      log(waitSec + "秒待ってからセッションを開き直します（" + restartCount + "回目）");
+      await sleep(waitSec * 1000);
+      continue;
+    }
+    restartCount = 0;
     if (result !== "auth") break;
     const now = Date.now();
     while (reloginTimes.length && now - reloginTimes[0] > 30 * 60 * 1000) reloginTimes.shift();
