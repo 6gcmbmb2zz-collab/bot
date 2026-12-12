@@ -66,6 +66,13 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "replace-owner-posts",
+    description: "鯖主の投稿を全部bot投稿に置き換える（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "channel_id", description: "対象チャンネルID（省略でこのチャンネル）", type: 3, required: false }],
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -400,6 +407,65 @@ async function handleNukeConfirm(d) {
     await sleep(1000);
   }
   console.log("nuke完了: " + done + "件削除");
+}
+
+
+const pendingReplace = new Map();
+async function handleReplaceOwnerPosts(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const channelId = String(opts.channel_id || d.channel_id);
+  let guild;
+  try { guild = await api("GET", "/guilds/" + d.guild_id); }
+  catch (e) { await replyInteraction(d, { content: "取得に失敗: " + e.message }); return; }
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingReplace.set(key, { channelId, ownerId: guild.owner_id, userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
+  await replyInteraction(d, {
+    content: "このチャンネルの鯖主の投稿を全部、bot投稿に置き換えて元の投稿を消す？",
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "置き換える", custom_id: "replace:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "replace-cancel:" + key },
+    ] }],
+  });
+}
+async function handleReplaceConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("replace-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingReplace.get(key);
+  pendingReplace.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!pending || pending.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度コマンドを実行してね。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) { await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" }); return; }
+  await replyInteraction(d, { content: "置き換えを開始するよ…" });
+  const all = [];
+  let before = null;
+  for (;;) {
+    const route = "/channels/" + pending.channelId + "/messages?limit=100" + (before ? "&before=" + before : "");
+    let msgs;
+    try { msgs = await api("GET", route); } catch (e) { console.error("replace取得失敗:", e.message); break; }
+    if (!msgs.length) break;
+    all.push(...msgs);
+    before = msgs[msgs.length - 1].id;
+    if (msgs.length < 100) break;
+    await sleep(500);
+  }
+  const targets = all.filter((m) => m.author && m.author.id === pending.ownerId).reverse();
+  let done = 0;
+  for (const m of targets) {
+    const urls = (m.attachments || []).map((a) => a.url);
+    const content = [m.content || "", ...urls].filter(Boolean).join("\n").slice(0, 2000);
+    if (!content) continue;
+    try {
+      await api("POST", "/channels/" + pending.channelId + "/messages", { content, allowed_mentions: { parse: [] } });
+      await api("DELETE", "/channels/" + pending.channelId + "/messages/" + m.id);
+      done++;
+    } catch (e) { console.error("replace失敗:", e.message); }
+    await sleep(800);
+  }
+  console.log("置き換え完了: " + done + "件");
 }
 
 async function handleCreateForum(d) {
@@ -1042,6 +1108,10 @@ function connect() {
         try { await handleNuke(d); } catch (e) { console.error("nukeに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("nuke")) {
         try { await handleNukeConfirm(d); } catch (e) { console.error("nuke確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "replace-owner-posts") {
+        try { await handleReplaceOwnerPosts(d); } catch (e) { console.error("replace-owner-postsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("replace")) {
+        try { await handleReplaceConfirm(d); } catch (e) { console.error("replace確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
