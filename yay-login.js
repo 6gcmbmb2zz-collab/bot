@@ -1,4 +1,4 @@
-// yay-login.js (v5 診断版2)
+// yay-login.js (v6: ログイン画面が出ない時はサイトデータを消して自動で開き直す。失敗時は終了コード2)
 // Yay ウェブ版にサブ垢（メール）でログインするスクリプト（Swipterm / Node.js 用）
 // 認証情報は ~/yay-login.txt（1行目: メールアドレス / 2行目: パスワード、権限600）から読む
 // v5: ログインAPIのエラー本文と、送信データの「キー名だけ」（値は出さない）を記録する
@@ -77,29 +77,70 @@ function log() {
       }
     }
   });
+  const LOGIN_TEXTS = ["Login", "Log in", "ログイン", "Sign in", "サインイン"];
+  async function diagState(label) {
+    try {
+      const st = await page.evaluate(function () {
+        const btns = [];
+        const els = document.querySelectorAll("button, [role=button], a");
+        for (let i = 0; i < els.length && btns.length < 20; i++) {
+          const t = (els[i].innerText || els[i].textContent || "").trim().replace(/\s+/g, " ");
+          if (t) btns.push(t.slice(0, 40));
+        }
+        return {
+          url: location.href,
+          hasEmail: !!document.querySelector('input[name="email"]'),
+          hasPassword: !!document.querySelector('input[name="password"]'),
+          buttons: btns,
+          bodyText: (document.body.innerText || "").trim().replace(/\s+/g, " ").slice(0, 400)
+        };
+      });
+      log(label, "URL:", st.url, "/ メール欄 =", st.hasEmail, "/ パスワード欄 =", st.hasPassword);
+      log(label, "ボタン候補:", JSON.stringify(st.buttons));
+      log(label, "BODYTEXT:", st.bodyText);
+    } catch (e) { log(label, "診断取得失敗:", e.message); }
+  }
+  async function waitLoginScreen(timeoutMs) {
+    try {
+      await page.waitForFunction(function (texts) {
+        if (document.querySelector('input[name="email"]')) return true;
+        const els = document.querySelectorAll("button, [role=button], a");
+        for (let i = 0; i < els.length; i++) {
+          if (texts.indexOf((els[i].innerText || els[i].textContent || "").trim()) >= 0) return true;
+        }
+        return false;
+      }, { timeout: timeoutMs }, LOGIN_TEXTS);
+      return true;
+    } catch (e) { return false; }
+  }
   log("yay.space を開きます");
   await page.goto("https://yay.space/", { waitUntil: "domcontentloaded", timeout: 120000 });
-  try {
-    await page.waitForFunction(function () {
-      if (document.querySelector('input[name="email"]')) return true;
-      const els = document.querySelectorAll("button, [role=button], a");
-      for (let i = 0; i < els.length; i++) {
-        if ((els[i].innerText || els[i].textContent || "").trim() === "Login") return true;
-      }
-      return false;
-    }, { timeout: 90000 });
-  } catch (e) { log("画面の準備: タイムアウト"); }
+  if (!(await waitLoginScreen(90000))) {
+    log("画面の準備: タイムアウト");
+    await diagState("DIAG1:");
+    try {
+      const client = await page.createCDPSession();
+      await client.send("Network.clearBrowserCookies");
+      await client.send("Storage.clearDataForOrigin", { origin: "https://yay.space", storageTypes: "all" });
+      log("サイトデータを消去しました。開き直します");
+    } catch (e) { log("サイトデータ消去失敗:", e.message); }
+    await page.goto("https://yay.space/", { waitUntil: "domcontentloaded", timeout: 120000 });
+    if (!(await waitLoginScreen(60000))) {
+      log("画面の準備: 再試行もタイムアウト");
+      await diagState("DIAG2:");
+    }
+  }
   const hasForm = await page.evaluate(function () {
     return !!document.querySelector('input[name="password"]');
   });
   if (!hasForm) {
-    const clicked = await page.evaluate(function () {
+    const clicked = await page.evaluate(function (texts) {
       const els = document.querySelectorAll("button, [role=button], a");
       for (let i = 0; i < els.length; i++) {
-        if ((els[i].innerText || els[i].textContent || "").trim() === "Login") { els[i].click(); return true; }
+        if (texts.indexOf((els[i].innerText || els[i].textContent || "").trim()) >= 0) { els[i].click(); return true; }
       }
       return false;
-    });
+    }, LOGIN_TEXTS);
     log("Login ボタンをクリック:", clicked);
     await page.waitForSelector('input[name="password"]', { visible: true, timeout: 60000 });
     await sleep(1000);
@@ -122,7 +163,8 @@ function log() {
       if (!node) break;
       const btns = node.querySelectorAll("button, [role=button]");
       for (let i = 0; i < btns.length; i++) {
-        if ((btns[i].innerText || btns[i].textContent || "").trim() === "Login" && !btns[i].disabled) return btns[i];
+        const t = (btns[i].innerText || btns[i].textContent || "").trim();
+        if (["Login", "Log in", "ログイン", "Sign in", "サインイン"].indexOf(t) >= 0 && !btns[i].disabled) return btns[i];
       }
     }
     return null;
@@ -153,5 +195,9 @@ function log() {
   log("STATE: メール入力欄 =", state.hasEmailInput, "/ Loginボタン =", state.hasLoginButton, "（両方 false ならログイン成功の可能性大）");
   log("BODYTEXT:", state.bodyText);
   await browser.close();
+  if (state.hasEmailInput || state.hasLoginButton) {
+    log("ログイン失敗の可能性があります（終了コード2）");
+    process.exit(2);
+  }
   log("完了");
 })().catch(function (e) { console.error("ERROR:", e.message); process.exit(1); });

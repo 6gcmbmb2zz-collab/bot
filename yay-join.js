@@ -1,4 +1,4 @@
-// yay-join.js (v8)
+// yay-join.js (v9: 401/403セッション切れを検知したら自動でプロファイル削除→再ログイン→再入室)
 // v8: 403（Failed to Start Call）対策。Try again連打をやめ、間隔を空けて再試行（上限あり）
 // v7: 「Try again」エラー画面を入室済みと誤判定する問題を修正（クリックして再試行、監視中も検知）
 // v6: Participateクリックの不発対策（可視要素優先・実マウスクリック・別タブ追従・失敗時リロード）
@@ -8,6 +8,32 @@
 // 使い方: xvfb-run -a node yay-join.js <ルームURL> [--music /home/iphone/song.wav]
 const puppeteer = require("puppeteer-core");
 const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
+
+const PROFILE_DIR = "/home/iphone/yay-profile";
+
+// セッション切れ（401/403）のエラー画面かどうか
+function isAuthError(snap) {
+  return snap.bodyText.indexOf("Failed to Start Call") >= 0 && /(401|403)/.test(snap.bodyText);
+}
+
+// プロファイルを消して yay-login.js で再ログインする（認証情報は ~/yay-login.txt のまま）
+function autoRelogin() {
+  return new Promise(function (resolve) {
+    log("自動再ログイン: プロファイルを削除します:", PROFILE_DIR);
+    try { fs.rmSync(PROFILE_DIR, { recursive: true, force: true }); }
+    catch (e) { log("プロファイル削除エラー:", e.message); }
+    const loginScript = path.join(__dirname, "yay-login.js");
+    log("自動再ログイン: yay-login.js を実行します");
+    const child = spawn(process.execPath, [loginScript], { stdio: "inherit", env: process.env });
+    child.on("error", function (e) { log("自動再ログイン: 起動エラー:", e.message); resolve(false); });
+    child.on("close", function (code) {
+      log("自動再ログイン: yay-login.js 終了コード =", code);
+      resolve(code === 0);
+    });
+  });
+}
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function log() {
@@ -143,6 +169,10 @@ async function joinStateMachine(state, maxSec) {
   while (Date.now() < deadline) {
     if (await followCallTab(state)) page = state.page;
     const snap = await snapshot(page);
+    if (isAuthError(snap)) {
+      log("セッション切れを検知（401/403）。BODYTEXT:", snap.bodyText);
+      return "auth";
+    }
     if (isInCall(snap)) {
       log("入室を確認:", snap.url);
       return true;
@@ -221,7 +251,7 @@ async function joinStateMachine(state, maxSec) {
   return false;
 }
 
-(async function () {
+async function runSession() {
   const headless = !process.env.DISPLAY;
   log("Chromium 起動中... headless =", headless, "/ 音楽モード =", !!MUSIC_FILE);
   const launchArgs = [
@@ -238,7 +268,7 @@ async function joinStateMachine(state, maxSec) {
   const browser = await puppeteer.launch({
     executablePath: "/usr/bin/chromium",
     headless: headless,
-    userDataDir: "/home/iphone/yay-profile",
+    userDataDir: PROFILE_DIR,
     ignoreDefaultArgs: ["--enable-automation"],
     args: launchArgs
   });
@@ -254,6 +284,10 @@ async function joinStateMachine(state, maxSec) {
   await sleep(5000);
   const joined = await joinStateMachine(state, 240);
   log("入室フロー結果:", joined);
+  if (joined === "auth") {
+    try { await browser.close(); } catch (e) {}
+    return "auth";
+  }
   if (joined) {
     for (let i = 0; i < 3; i++) {
       const r = MUSIC_FILE ? await enforceUnmute(state.page) : await enforceMute(state.page);
@@ -269,11 +303,20 @@ async function joinStateMachine(state, maxSec) {
     try {
       await followCallTab(state);
       const snap = await snapshot(state.page);
+      if (isAuthError(snap)) {
+        log("監視中にセッション切れを検知（401/403）");
+        try { await browser.close(); } catch (e) {}
+        return "auth";
+      }
       const kicked = hasBtn(snap, "Try again") || hasBtn(snap, "Participate") || hasBtn(snap, "参加する") || (hasBtn(snap, "Join") && hasBtn(snap, "Cancel"));
       if (kicked) {
         log("退出状態を検知。再入室します");
         const ok = await joinStateMachine(state, 600);
         log("再入室結果:", ok);
+        if (ok === "auth") {
+          try { await browser.close(); } catch (e) {}
+          return "auth";
+        }
         if (!ok) { log("再入室に失敗。2分待ってから監視を続けます"); await sleep(120000); }
       } else {
         if (MUSIC_FILE) await enforceUnmute(state.page); else await enforceMute(state.page);
@@ -282,5 +325,24 @@ async function joinStateMachine(state, maxSec) {
     } catch (e) {
       log("監視エラー（継続します）:", e.message.slice(0, 80));
     }
+  }
+}
+
+(async function () {
+  const reloginTimes = [];
+  while (true) {
+    const result = await runSession();
+    if (result !== "auth") break;
+    const now = Date.now();
+    while (reloginTimes.length && now - reloginTimes[0] > 30 * 60 * 1000) reloginTimes.shift();
+    if (reloginTimes.length >= 3) {
+      log("自動再ログインが短時間に繰り返されています。10分待ってから再試行します");
+      await sleep(10 * 60 * 1000);
+      reloginTimes.length = 0;
+    }
+    reloginTimes.push(Date.now());
+    const ok = await autoRelogin();
+    log("自動再ログイン結果:", ok, "。ルームへ入り直します");
+    await sleep(5000);
   }
 })().catch(function (e) { console.error("ERROR:", e.message); process.exit(1); });
