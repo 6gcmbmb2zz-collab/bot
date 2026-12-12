@@ -327,11 +327,16 @@ async function handleBoardModal(d) {
   const num = boardState.counters[channelId];
   saveBoard();
   try {
-    await api("POST", "/channels/" + channelId + "/messages", {
+    const prevId = boardState.lastMessage && boardState.lastMessage[channelId];
+    const posted = await api("POST", "/channels/" + channelId + "/messages", {
       content: "**" + num + " 名前：" + name + "**\n" + body,
       allowed_mentions: { parse: [] },
       components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名で書き込む", custom_id: "board_write:anon:" + channelId }, { type: 2, style: 2, label: "名前付きで書き込む", custom_id: "board_write:named:" + channelId }] }],
     });
+    if (!boardState.lastMessage) boardState.lastMessage = {};
+    boardState.lastMessage[channelId] = posted.id;
+    saveBoard();
+    if (prevId) { try { await api("PATCH", "/channels/" + channelId + "/messages/" + prevId, { components: [] }); } catch (e) { /* ignore */ } }
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 6 });
     try { await api("DELETE", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original"); } catch (e) { /* ignore */ }
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
