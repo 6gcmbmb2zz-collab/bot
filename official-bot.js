@@ -79,6 +79,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "restore-server",
+    description: "バックアップからチャンネル・カテゴリ・ロールを復元する（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -510,6 +516,87 @@ async function handleBackupServer(d) {
     fs.writeFileSync(file, JSON.stringify(backup, null, 2));
     await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "バックアップを保存したよ: backup-" + d.guild_id + ".json（チャンネル" + channels.length + "個、ロール" + roles.length + "個、絵文字" + emojis.length + "個）" });
   } catch (e) { try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "バックアップに失敗: " + e.message }); } catch (e2) { /* ignore */ } }
+}
+
+
+const pendingRestores = new Map();
+async function handleRestoreServer(d) {
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const file = path.join(__dirname, "backup-" + d.guild_id + ".json");
+  if (!fs.existsSync(file)) { await replyInteraction(d, { content: "バックアップファイルがないよ。先に /backup-server を実行してね。" }); return; }
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingRestores.set(key, { guildId: d.guild_id, userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
+  await replyInteraction(d, {
+    content: "バックアップから復元する？ 既にあるチャンネルはそのままで、足りない分を作るよ。",
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "復元する", custom_id: "restore:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "restore-cancel:" + key },
+    ] }],
+  });
+}
+async function handleRestoreConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("restore-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingRestores.get(key);
+  pendingRestores.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!pending || pending.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度コマンドを実行してね。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) { await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
+  try {
+    const backup = JSON.parse(fs.readFileSync(path.join(__dirname, "backup-" + pending.guildId + ".json"), "utf8"));
+    const existingRoles = await api("GET", "/guilds/" + pending.guildId + "/roles");
+    const roleMap = {};
+    for (const r of backup.roles) {
+      const found = existingRoles.find((x) => x.name === r.name);
+      if (found) { roleMap[r.id] = found.id; continue; }
+      if (r.name === "@everyone") { roleMap[r.id] = pending.guildId; continue; }
+      try {
+        const created = await api("POST", "/guilds/" + pending.guildId + "/roles", { name: r.name, color: r.color, permissions: r.permissions, mentionable: r.mentionable, hoist: r.hoist });
+        roleMap[r.id] = created.id;
+      } catch (e) { console.error("ロール復元失敗 " + r.name + ": " + e.message); }
+      await sleep(500);
+    }
+    const existing = await api("GET", "/guilds/" + pending.guildId + "/channels");
+    const channelMap = {};
+    const sorted = [...backup.channels].sort((a, b) => (a.type === 4 ? 0 : 1) - (b.type === 4 ? 0 : 1) || a.position - b.position);
+    let made = 0;
+    for (const c of sorted) {
+      const found = existing.find((x) => x.name === c.name && x.type === c.type);
+      if (found) { channelMap[c.id] = found.id; continue; }
+      const overwrites = (c.permissionOverwrites || []).map((o) => ({ id: o.type === 0 ? (roleMap[o.id] || o.id) : o.id, type: o.type, allow: o.allow, deny: o.deny }));
+      const body = { name: c.name, type: c.type, permission_overwrites: overwrites };
+      if (c.parentId && channelMap[c.parentId]) body.parent_id = channelMap[c.parentId];
+      if (c.topic) body.topic = c.topic;
+      try {
+        const created = await api("POST", "/guilds/" + pending.guildId + "/channels", body);
+        channelMap[c.id] = created.id;
+        made++;
+      } catch (e) { console.error("チャンネル復元失敗 " + c.name + ": " + e.message); }
+      await sleep(500);
+    }
+    let posted = 0;
+    if (backup.messages) {
+      for (const [oldId, msgs] of Object.entries(backup.messages)) {
+        const newId = channelMap[oldId];
+        if (!newId) continue;
+        const wasExisting = existing.some((x) => x.id === newId);
+        if (wasExisting) continue;
+        for (const m of msgs) {
+          const content = [m.content || "", ...(m.attachments || [])].filter(Boolean).join("\n").slice(0, 2000);
+          if (!content) continue;
+          try { await api("POST", "/channels/" + newId + "/messages", { content, allowed_mentions: { parse: [] } }); posted++; }
+          catch (e) { console.error("メッセージ復元失敗:", e.message); }
+          await sleep(800);
+        }
+      }
+    }
+    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "復元完了: チャンネル" + made + "個作成、メッセージ" + posted + "件投稿したよ。" });
+  } catch (e) {
+    try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "復元に失敗: " + e.message }); } catch (e2) { /* ignore */ }
+  }
 }
 
 async function handleCreateForum(d) {
@@ -1158,6 +1245,10 @@ function connect() {
         try { await handleReplaceConfirm(d); } catch (e) { console.error("replace確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "backup-server") {
         try { await handleBackupServer(d); } catch (e) { console.error("backup-serverに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "restore-server") {
+        try { await handleRestoreServer(d); } catch (e) { console.error("restore-serverに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("restore")) {
+        try { await handleRestoreConfirm(d); } catch (e) { console.error("restore確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
