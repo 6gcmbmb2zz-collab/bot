@@ -180,7 +180,9 @@ async function handleDeleteConfirm(d) {
 
 // ショップ鯖の初期構成。Unify（商品・実績）/ Ticket Tool（チケット）/ Invite Tracker（招待特典）を置く場所を想定。
 const SHOP_LAYOUT = [
-  { category: "✨welcome✨", channels: ["詐欺・迷惑報告-scam-report", "出入口-joinlog", "お知らせ-announce", "ロール付与-roll", "利用規約-rules", "格安販売-cheap", "購入お問い合わせ-support", "対応状況-support-status", "実績ロール申請", "bot導入-setup", "コミュニティ-community", "仲介ランキング表", "支援", "常設イベント"] },
+  { category: "✨welcome✨", channels: ["利用規約", "招待イベント", "詐欺・迷惑報告-scam-report", "出入口-joinlog", "ロール付与-roll", "格安販売-cheap", "購入お問い合わせ-support", "対応状況-support-status", "実績ロール申請", "bot導入-setup", "コミュニティ-community", "仲介ランキング表", "支援", "常設イベント"] },
+  { category: "――― Information ―――", channels: ["お知らせ", "商品説明", "実績", "vipロール販売"] },
+  { category: "――― free ―――", channels: ["雑談", "詐欺報告"] },
   { category: "🤝Vouch🤝", channels: ["実績review", "自販機実績vd", "換金実績exc", "仲介実績-vouch", "相互実績mutual"] },
   { category: "💰🛒マーケット🛒💰", channels: ["販売ルール-rules", "自由販売-free-market", "ltcその他換金-etc", "アカウント販売-acc", "代行・代理自由販売", "ファイト-販売", "ファイト-買取", "goup-販売", "goup-買取", "glow-販売", "glow-買取", "モンコレ-販売", "モンコレ-買取"] },
   { category: "運営", private: true, channels: ["運営チャット", "注文ログ", "売上メモ"] },
