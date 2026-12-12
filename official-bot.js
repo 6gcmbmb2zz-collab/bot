@@ -477,6 +477,7 @@ async function handleReplaceConfirm(d) {
 
 async function handleBackupServer(d) {
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   try {
     const guild = await api("GET", "/guilds/" + d.guild_id);
     const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
@@ -507,8 +508,8 @@ async function handleBackupServer(d) {
     }
     const file = path.join(__dirname, "backup-" + d.guild_id + ".json");
     fs.writeFileSync(file, JSON.stringify(backup, null, 2));
-    await replyInteraction(d, { content: "バックアップを保存したよ: backup-" + d.guild_id + ".json（チャンネル" + channels.length + "個、ロール" + roles.length + "個、絵文字" + emojis.length + "個）" });
-  } catch (e) { await replyInteraction(d, { content: "バックアップに失敗: " + e.message }); }
+    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "バックアップを保存したよ: backup-" + d.guild_id + ".json（チャンネル" + channels.length + "個、ロール" + roles.length + "個、絵文字" + emojis.length + "個）" });
+  } catch (e) { try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "バックアップに失敗: " + e.message }); } catch (e2) { /* ignore */ } }
 }
 
 async function handleCreateForum(d) {
