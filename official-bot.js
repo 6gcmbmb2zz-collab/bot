@@ -563,7 +563,7 @@ async function handleProductCreateButton(d) {
       custom_id: "product_modal",
       title: "商品チャンネル作成",
       components: [
-        field("channel_name", "チャンネル名（英小文字・ハイフン）", 1, true, "例: reynard"),
+        field("channel_name", "チャンネル名（バージョンは自動で付く）", 1, true, "例: reynard"),
         field("app_name", "アプリ名", 1, true, "例: Reynard"),
         field("version", "最新バージョン", 1, true, "例: 0.24.3"),
         field("description", "説明（1行目が概要、2行目以降は機能）", 2, true, "高速なブラウザ\n拡張機能に対応"),
@@ -575,7 +575,9 @@ async function handleProductCreateButton(d) {
 async function handleProductModal(d) {
   const values = {};
   for (const row of (d.data.components || [])) for (const c of (row.components || [])) values[c.custom_id] = c.value;
-  const name = String(values.channel_name || "").trim().toLowerCase().replace(/[^a-z0-9\-_]/g, "-");
+  let name = String(values.channel_name || "").trim().toLowerCase().replace(/[^a-z0-9\-_]/g, "-").replace(/-+$/g, "");
+  const verSlug = String(values.version || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (verSlug && !name.endsWith("-" + verSlug)) name = name + "-" + verSlug;
   if (!name) { await replyInteraction(d, { content: "チャンネル名が空だよ。" }); return; }
   await deferInteraction(d);
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
