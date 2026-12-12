@@ -470,14 +470,14 @@ const PRODUCT_CHANNELS = [
   { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
   { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
   { name: "stremio-2-1-4-ios", topic: "Stremio 2.1.4 (iOS)｜映画・ドラマのカタログとアドオン再生に対応｜100円" },
-  { name: "ppsspp", topic: "PPSSPP｜PSPエミュレーター。自分で用意したゲームをiPhoneで遊べる｜100円" },
+  { name: "ppsspp-2-0", topic: "PPSSPP｜PSPエミュレーター。自分で用意したゲームをiPhoneで遊べる｜100円" },
   { name: "palladium-1-5-2", topic: "Palladium 1.5.2｜動画・音声をiPhoneにダウンロードできるダウンローダー｜100円" },
   { name: "swipterm-0-1-2", topic: "Swipterm 0.1.2｜iPhoneでLinux（Debian）ターミナルが使える｜100円" },
   { name: "swipt-0-1-0", topic: "Swipt 0.1.0｜SwiptermのJIT有効化用コンパニオンアプリ｜100円" },
   { name: "hinoki-2-0-0", topic: "Hinoki 2.0.0｜PS Vita / 3DSエミュレーター（JIT必須）｜100円" },
   { name: "stikdebug-3-2-2", topic: "StikDebug 3.2.2｜サイドロードアプリのJIT有効化ツール｜100円" },
   { name: "ipadn-2-3-5", topic: "iPadn 2.3.5｜App StoreアプリのIPA取得・旧バージョン入手ツール｜100円" },
-  { name: "reynard", topic: "Reynard｜GeckoエンジンのiOSブラウザ。拡張機能・ユーザースクリプト対応｜100円" },
+  { name: "reynard-0-24-3", topic: "Reynard｜GeckoエンジンのiOSブラウザ。拡張機能・ユーザースクリプト対応｜100円" },
   { name: "署名・導入サポート", topic: "IPAを自分のiPhoneに入れるお手伝い｜Feather / SideStore導入案内｜価格：要相談" },
 ];
 async function handleAddProductChannels(d) {
@@ -488,6 +488,12 @@ async function handleAddProductChannels(d) {
   const channels = await api("GET", "/guilds/" + guildId + "/channels");
   const cat = channels.find((c) => c.id === catId && c.type === 4);
   if (!cat) { await editDeferred(d, "そのIDのカテゴリが見つからなかったよ。カテゴリIDを確認してね。"); return; }
+  const renames = { "ppsspp": "ppsspp-2-0", "reynard": "reynard-0-24-3" };
+  for (const c of channels.filter((c) => c.parent_id === catId && renames[c.name])) {
+    await api("PATCH", "/channels/" + c.id, { name: renames[c.name] });
+    c.name = renames[c.name];
+    await sleep(400);
+  }
   const existing = new Set(channels.filter((c) => c.parent_id === catId).map((c) => c.name));
   const made = [], skipped = [];
   for (const item of PRODUCT_CHANNELS) {
@@ -503,13 +509,13 @@ const PRODUCT_MESSAGES = {
   "nuvio-1-1-0-beta7": "# 🎬 Nuvio\n\n> 映画・アニメ・ドラマをまとめて見られるメディアアプリ\n\n- **最新バージョン：1.1.0 Beta 7**\n- アドオンを追加して作品を検索・再生\n- 多言語対応で、日本語・韓国語などの字幕アドオンが使える\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "wqfiles-0-9-51": "# 📁 WQFiles\n\n> iPhone内のファイルを扱えるファイルマネージャー\n\n- **最新バージョン：0.9.51**\n- ファイルの閲覧・移動・名前変更\n- ZIPなどの展開に対応\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "stremio-2-1-4-ios": "# 📺 Stremio（iOS）\n\n> 映画・ドラマのカタログとアドオン再生に対応\n\n- **最新バージョン：2.1.4**\n- アドオンで作品を検索・再生\n- 字幕アドオンと組み合わせ可能\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
-  "ppsspp": "# 🎮 PPSSPP\n\n> PSPエミュレーター\n\n- **最新バージョン：2.0**\n- 自分で用意したPSPゲームをiPhoneで遊べる\n- JIT有効化で動作が安定\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
+  "ppsspp-2-0": "# 🎮 PPSSPP\n\n> PSPエミュレーター\n\n- **最新バージョン：2.0**\n- 自分で用意したPSPゲームをiPhoneで遊べる\n- JIT有効化で動作が安定\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "palladium-1-5-2": "# ⬇️ Palladium\n\n> 動画・音声ダウンローダー\n\n- **最新バージョン：1.5.2**\n- 動画や音声をiPhoneに保存できる\n- 共有メニューからも使える\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "swipterm-0-1-2": "# 💻 Swipterm\n\n> iPhoneでLinuxターミナルが使えるアプリ\n\n- **最新バージョン：0.1.2**\n- Debianコンテナでコマンド実行\n- botやスクリプトの常駐に便利\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "swipt-0-1-0": "# ⚡ Swipt\n\n> SwiptermのJIT有効化用コンパニオンアプリ\n\n- **最新バージョン：0.1.0**\n- Swiptermとセットで使う\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "hinoki-2-0-0": "# 🕹️ Hinoki\n\n> PS Vita / 3DSエミュレーター\n\n- **最新バージョン：2.0.0**\n- 自分で用意したゲーム・ファームウェアが必要\n- JIT必須\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "stikdebug-3-2-2": "# 🔧 StikDebug\n\n> サイドロードアプリのJIT有効化ツール\n\n- **最新バージョン：3.2.2**\n- エミュレーターの動作安定に必要\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
-  "reynard": "# 🦊 Reynard\n\n> 高速なGeckoエンジンのiOSブラウザ\n\n- **最新バージョン：0.24.3**\n- 拡張機能・ユーザースクリプトに対応\n- ページ表示が速く、Firefox系の使い心地\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
+  "reynard-0-24-3": "# 🦊 Reynard\n\n> 高速なGeckoエンジンのiOSブラウザ\n\n- **最新バージョン：0.24.3**\n- 拡張機能・ユーザースクリプトに対応\n- ページ表示が速く、Firefox系の使い心地\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "ipadn-2-3-5": "# 📦 iPadn\n\n> App StoreアプリのIPA取得ツール\n\n- **最新バージョン：2.3.5**\n- 旧バージョンの入手にも対応\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。"
 };
 async function handlePostProductMessages(d) {
