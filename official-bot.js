@@ -53,6 +53,13 @@ const COMMANDS = [
     ],
   },
   {
+    name: "board-panel",
+    description: "掲示板の書き込みボタンを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "channel_id", description: "投稿先チャンネルID", type: 3, required: true }],
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -274,6 +281,55 @@ async function handleDeleteConfirm(d) {
 
 
 
+
+
+const BOARD_FILE = path.join(__dirname, "board.json");
+let boardState = { counters: {} };
+try { boardState = JSON.parse(fs.readFileSync(BOARD_FILE, "utf8")); } catch (e) { /* 初回 */ }
+function saveBoard() { try { fs.writeFileSync(BOARD_FILE, JSON.stringify(boardState)); } catch (e) { console.error("board保存失敗:", e.message); } }
+async function handleBoardPanel(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  try {
+    await api("POST", "/channels/" + d.channel_id + "/messages", {
+      content: "# 📋 掲示板\n\n> 下のボタンから書き込めます。",
+      components: [{ type: 1, components: [{ type: 2, style: 1, label: "書き込む", custom_id: "board_write:" + String(opts.channel_id) }] }],
+    });
+    await replyInteraction(d, { content: "掲示板パネルを投稿したよ。" });
+  } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
+}
+async function handleBoardWriteButton(d) {
+  const channelId = String(d.data.custom_id).split(":")[1];
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 9,
+    data: {
+      custom_id: "board_modal:" + channelId,
+      title: "掲示板に書き込む",
+      components: [
+        { type: 1, components: [{ type: 4, custom_id: "board_name", label: "名前（省略で名無し）", style: 1, required: false, max_length: 50 }] },
+        { type: 1, components: [{ type: 4, custom_id: "board_body", label: "本文", style: 2, required: true, max_length: 1500 }] },
+      ],
+    },
+  });
+}
+async function handleBoardModal(d) {
+  const channelId = String(d.data.custom_id).split(":")[1];
+  const fields = {};
+  for (const row of (d.data.components || [])) for (const c of (row.components || [])) fields[c.custom_id] = c.value || "";
+  const name = String(fields.board_name || "").trim() || "名無し";
+  const body = String(fields.board_body || "").trim();
+  if (!body) { await replyInteraction(d, { content: "本文が空だよ。" }); return; }
+  boardState.counters[channelId] = (boardState.counters[channelId] || 0) + 1;
+  const num = boardState.counters[channelId];
+  saveBoard();
+  try {
+    await api("POST", "/channels/" + channelId + "/messages", {
+      content: "**" + num + " 名前：" + name + "**\n" + body,
+      allowed_mentions: { parse: [] },
+    });
+    await replyInteraction(d, { content: num + "番で投稿したよ。" });
+  } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
+}
 
 async function handleCreateForum(d) {
   const opts = {};
@@ -905,6 +961,12 @@ function connect() {
         try { await handleListChannels(d); } catch (e) { console.error("list-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "create-forum") {
         try { await handleCreateForum(d); } catch (e) { console.error("create-forumに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "board-panel") {
+        try { await handleBoardPanel(d); } catch (e) { console.error("board-panelに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("board_write:")) {
+        try { await handleBoardWriteButton(d); } catch (e) { console.error("board_writeに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("board_modal:")) {
+        try { await handleBoardModal(d); } catch (e) { console.error("board_modalに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
