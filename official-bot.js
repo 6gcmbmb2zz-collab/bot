@@ -21,6 +21,15 @@ const COMMANDS = [
     ],
   },
   {
+    name: "delete-channels",
+    description: "名前を指定してチャンネルを消す（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      { name: "names", description: "消すチャンネル名（カンマ区切り）", type: 3, required: true },
+    ],
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -184,7 +193,7 @@ const SHOP_LAYOUT = [
   { category: "――― Information ―――", channels: ["お知らせ", "商品説明", "実績", "vipロール販売"] },
   { category: "――― free ―――", channels: ["雑談", "詐欺報告"] },
   { category: "🤝Vouch🤝", channels: ["実績review", "自販機実績vd", "換金実績exc", "仲介実績-vouch", "相互実績mutual"] },
-  { category: "💰🛒マーケット🛒💰", channels: ["販売ルール-rules", "自由販売-free-market", "ltcその他換金-etc", "アカウント販売-acc", "代行・代理自由販売", "ファイト-販売", "ファイト-買取", "goup-販売", "goup-買取", "glow-販売", "glow-買取", "モンコレ-販売", "モンコレ-買取"] },
+  { category: "💰🛒マーケット🛒💰", channels: ["販売ルール-rules", "自由販売-free-market", "ltcその他換金-etc", "アカウント販売-acc"] },
   { category: "運営", private: true, channels: ["運営チャット", "注文ログ", "売上メモ"] },
 ];
 
@@ -254,6 +263,26 @@ async function handleSetupShop(d) {
   );
 }
 
+async function handleDeleteChannels(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  const names = new Set(String(opts.names || "").split(",").map((x) => x.trim()).filter(Boolean));
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const channels = await api("GET", "/guilds/" + guildId + "/channels");
+  const targets = channels.filter((c) => names.has(c.name));
+  if (!targets.length) { await replyInteraction(d, { content: "該当するチャンネルがなかったよ。" }); return; }
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingDeletes.set(key, { guildId, channelIds: targets.map((c) => c.id), userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
+  await replyInteraction(d, {
+    content: "この" + targets.length + "個を消す？\n" + targets.map((c) => "- " + c.name).join("\n"),
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "消す", custom_id: "delch:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "delch-cancel:" + key },
+    ] }],
+  });
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -299,6 +328,8 @@ function connect() {
         try { await handleDeleteConfirm(d); } catch (e) { console.error("確認処理に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-channels") {
         try { await handleDeleteAllChannels(d); } catch (e) { console.error("削除コマンドに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
+        try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
