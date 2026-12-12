@@ -512,8 +512,18 @@ async function handlePostProductMessages(d) {
   const channels = await api("GET", "/guilds/" + guildId + "/channels");
   const targets = channels.filter((c) => c.parent_id === catId && PRODUCT_MESSAGES[c.name]);
   if (!targets.length) { await editDeferred(d, "そのカテゴリに商品チャンネルが見つからなかったよ。"); return; }
+  const me = await api("GET", "/users/@me");
   const done = [];
   for (const ch of targets) {
+    try {
+      const msgs = await api("GET", "/channels/" + ch.id + "/messages?limit=50");
+      for (const m of msgs) {
+        if (m.author && m.author.id === me.id) {
+          await api("DELETE", "/channels/" + ch.id + "/messages/" + m.id);
+          await sleep(400);
+        }
+      }
+    } catch (e) { console.error("古い説明の削除に失敗 " + ch.name + ":", e.message); }
     await api("POST", "/channels/" + ch.id + "/messages", { content: PRODUCT_MESSAGES[ch.name] });
     done.push(ch.name);
     await sleep(500);
