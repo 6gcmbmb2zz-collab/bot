@@ -62,6 +62,12 @@ const COMMANDS = [
     options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }, { name: "only", description: "このチャンネル名だけ投稿（例: reynard）", type: 3, required: false }],
   },
   {
+    name: "product-template",
+    description: "商品チャンネル作成テンプレート（フォーム）を投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -534,6 +540,51 @@ async function handlePostProductMessages(d) {
   await editDeferred(d, done.length + "個のチャンネルに説明メッセージを投稿したよ。\n" + done.join(", "));
 }
 
+const PRODUCT_CATEGORY_ID = "1581248619426750495";
+async function handleProductTemplate(d) {
+  if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await api("POST", "/channels/" + d.channel_id + "/messages", {
+    embeds: [{ title: "🛒 商品チャンネル作成", description: "下のボタンを押して、フォームに入力すると商品チャンネルが自動で作られます。", color: 0x7B6DC5 }],
+    components: [{ type: 1, components: [{ type: 2, style: 1, label: "商品チャンネルを作る", custom_id: "product_create" }] }],
+  });
+  await replyInteraction(d, { content: "テンプレートを投稿したよ。" });
+}
+async function handleProductCreateButton(d) {
+  const field = (id, label, style, required, placeholder) => ({ type: 1, components: [{ type: 4, custom_id: id, label, style, required, placeholder }] });
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 9,
+    data: {
+      custom_id: "product_modal",
+      title: "商品チャンネル作成",
+      components: [
+        field("channel_name", "チャンネル名（英小文字・ハイフン）", 1, true, "例: reynard"),
+        field("app_name", "アプリ名", 1, true, "例: Reynard"),
+        field("version", "最新バージョン", 1, true, "例: 0.24.3"),
+        field("description", "説明（1行目が概要、2行目以降は機能）", 2, true, "高速なブラウザ\n拡張機能に対応"),
+        field("price", "価格（円）", 1, true, "100"),
+      ],
+    },
+  });
+}
+async function handleProductModal(d) {
+  const values = {};
+  for (const row of (d.data.components || [])) for (const c of (row.components || [])) values[c.custom_id] = c.value;
+  const name = String(values.channel_name || "").trim().toLowerCase().replace(/[^a-z0-9\-_]/g, "-");
+  if (!name) { await replyInteraction(d, { content: "チャンネル名が空だよ。" }); return; }
+  await deferInteraction(d);
+  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  let ch = channels.find((c) => c.parent_id === PRODUCT_CATEGORY_ID && c.name === name);
+  if (!ch) ch = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: PRODUCT_CATEGORY_ID, topic: values.app_name + " " + values.version + "｜" + values.price + "円" });
+  const lines = String(values.description || "").split("\n").map((x) => x.trim()).filter(Boolean);
+  const summary = lines[0] || "";
+  const features = lines.slice(1);
+  let content = "# " + values.app_name + "\n\n> " + summary + "\n\n- **最新バージョン：" + values.version + "**";
+  for (const f of features) content += "\n- " + f;
+  content += "\n\n- **価格：" + values.price + "円**\n\n購入・質問はチケットからお願いします。";
+  await api("POST", "/channels/" + ch.id + "/messages", { content });
+  await editDeferred(d, "<#" + ch.id + "> を作って説明メッセージを投稿したよ。");
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -593,6 +644,12 @@ function connect() {
         try { await handleAddProductChannels(d); } catch (e) { console.error("add-product-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "post-product-messages") {
         try { await handlePostProductMessages(d); } catch (e) { console.error("post-product-messagesに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "product_create") {
+        try { await handleProductCreateButton(d); } catch (e) { console.error("product_createに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "product_modal") {
+        try { await handleProductModal(d); } catch (e) { console.error("product_modalに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "product-template") {
+        try { await handleProductTemplate(d); } catch (e) { console.error("product-templateに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
