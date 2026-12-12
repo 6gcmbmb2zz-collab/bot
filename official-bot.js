@@ -42,6 +42,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "setup-talk",
+    description: "客ロールが発言できるチャンネルを詐欺報告と雑談だけにする（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -354,6 +360,35 @@ async function handleVerifyButton(d) {
   await replyInteraction(d, { content: "認証完了！チャンネルが見えるようになったよ。" });
 }
 
+async function handleSetupTalk(d) {
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await deferInteraction(d);
+  const role = await getOrCreateVerifyRole(guildId);
+  const channels = await api("GET", "/guilds/" + guildId + "/channels");
+  const ticketCats = new Set(channels.filter((c) => c.type === 4 && c.name === "チケット").map((c) => c.id));
+  const talkNames = new Set(["詐欺報告", "雑談", "詐欺・迷惑報告-scam-report"]);
+  let changed = 0;
+  for (const ch of channels) {
+    if (ch.type === 4) continue;
+    if (ticketCats.has(ch.parent_id)) continue;
+    const overwrites = (ch.permission_overwrites || []).map((o) => ({ id: o.id, type: o.type, allow: String(o.allow), deny: String(o.deny) }));
+    let ow = overwrites.find((o) => o.id === role.id);
+    if (!ow) { ow = { id: role.id, type: 0, allow: "0", deny: "0" }; overwrites.push(ow); }
+    let allow = BigInt(ow.allow), deny = BigInt(ow.deny);
+    const SEND = 2048n;
+    if (talkNames.has(ch.name)) { allow |= SEND; deny &= ~SEND; }
+    else { deny |= SEND; allow &= ~SEND; }
+    ow.allow = String(allow); ow.deny = String(deny);
+    try {
+      await api("PATCH", "/channels/" + ch.id, { permission_overwrites: overwrites });
+      changed++;
+    } catch (e) { console.error("発言権限設定失敗 " + ch.name + ": " + e.message); }
+    await sleep(400);
+  }
+  await editDeferred(d, "客ロールが喋れるのは詐欺報告と雑談だけにしたよ（" + changed + "個のチャンネルを設定）。チケット内はそのまま喋れるよ。");
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -407,6 +442,8 @@ function connect() {
         try { await handleSetupVerify(d); } catch (e) { console.error("setup-verifyに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "verify-panel") {
         try { await handleVerifyPanel(d); } catch (e) { console.error("verify-panelに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "setup-talk") {
+        try { await handleSetupTalk(d); } catch (e) { console.error("setup-talkに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
