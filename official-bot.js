@@ -30,6 +30,12 @@ const COMMANDS = [
     ],
   },
   {
+    name: "delete-all-emojis",
+    description: "このサーバーのカスタム絵文字を全部消す（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -248,6 +254,46 @@ async function handleDeleteConfirm(d) {
     await sleep(800);
   }
   console.log("チャンネル一括削除完了: 成功" + done + " / 失敗" + failed);
+}
+
+
+const pendingEmojiDeletes = new Map();
+async function handleDeleteAllEmojis(d) {
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  let emojis;
+  try { emojis = await api("GET", "/guilds/" + d.guild_id + "/emojis"); }
+  catch (e) { await replyInteraction(d, { content: "絵文字一覧の取得に失敗: " + e.message }); return; }
+  if (!emojis.length) { await replyInteraction(d, { content: "カスタム絵文字はないよ。" }); return; }
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingEmojiDeletes.set(key, { guildId: d.guild_id, emojiIds: emojis.map((e) => e.id), userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
+  const list = emojis.slice(0, 30).map((e) => "- :" + e.name + ":").join("\n");
+  const more = emojis.length > 30 ? "\n…ほか" + (emojis.length - 30) + "個" : "";
+  await replyInteraction(d, {
+    content: "本当に" + emojis.length + "個のカスタム絵文字を全部消す？ 戻せないよ。\n" + list + more,
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "全部消す", custom_id: "delemoji:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "delemoji-cancel:" + key },
+    ] }],
+  });
+}
+async function handleDeleteEmojiConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("delemoji-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingEmojiDeletes.get(key);
+  pendingEmojiDeletes.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!pending || pending.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度コマンドを実行してね。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) { await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" }); return; }
+  await replyInteraction(d, { content: pending.emojiIds.length + "個の削除を開始するよ…" });
+  let done = 0, failed = 0;
+  for (const id of pending.emojiIds) {
+    try { await api("DELETE", "/guilds/" + pending.guildId + "/emojis/" + id); done++; }
+    catch (e) { failed++; console.error("絵文字削除失敗 " + id + ": " + e.message); if (String(e.message).includes("429")) await sleep(5000); }
+    await sleep(800);
+  }
+  console.log("絵文字一括削除完了: 成功" + done + " / 失敗" + failed);
 }
 
 // ショップ鯖の初期構成。Unify（商品・実績）/ Ticket Tool（チケット）/ Invite Tracker（招待特典）を置く場所を想定。
@@ -806,6 +852,10 @@ function connect() {
         try { await handleDeleteConfirm(d); } catch (e) { console.error("確認処理に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-channels") {
         try { await handleDeleteAllChannels(d); } catch (e) { console.error("削除コマンドに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("delemoji")) {
+        try { await handleDeleteEmojiConfirm(d); } catch (e) { console.error("絵文字削除確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "delete-all-emojis") {
+        try { await handleDeleteAllEmojis(d); } catch (e) { console.error("delete-all-emojisに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
