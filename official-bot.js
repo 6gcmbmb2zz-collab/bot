@@ -73,6 +73,12 @@ const COMMANDS = [
     options: [{ name: "channel_id", description: "対象チャンネルID（省略でこのチャンネル）", type: 3, required: false }],
   },
   {
+    name: "backup-server",
+    description: "サーバー構成のバックアップJSONを保存する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-verify",
     description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
     type: 1,
@@ -466,6 +472,27 @@ async function handleReplaceConfirm(d) {
     await sleep(800);
   }
   console.log("置き換え完了: " + done + "件");
+}
+
+
+async function handleBackupServer(d) {
+  if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  try {
+    const guild = await api("GET", "/guilds/" + d.guild_id);
+    const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+    const roles = await api("GET", "/guilds/" + d.guild_id + "/roles");
+    const emojis = await api("GET", "/guilds/" + d.guild_id + "/emojis");
+    const backup = {
+      backedUpAt: new Date().toISOString(),
+      guild: { id: guild.id, name: guild.name, ownerId: guild.owner_id, icon: guild.icon },
+      roles: roles.map((r) => ({ id: r.id, name: r.name, color: r.color, position: r.position, permissions: r.permissions, mentionable: r.mentionable, hoist: r.hoist })),
+      channels: channels.map((c) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parent_id, position: c.position, topic: c.topic || null, permissionOverwrites: c.permission_overwrites || [] })),
+      emojis: emojis.map((e) => ({ id: e.id, name: e.name, animated: !!e.animated })),
+    };
+    const file = path.join(__dirname, "backup-" + d.guild_id + ".json");
+    fs.writeFileSync(file, JSON.stringify(backup, null, 2));
+    await replyInteraction(d, { content: "バックアップを保存したよ: backup-" + d.guild_id + ".json（チャンネル" + channels.length + "個、ロール" + roles.length + "個、絵文字" + emojis.length + "個）" });
+  } catch (e) { await replyInteraction(d, { content: "バックアップに失敗: " + e.message }); }
 }
 
 async function handleCreateForum(d) {
@@ -1112,6 +1139,8 @@ function connect() {
         try { await handleReplaceOwnerPosts(d); } catch (e) { console.error("replace-owner-postsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("replace")) {
         try { await handleReplaceConfirm(d); } catch (e) { console.error("replace確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "backup-server") {
+        try { await handleBackupServer(d); } catch (e) { console.error("backup-serverに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
