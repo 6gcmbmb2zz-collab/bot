@@ -316,8 +316,10 @@ async function handleSetupVerify(d) {
     channels.push(verifyCh);
   }
   let changed = 0;
+  const ticketCats = new Set(channels.filter((c) => c.type === 4 && c.name === "チケット").map((c) => c.id));
   for (const ch of channels) {
     if (ch.id === verifyCh.id) continue;
+    if (ticketCats.has(ch.id) || ticketCats.has(ch.parent_id)) continue;
     const overwrites = (ch.permission_overwrites || []).filter((o) => o.id !== guildId && o.id !== role.id);
     overwrites.push({ id: guildId, type: 0, deny: "1024", allow: "0" });
     overwrites.push({ id: role.id, type: 0, allow: "1024", deny: "0" });
