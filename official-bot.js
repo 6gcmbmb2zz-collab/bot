@@ -68,6 +68,31 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "giveaway",
+    description: "抽選を開始する（管理者のみ・ボタンで参加）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      { name: "prize", description: "賞品（例: IPA1つ無料）", type: 3, required: true },
+      { name: "minutes", description: "締め切りまでの分数（1〜10080）", type: 4, required: true, min_value: 1, max_value: 10080 },
+      { name: "winners", description: "当選者数（省略で1人）", type: 4, required: false, min_value: 1, max_value: 20 },
+    ],
+  },
+  {
+    name: "giveaway-end",
+    description: "抽選を今すぐ締め切って当選者を決める（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "message_id", description: "抽選メッセージのID", type: 3, required: true }],
+  },
+  {
+    name: "giveaway-reroll",
+    description: "終わった抽選を再抽選する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "message_id", description: "抽選メッセージのID", type: 3, required: true }],
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -513,7 +538,7 @@ const PRODUCT_MESSAGES = {
   "stremio-2-1-4-ios": "# 📺 Stremio（iOS）\n\n> 映画・ドラマのカタログとアドオン再生に対応\n\n- **最新バージョン：2.1.4**\n- アドオンで作品を検索・再生\n- 字幕アドオンと組み合わせ可能\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "ppsspp-2-0": "# 🎮 PPSSPP\n\n> PSPエミュレーター\n\n- **最新バージョン：2.0**\n- 自分で用意したPSPゲームをiPhoneで遊べる\n- JIT有効化で動作が安定\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "palladium-1-5-2": "# ⬇️ Palladium\n\n> 動画・音声ダウンローダー\n\n- **最新バージョン：1.5.2**\n- 動画や音声をiPhoneに保存できる\n- 共有メニューからも使える\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
-  "swipterm-0-1-2": "# 💻 Swipterm\n\n> iPhoneでLinuxターミナルが使えるアプリ\n\n- **最新バージョン：0.1.2**\n- Debianコンテナでコマンド実行\n- botやスクリプトの常駐に便利\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
+  "swipterm-0-1-2": "# 💻 Swipterm\n\n> iPhoneでLinuxターミナルが使えるアプリ\n\n- **最新バージョン：0.1.2**\n- Debianコンテナでコマンド実行\n- botやスクリプトの常駐に便利\n- **DiscordのBOTでも使えます**\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "swipt-0-1-0": "# ⚡ Swipt\n\n> SwiptermのJIT有効化用コンパニオンアプリ\n\n- **最新バージョン：0.1.0**\n- Swiptermとセットで使う\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "hinoki-2-0-0": "# 🕹️ Hinoki\n\n> PS Vita / 3DSエミュレーター\n\n- **最新バージョン：2.0.0**\n- 自分で用意したゲーム・ファームウェアが必要\n- JIT必須\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
   "stikdebug-3-2-2": "# 🔧 StikDebug\n\n> サイドロードアプリのJIT有効化ツール\n\n- **最新バージョン：3.2.2**\n- エミュレーターの動作安定に必要\n\n- **価格：100円**\n\n購入・質問はチケットからお願いします。",
@@ -597,6 +622,143 @@ async function handleProductModal(d) {
   await editDeferred(d, "<#" + ch.id + "> を作って説明メッセージを投稿したよ。");
 }
 
+// ---- 抽選（giveaway）----
+// 状態は giveaways.json に保存するので、botを再起動しても参加者と締め切りは残る。
+const GIVEAWAY_FILE = path.join(__dirname, "giveaways.json");
+let giveaways = {}; // messageId -> { guildId, channelId, prize, winners, endsAt, entries:[], ended, winnerIds:[] }
+const giveawayTimers = new Map();
+
+function saveGiveaways() {
+  try { fs.writeFileSync(GIVEAWAY_FILE, JSON.stringify(giveaways, null, 2)); }
+  catch (e) { console.error("giveaways.json の保存に失敗:", e.message); }
+}
+function loadGiveaways() {
+  try { giveaways = JSON.parse(fs.readFileSync(GIVEAWAY_FILE, "utf8")) || {}; }
+  catch (e) { giveaways = {}; }
+  for (const [messageId, g] of Object.entries(giveaways)) {
+    if (!g.ended) scheduleGiveawayEnd(messageId);
+  }
+}
+function scheduleGiveawayEnd(messageId) {
+  const g = giveaways[messageId];
+  if (!g || g.ended) return;
+  if (giveawayTimers.has(messageId)) clearTimeout(giveawayTimers.get(messageId));
+  const wait = Math.max(0, Math.min(g.endsAt - Date.now(), 2147483647));
+  giveawayTimers.set(messageId, setTimeout(() => {
+    finishGiveaway(messageId).catch((e) => console.error("抽選の終了に失敗:", e.message));
+  }, wait));
+}
+function giveawayContent(g) {
+  const endUnix = Math.floor(g.endsAt / 1000);
+  let content = "# 🎉 抽選\n\n> **賞品：" + g.prize + "**\n\n"
+    + "- 当選者：" + g.winners + "人\n"
+    + "- 締め切り：<t:" + endUnix + ":F>（<t:" + endUnix + ":R>）\n"
+    + "- 参加者：" + g.entries.length + "人\n\n";
+  if (g.ended) {
+    content += g.winnerIds && g.winnerIds.length
+      ? "🏆 当選者：" + g.winnerIds.map((id) => "<@" + id + ">").join(" ")
+      : "参加者がいなかったため、当選者はいません。";
+  } else {
+    content += "下のボタンで参加できます。もう一度押すと参加を取り消せます。";
+  }
+  return content;
+}
+function giveawayComponents(messageId, ended) {
+  return [{ type: 1, components: [{ type: 2, style: 1, label: ended ? "抽選は終了しました" : "参加する", custom_id: "giveaway-join:" + messageId, disabled: !!ended }] }];
+}
+function pickWinners(entries, count, exclude) {
+  const pool = entries.filter((id) => !(exclude || []).includes(id));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+  }
+  return pool.slice(0, Math.min(count, pool.length));
+}
+async function refreshGiveawayMessage(messageId) {
+  const g = giveaways[messageId];
+  if (!g) return;
+  await api("PATCH", "/channels/" + g.channelId + "/messages/" + messageId, {
+    content: giveawayContent(g),
+    components: giveawayComponents(messageId, g.ended),
+  });
+}
+async function finishGiveaway(messageId) {
+  const g = giveaways[messageId];
+  if (!g || g.ended) return;
+  g.ended = true;
+  g.winnerIds = pickWinners(g.entries, g.winners, []);
+  saveGiveaways();
+  await refreshGiveawayMessage(messageId);
+  const text = g.winnerIds.length
+    ? "🎉 抽選結果：**" + g.prize + "** の当選者は " + g.winnerIds.map((id) => "<@" + id + ">").join(" ") + " です。おめでとうございます！"
+    : "🎉 抽選結果：**" + g.prize + "** は参加者がいなかったため、当選者はいません。";
+  await api("POST", "/channels/" + g.channelId + "/messages", { content: text });
+}
+async function handleGiveaway(d) {
+  if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  const prize = String(opts.prize || "").trim();
+  const minutes = Math.floor(Number(opts.minutes));
+  const winners = opts.winners === undefined ? 1 : Math.floor(Number(opts.winners));
+  if (!prize || !(minutes >= 1 && minutes <= 10080) || !(winners >= 1 && winners <= 20)) {
+    await replyInteraction(d, { content: "入力を確認してね。minutesは1〜10080、winnersは1〜20だよ。" });
+    return;
+  }
+  const g = {
+    guildId: d.guild_id, channelId: d.channel_id, prize, winners,
+    endsAt: Date.now() + minutes * 60 * 1000, entries: [], ended: false, winnerIds: [],
+  };
+  // 先に投稿してメッセージIDをもらい、ボタンにそのIDを埋め込むため2回に分ける
+  const msg = await api("POST", "/channels/" + d.channel_id + "/messages", { content: giveawayContent(g) });
+  giveaways[msg.id] = g;
+  saveGiveaways();
+  await refreshGiveawayMessage(msg.id);
+  scheduleGiveawayEnd(msg.id);
+  await replyInteraction(d, { content: "抽選を開始したよ。メッセージIDは `" + msg.id + "` だよ（早く終わらせたい時・再抽選の時に使うね）。" });
+}
+async function handleGiveawayJoin(d) {
+  const messageId = String(d.data.custom_id || "").split(":")[1];
+  const g = giveaways[messageId];
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (!g || !userId) { await replyInteraction(d, { content: "この抽選は見つからなかったよ。" }); return; }
+  if (g.ended || Date.now() >= g.endsAt) { await replyInteraction(d, { content: "この抽選はもう終了しているよ。" }); return; }
+  const idx = g.entries.indexOf(userId);
+  let text;
+  if (idx >= 0) { g.entries.splice(idx, 1); text = "参加を取り消したよ。"; }
+  else { g.entries.push(userId); text = "参加したよ。当たりますように！"; }
+  saveGiveaways();
+  await replyInteraction(d, { content: text + "（現在" + g.entries.length + "人）" });
+  try { await refreshGiveawayMessage(messageId); } catch (e) { console.error("抽選メッセージ更新に失敗:", e.message); }
+}
+async function handleGiveawayEnd(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  const messageId = String(opts.message_id || "").trim();
+  const g = giveaways[messageId];
+  if (!g) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  if (g.ended) { await replyInteraction(d, { content: "その抽選はもう終了しているよ。再抽選は /giveaway-reroll だよ。" }); return; }
+  await replyInteraction(d, { content: "締め切って抽選するよ。" });
+  await finishGiveaway(messageId);
+}
+async function handleGiveawayReroll(d) {
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  const messageId = String(opts.message_id || "").trim();
+  const g = giveaways[messageId];
+  if (!g) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  if (!g.ended) { await replyInteraction(d, { content: "まだ終わっていない抽選だよ。先に /giveaway-end で締め切ってね。" }); return; }
+  const next = pickWinners(g.entries, g.winners, g.winnerIds || []);
+  if (!next.length) { await replyInteraction(d, { content: "前回の当選者以外に参加者がいないから、再抽選できないよ。" }); return; }
+  g.winnerIds = next;
+  saveGiveaways();
+  await refreshGiveawayMessage(messageId);
+  await api("POST", "/channels/" + g.channelId + "/messages", {
+    content: "🎉 再抽選結果：**" + g.prize + "** の当選者は " + next.map((id) => "<@" + id + ">").join(" ") + " です。おめでとうございます！",
+  });
+  await replyInteraction(d, { content: "再抽選したよ。" });
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -662,6 +824,14 @@ function connect() {
         try { await handleProductModal(d); } catch (e) { console.error("product_modalに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "product-template") {
         try { await handleProductTemplate(d); } catch (e) { console.error("product-templateに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("giveaway-join:")) {
+        try { await handleGiveawayJoin(d); } catch (e) { console.error("抽選参加に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "giveaway") {
+        try { await handleGiveaway(d); } catch (e) { console.error("giveawayに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "giveaway-end") {
+        try { await handleGiveawayEnd(d); } catch (e) { console.error("giveaway-endに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "giveaway-reroll") {
+        try { await handleGiveawayReroll(d); } catch (e) { console.error("giveaway-rerollに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
@@ -708,5 +878,6 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     console.error("コマンド登録に失敗:", e.message);
     process.exit(1);
   }
+  loadGiveaways();
   connect();
 })();
