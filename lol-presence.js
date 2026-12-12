@@ -76,6 +76,7 @@ function connect() {
     } else if (m.t === "READY") {
       sessionId = m.d.session_id;
       retry = 0;
+      try { ws.send(JSON.stringify({ op: 3, d: { since: null, activities: [activity()], status: STATUS, afk: false } })); } catch (e) {}
       console.log(new Date().toLocaleTimeString(), "READY — League of Legends をプレイ中と表示しています");
     } else if (m.t === "RESUMED") {
       retry = 0;
