@@ -30,6 +30,18 @@ const COMMANDS = [
     ],
   },
   {
+    name: "setup-verify",
+    description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
+    name: "verify-panel",
+    description: "このチャンネルに認証ボタンのパネルを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "setup-shop",
     description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
     type: 1,
@@ -283,6 +295,63 @@ async function handleDeleteChannels(d) {
   });
 }
 
+async function getOrCreateVerifyRole(guildId) {
+  const roles = await api("GET", "/guilds/" + guildId + "/roles");
+  let role = roles.find((r) => r.name === "認証済み");
+  if (!role) {
+    role = await api("POST", "/guilds/" + guildId + "/roles", { name: "認証済み", color: 0x7B6DC5, mentionable: false });
+  }
+  return role;
+}
+
+async function handleSetupVerify(d) {
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await deferInteraction(d);
+  const role = await getOrCreateVerifyRole(guildId);
+  let channels = await api("GET", "/guilds/" + guildId + "/channels");
+  let verifyCh = channels.find((c) => c.type === 0 && c.name === "認証");
+  if (!verifyCh) {
+    verifyCh = await api("POST", "/guilds/" + guildId + "/channels", { name: "認証", type: 0, position: 0 });
+    channels.push(verifyCh);
+  }
+  let changed = 0;
+  for (const ch of channels) {
+    if (ch.id === verifyCh.id) continue;
+    const overwrites = (ch.permission_overwrites || []).filter((o) => o.id !== guildId && o.id !== role.id);
+    overwrites.push({ id: guildId, type: 0, deny: "1024", allow: "0" });
+    overwrites.push({ id: role.id, type: 0, allow: "1024", deny: "0" });
+    try {
+      await api("PATCH", "/channels/" + ch.id, { permission_overwrites: overwrites });
+      changed++;
+    } catch (e) { console.error("権限設定失敗 " + ch.name + ": " + e.message); }
+    await sleep(400);
+  }
+  await editDeferred(d, "認証を設定したよ。ロール「認証済み」を作成して、" + changed + "個のチャンネルを未認証から見えなくしたよ。\n次は #認証 で /verify-panel を打ってね。");
+}
+
+async function handleVerifyPanel(d) {
+  if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await api("POST", "/channels/" + d.channel_id + "/messages", {
+    embeds: [{ title: "認証", description: "下のボタンを押すと認証が完了して、チャンネルが見えるようになります。", color: 0x7B6DC5 }],
+    components: [{ type: 1, components: [{ type: 2, style: 1, label: "認証する", custom_id: "verify" }] }],
+  });
+  await replyInteraction(d, { content: "認証パネルを投稿したよ。" });
+}
+
+async function handleVerifyButton(d) {
+  const guildId = d.guild_id;
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (!guildId || !userId) { await replyInteraction(d, { content: "サーバー内で押してね。" }); return; }
+  const role = await getOrCreateVerifyRole(guildId);
+  if ((d.member.roles || []).includes(role.id)) {
+    await replyInteraction(d, { content: "もう認証済みだよ。" });
+    return;
+  }
+  await api("PUT", "/guilds/" + guildId + "/members/" + userId + "/roles/" + role.id);
+  await replyInteraction(d, { content: "認証完了！チャンネルが見えるようになったよ。" });
+}
+
 let seq = null;
 let heartbeatTimer = null;
 let lastHeartbeatSent = 0;
@@ -324,12 +393,18 @@ function connect() {
       reconnectDelay = 1000;
       console.log("ログインOK: " + d.user.username + "（/ping で試してね）");
     } else if (op === 0 && t === "INTERACTION_CREATE") {
-      if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("delch")) {
+      if (d.type === 3 && d.data && d.data.custom_id === "verify") {
+        try { await handleVerifyButton(d); } catch (e) { console.error("認証に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("delch")) {
         try { await handleDeleteConfirm(d); } catch (e) { console.error("確認処理に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-channels") {
         try { await handleDeleteAllChannels(d); } catch (e) { console.error("削除コマンドに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels") {
         try { await handleDeleteChannels(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "setup-verify") {
+        try { await handleSetupVerify(d); } catch (e) { console.error("setup-verifyに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "verify-panel") {
+        try { await handleVerifyPanel(d); } catch (e) { console.error("verify-panelに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
