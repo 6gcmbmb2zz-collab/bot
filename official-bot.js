@@ -1525,10 +1525,12 @@ async function handleBuyerFormModal(d) {
 // 運営・チケット・購入者専用など非公開カテゴリ／チャンネルに
 // 閲覧＋発言＋履歴閲覧の許可を付ける。通常チャンネルは触らない。
 // ロール自体の権限は VIEW_CHANNEL / SEND_MESSAGES / READ_MESSAGE_HISTORY /
-// MANAGE_MESSAGES の4つだけ（KICK・BANは付けない）。
+// MANAGE_MESSAGES / MANAGE_CHANNELS の5つだけ
+// （KICK・BAN・MANAGE_ROLES・ADMINISTRATORは付けない）。
 const STAFF_ROLE_NAME = "スタッフ";
+const PERM_MANAGE_CHANNELS = 16n; // 1<<4
 const PERM_MANAGE_MESSAGES = 8192n; // 1<<13
-const STAFF_ROLE_PERMISSIONS = PERM_VIEW | PERM_SEND | PERM_READ_HISTORY | PERM_MANAGE_MESSAGES;
+const STAFF_ROLE_PERMISSIONS = PERM_VIEW | PERM_SEND | PERM_READ_HISTORY | PERM_MANAGE_MESSAGES | PERM_MANAGE_CHANNELS;
 const STAFF_CHANNEL_ALLOW = PERM_VIEW | PERM_SEND | PERM_READ_HISTORY;
 const pendingStaffSetups = new Map(); // key -> { guildId, userId, expires }
 
@@ -1565,8 +1567,9 @@ async function handleSetupStaffRole(d) {
   await replyInteraction(d, {
     content:
       "ロール「" + STAFF_ROLE_NAME + "」を" + (roleExists ? "既存のものを使って権限を整える" : "新規作成する") + "よ。\n" +
-      "ロール自体の権限は「チャンネルを見る／メッセージを送信／メッセージ履歴を読む／メッセージの管理」の4つだけ（KICK・BANは付けない）。色は紫、メンション可、メンバー一覧に表示するよ。" +
-      (roleExists ? "\n※既存ロールの権限はこの4つに揃えるよ（余分な権限は外れるよ）。" : "") + "\n" +
+      "ロール自体の権限は「チャンネルを見る／メッセージを送信／メッセージ履歴を読む／メッセージの管理／チャンネルの管理」の5つだけ（KICK・BAN・ロールの管理・管理者は付けない）。色は紫、メンション可、メンバー一覧に表示するよ。" +
+      (roleExists ? "\n※既存ロールの権限はこの5つに揃えるよ（余分な権限は外れるよ）。" : "") + "\n" +
+      "※注意：「チャンネルの管理」があると、スタッフは自分が見えるチャンネルの設定や権限上書きも変更できるよ。購入者専用チャンネルが見えるスタッフは、その権限も変えられるよ。\n" +
       "非公開エリア（カテゴリ" + categories.length + "個" +
       (foundCatNames.length ? "：" + foundCatNames.join("、") : "") +
       "／チャンネル" + childChannels.length + "個）に、スタッフの閲覧＋発言＋履歴閲覧の許可を付けるよ。購入者専用チャンネルも運営と同じく閲覧・発言可だよ。\n" +
@@ -1657,7 +1660,7 @@ async function handleSetupStaffConfirm(d) {
 
     await editDeferred(d,
       "スタッフ用ロールのセットアップ完了だよ。\n" +
-      "- " + roleNote + "（権限はチャンネルを見る／メッセージを送信／履歴を読む／メッセージの管理の4つ、KICK・BANなし、紫・メンション可・メンバー一覧に表示）\n" +
+      "- " + roleNote + "（権限はチャンネルを見る／メッセージを送信／履歴を読む／メッセージの管理／チャンネルの管理の5つ、KICK・BAN・ロールの管理・管理者なし、紫・メンション可・メンバー一覧に表示）\n" +
       "- 非公開エリアの権限設定" + updated + "個 / 既に設定済み" + already + "個（運営・チケット・購入者専用など。購入者専用も閲覧・発言可）" +
       (failed.length
         ? "\n失敗" + failed.length + "個（もう一度実行すれば付け直せるよ）:\n- " +
