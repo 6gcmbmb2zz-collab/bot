@@ -1282,6 +1282,57 @@ async function handleFixBuyerPermissions(d) {
       }
     }
 
+    // フォーム（/buyer-channel-form）で作った固定30組以外の組も付け直す。
+    // 表示名とチャンネル名が違う場合（例: ロール「Spotify購入者」/
+    // チャンネル「spotify-購入者専用」）があるため、トピックの表示名と
+    // 正規化した名前の両方で対応ロールを探す。
+    const handledChannelNames = new Set(BUYER_APPS.map((app) => buyerChannelName(app)));
+    const handledRoleNames = new Set(BUYER_APPS.map((app) => buyerRoleName(app)));
+    for (const ch of channels) {
+      if (ch.type !== 0 || !ch.name.endsWith("-購入者専用") || handledChannelNames.has(ch.name)) continue;
+      const prefix = ch.name.slice(0, -"-購入者専用".length);
+      const topicMatch = String(ch.topic || "").match(/^(.+?)購入者専用/);
+      const role = roles.find((r) => r.name.endsWith("購入者") && (
+        (topicMatch && r.name === topicMatch[1] + "購入者") ||
+        normalizeBuyerAppName(r.name) === prefix
+      )) || null;
+      if (!role) {
+        missing.push(ch.name + "（対応ロールなし）");
+        continue;
+      }
+      handledRoleNames.add(role.name);
+      try {
+        if (await ensureBuyerRoleViewPermission(guildId, role)) fixedRoles++;
+        const body = {
+          permission_overwrites: buildBuyerChannelOverwrites(cloneOverwrites(ch), guildId, role, me.id, staffRole, roles),
+        };
+        if (cat && ch.parent_id !== cat.id) {
+          body.parent_id = cat.id;
+          body.lock_permissions = false;
+        }
+        await api("PATCH", "/channels/" + ch.id, body);
+        if (cat) ch.parent_id = cat.id;
+        fixedChannels++;
+        await sleep(400);
+      } catch (e) {
+        failed.push(ch.name + ": " + e.message);
+        console.error("購入者権限の付け直し失敗 " + ch.name + ": " + e.message);
+        if (String(e.message).includes("429")) await sleep(5000);
+      }
+    }
+    // チャンネルが見つからなかった購入者ロールにも VIEW_CHANNEL だけは足す
+    for (const role of roles) {
+      if (!role.name.endsWith("購入者") || handledRoleNames.has(role.name)) continue;
+      missing.push(role.name + "（対応チャンネルなし）");
+      try {
+        if (await ensureBuyerRoleViewPermission(guildId, role)) fixedRoles++;
+      } catch (e) {
+        failed.push(role.name + "（ロール権限）: " + e.message);
+        console.error("購入者ロール権限の付け直し失敗 " + role.name + ": " + e.message);
+        if (String(e.message).includes("429")) await sleep(5000);
+      }
+    }
+
     let categoryNote;
     if (!cat) {
       categoryNote = "\n※カテゴリ「" + BUYER_CATEGORY_NAME + "」が見つからなかったので、カテゴリ権限は変更していないよ。先に /setup-buyer-channels を実行してね。";
@@ -1315,6 +1366,7 @@ function isAdminInteraction(d) {
 }
 
 async function handleBuyerChannelForm(d) {
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
   if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
     embeds: [{
