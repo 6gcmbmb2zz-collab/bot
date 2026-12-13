@@ -167,7 +167,7 @@ const COMMANDS = [
   },
   {
     name: "fix-buyer-permissions",
-    description: "購入者専用チャンネル全部に、対応ロールの閲覧許可を設定し直す（管理者のみ）",
+    description: "購入者専用カテゴリと各チャンネルの閲覧権限を付け直す（管理者のみ）",
     type: 1,
     default_member_permissions: "8", // Administrator
   },
@@ -984,6 +984,78 @@ function mergeOverwriteTyped(overwrites, id, type, allowBits, denyBits) {
   return overwrites;
 }
 
+// 客ロール（認証済み全員が持つロール）。購入者専用エリアには閲覧許可を付けない
+function buyerCustomerRoles(roles) {
+  return roles.filter((r) => r.name === "客" || r.name === "認証済み");
+}
+
+// 既存の上書きがある場合だけ閲覧を拒否に寄せる（上書き自体は増やさない）
+function stripViewAllow(overwrites, roleId) {
+  if (overwrites.some((o) => o.id === roleId)) {
+    mergeOverwrite(overwrites, roleId, 0n, PERM_VIEW);
+  }
+  return overwrites;
+}
+
+// 購入者専用チャンネルの権限:
+// @everyone 閲覧・発言不可 / 対応ロールのみ閲覧＋履歴（発言不可） / bot・運営 閲覧・発言可。
+// 他の購入者ロールや客ロールに閲覧許可が残っていたら剥がす。
+// チャンネル個別の上書きがカテゴリより優先される（カテゴリ権限は同期チャンネルにしか
+// 伝播しない）ので、この形なら他のIPAの購入者にはこのチャンネルが見えない。
+function buildBuyerChannelOverwrites(base, guildId, role, meId, staffRole, roles) {
+  let ow = base;
+  ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
+  for (const r of roles) {
+    if (r.id !== role.id && BUYER_APPS.some((app) => buyerRoleName(app) === r.name)) {
+      ow = stripViewAllow(ow, r.id);
+    }
+  }
+  for (const r of buyerCustomerRoles(roles)) ow = stripViewAllow(ow, r.id);
+  ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
+  ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  return ow;
+}
+
+function overwritesEqual(a, b) {
+  const norm = (list) => (list || [])
+    .map((o) => o.id + ":" + o.type + ":" + String(o.allow) + ":" + String(o.deny))
+    .sort().join("|");
+  return norm(a) === norm(b);
+}
+
+// カテゴリ「購入者専用」の権限を整える。必ず各チャンネルの権限を整えた後に呼ぶこと。
+// 理由: Discordではカテゴリ権限は「同期」している子チャンネルにだけ自動伝播し、
+// 個別上書きのある（非同期の）チャンネルには継承されない。先に全購入者チャンネルへ
+// 個別上書きを付けて非同期化しておけば、カテゴリに全購入者ロールの閲覧許可を付けても
+// 各チャンネルは対応ロールだけが見える形のままになる。
+// カテゴリ配下に同期したままの想定外チャンネルがあれば、botの上書きを足して
+// 非同期化してからカテゴリを変更し、全購入者ロールに見える事故を防ぐ。
+async function fixBuyerCategory(guildId, cat, channels, roles, meId, staffRole) {
+  let protectedStray = 0;
+  const buyerNames = new Set(BUYER_APPS.map(buyerChannelName));
+  for (const ch of channels) {
+    if (ch.type === 4 || ch.parent_id !== cat.id || buyerNames.has(ch.name)) continue;
+    if (!overwritesEqual(ch.permission_overwrites, cat.permission_overwrites)) continue;
+    // 同期中チャンネル: 現在の権限を保ったまま bot 上書きを足して非同期化する
+    const ow = mergeOverwriteTyped(cloneOverwrites(ch), meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+    await api("PATCH", "/channels/" + ch.id, { permission_overwrites: ow });
+    protectedStray++;
+    await sleep(400);
+  }
+  let ow = cloneOverwrites(cat);
+  ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW);
+  for (const r of buyerCustomerRoles(roles)) ow = stripViewAllow(ow, r.id);
+  for (const app of BUYER_APPS) {
+    const role = roles.find((r) => r.name === buyerRoleName(app));
+    if (role) ow = mergeOverwrite(ow, role.id, PERM_VIEW, PERM_TALK);
+  }
+  ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  await api("PATCH", "/channels/" + cat.id, { permission_overwrites: ow });
+  return { protectedStray };
+}
+
 async function handleSetupBuyerChannels(d) {
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -1013,6 +1085,7 @@ async function handleSetupBuyerChannels(d) {
       "カテゴリ「" + BUYER_CATEGORY_NAME + "」" + (catExists ? "（既存）" : "（新規作成）") +
       "の下に、購入者専用チャンネルと対応ロールを" + BUYER_APPS.length + "組作るよ。\n" +
       "@everyoneは閲覧不可、対応ロールは閲覧のみ（発言不可）、botと運営ロールは閲覧・発言可にするよ。\n" +
+      "カテゴリにも全購入者ロールの閲覧許可を付けるけど、各チャンネルは対応ロールだけが見える形のままにするよ。\n" +
       lines.join("\n"),
     components: [{ type: 1, components: [
       { type: 2, style: 1, label: "作る", custom_id: "buyerch:" + key },
@@ -1045,7 +1118,9 @@ async function handleSetupBuyerConfirm(d) {
     let roles = await api("GET", "/guilds/" + guildId + "/roles");
     const staffRole = roles.find((r) => r.name === "運営") || null;
 
-    // カテゴリ（@everyone 閲覧不可）
+    // カテゴリは最初 @everyone 閲覧不可だけで作る。全購入者ロールの閲覧許可は、
+    // 各チャンネルを非同期化した後で fixBuyerCategory が最後に付ける
+    // （先にカテゴリを変えると同期中チャンネルへ伝播してしまうため）。
     let cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
     if (!cat) {
       cat = await api("POST", "/guilds/" + guildId + "/channels", {
@@ -1054,10 +1129,6 @@ async function handleSetupBuyerConfirm(d) {
         permission_overwrites: [{ id: guildId, type: 0, allow: "0", deny: String(PERM_VIEW) }],
       });
       channels.push(cat);
-      await sleep(400);
-    } else {
-      const ow = mergeOverwrite(cloneOverwrites(cat), guildId, 0n, PERM_VIEW);
-      await api("PATCH", "/channels/" + cat.id, { permission_overwrites: ow });
       await sleep(400);
     }
 
@@ -1074,15 +1145,9 @@ async function handleSetupBuyerConfirm(d) {
           madeRoles++;
           await sleep(400);
         }
-        // @everyone: 閲覧・発言不可 / 購入者ロール: 閲覧＋履歴のみ / bot・運営: 閲覧・発言可
-        const buildOverwrites = (base) => {
-          let ow = base;
-          ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
-          ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
-          ow = mergeOverwriteTyped(ow, me.id, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
-          if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
-          return ow;
-        };
+        // @everyone: 閲覧・発言不可 / 対応ロールのみ閲覧＋履歴 / bot・運営: 閲覧・発言可
+        const buildOverwrites = (base) =>
+          buildBuyerChannelOverwrites(base, guildId, role, me.id, staffRole, roles);
         const existingCh = channels.find((c) => c.type === 0 && c.name === buyerChannelName(app));
         if (!existingCh) {
           const ch = await api("POST", "/guilds/" + guildId + "/channels", {
@@ -1095,10 +1160,14 @@ async function handleSetupBuyerConfirm(d) {
           channels.push(ch);
           madeChannels++;
         } else {
-          // 既存チャンネルは消さず、権限だけ正しい形に整える（他の上書きは残す）
+          // 既存チャンネルは消さず、カテゴリ配下へ移して権限を正しい形に整える。
+          // lock_permissions: false でカテゴリ権限への同期はしない。
           await api("PATCH", "/channels/" + existingCh.id, {
+            parent_id: cat.id,
+            lock_permissions: false,
             permission_overwrites: buildOverwrites(cloneOverwrites(existingCh)),
           });
+          existingCh.parent_id = cat.id;
           fixedChannels++;
         }
         await sleep(400);
@@ -1108,9 +1177,20 @@ async function handleSetupBuyerConfirm(d) {
         if (String(e.message).includes("429")) await sleep(5000);
       }
     }
+    // チャンネルが全部非同期化できた時だけ、最後にカテゴリ権限を整える。
+    // 失敗が残っていると同期中チャンネルへ全購入者ロールの許可が伝播しかねない。
+    let categoryNote = "";
+    if (!failed.length) {
+      const { protectedStray } = await fixBuyerCategory(guildId, cat, channels, roles, me.id, staffRole);
+      categoryNote = "\nカテゴリ「" + BUYER_CATEGORY_NAME + "」も整えたよ（@everyone閲覧不可、全購入者ロールにカテゴリ閲覧許可。各チャンネルは対応ロールだけ見えるよ）。" +
+        (protectedStray ? "\n※カテゴリ配下の想定外チャンネル" + protectedStray + "個は同期を外して保護したよ。" : "");
+    } else {
+      categoryNote = "\n※失敗が残っているのでカテゴリ権限の変更は保留したよ。直してから /fix-buyer-permissions を実行してね。";
+    }
     await editDeferred(d,
       "購入者専用チャンネルのセットアップ完了だよ。\n" +
       "ロール作成" + madeRoles + "個 / チャンネル作成" + madeChannels + "個 / 既存チャンネルの権限整備" + fixedChannels + "個" +
+      categoryNote +
       (staffRole ? "" : "\n※「運営」ロールが見つからなかったので、運営への閲覧許可は付けていないよ（管理者権限の人はそのまま見えるよ）。") +
       (failed.length ? "\n失敗:\n" + failed.join("\n") : "") +
       "\n購入者には対応する「◯◯購入者」ロールを付けてね。");
@@ -1119,52 +1199,69 @@ async function handleSetupBuyerConfirm(d) {
   }
 }
 
-// 購入者専用チャンネルの閲覧権限だけを設定し直す（作成・削除はしない）
-// 同名ロール／同名チャンネルが複数ある場合も全部に付ける（付け間違い対策）
+// 購入者専用エリアの権限付け直し。作成はしない（不足は報告のみ）。
+// 順序が大事: ①各チャンネルに個別上書きを付けて非同期化
+//               ②最後にカテゴリへ全購入者ロールの閲覧許可
+// 逆順だとカテゴリ変更が同期中チャンネルへ伝播し、全購入者ロールに見えてしまう。
 async function handleFixBuyerPermissions(d) {
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await deferInteraction(d);
   try {
+    const me = await api("GET", "/users/@me");
     const channels = await api("GET", "/guilds/" + guildId + "/channels");
     const roles = await api("GET", "/guilds/" + guildId + "/roles");
     const staffRole = roles.find((r) => r.name === "運営") || null;
-    let fixed = 0;
+    const cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME) || null;
+
+    let fixedChannels = 0;
     const missing = [];
     const failed = [];
     for (const app of BUYER_APPS) {
-      const appRoles = roles.filter((r) => r.name === buyerRoleName(app));
-      const appChannels = channels.filter((c) => c.type === 0 && c.name === buyerChannelName(app));
-      if (!appRoles.length || !appChannels.length) {
-        missing.push(app + "（" + (!appRoles.length ? "ロールなし" : "チャンネルなし") + "）");
+      const role = roles.find((r) => r.name === buyerRoleName(app));
+      const ch = channels.find((c) => c.type === 0 && c.name === buyerChannelName(app));
+      if (!role || !ch) {
+        missing.push(app + "（" + (!role ? "ロールなし" : "") + (!role && !ch ? "・" : "") + (!ch ? "チャンネルなし" : "") + "）");
         continue;
       }
-      for (const ch of appChannels) {
-        try {
-          let ow = cloneOverwrites(ch);
-          ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
-          for (const role of appRoles) {
-            ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
-          }
-          if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
-          await api("PATCH", "/channels/" + ch.id, { permission_overwrites: ow });
-          fixed++;
-          await sleep(400);
-        } catch (e) {
-          failed.push(app + ": " + e.message);
-          console.error("購入者権限の修正失敗 " + app + ": " + e.message);
-          if (String(e.message).includes("429")) await sleep(5000);
+      try {
+        const body = {
+          permission_overwrites: buildBuyerChannelOverwrites(cloneOverwrites(ch), guildId, role, me.id, staffRole, roles),
+        };
+        if (cat && ch.parent_id !== cat.id) {
+          body.parent_id = cat.id;
+          body.lock_permissions = false;
         }
+        await api("PATCH", "/channels/" + ch.id, body);
+        if (cat) ch.parent_id = cat.id;
+        fixedChannels++;
+        await sleep(400);
+      } catch (e) {
+        failed.push(app + ": " + e.message);
+        console.error("購入者権限の付け直し失敗 " + app + ": " + e.message);
+        if (String(e.message).includes("429")) await sleep(5000);
       }
     }
+
+    let categoryNote;
+    if (!cat) {
+      categoryNote = "\n※カテゴリ「" + BUYER_CATEGORY_NAME + "」が見つからなかったので、カテゴリ権限は変更していないよ。先に /setup-buyer-channels を実行してね。";
+    } else if (failed.length) {
+      categoryNote = "\n※失敗が残っているのでカテゴリ権限の変更は保留したよ（同期中チャンネルへの伝播防止）。もう一度実行してね。";
+    } else {
+      const { protectedStray } = await fixBuyerCategory(guildId, cat, channels, roles, me.id, staffRole);
+      categoryNote = "\nカテゴリ「" + BUYER_CATEGORY_NAME + "」も整えたよ（@everyone閲覧不可、全購入者ロールにカテゴリ閲覧許可、客ロールは閲覧不可）。" +
+        "\n各チャンネルは個別上書きで対応ロールだけが見える形なので、他のIPAの購入者には見えないよ。" +
+        (protectedStray ? "\n※カテゴリ配下の想定外チャンネル" + protectedStray + "個は同期を外して保護したよ。" : "");
+    }
     await editDeferred(d,
-      "購入者専用チャンネルの閲覧権限を設定し直したよ（" + fixed + "チャンネル）。\n" +
-      "対応ロールは「チャンネルを見る＝許可」、@everyoneは閲覧不可、発言は不可のまま。\n" +
-      (missing.length ? "見つからなかった組: " + missing.join("、") + "\n" : "") +
-      (failed.length ? "失敗:\n" + failed.join("\n") + "\n" : "") +
-      "それでも見れない客さんがいたら、Discordアプリを完全に閉じて開き直してもらってね。");
+      "購入者専用の権限を付け直したよ。\n" +
+      "チャンネル整備" + fixedChannels + "個" + categoryNote +
+      (staffRole ? "" : "\n※「運営」ロールが見つからなかったので、運営への閲覧許可は付けていないよ（管理者権限の人はそのまま見えるよ）。") +
+      (missing.length ? "\n不足（作成はしていないよ。/setup-buyer-channels で作ってね）:\n- " + missing.join("\n- ") : "") +
+      (failed.length ? "\n失敗:\n" + failed.join("\n") : ""));
   } catch (e) {
-    try { await editDeferred(d, "購入者権限の修正に失敗: " + e.message); } catch (e2) { /* ignore */ }
+    try { await editDeferred(d, "購入者権限の付け直しに失敗: " + e.message); } catch (e2) { /* ignore */ }
   }
 }
 
@@ -1543,10 +1640,10 @@ function connect() {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-buyer-channels") {
         try { await handleSetupBuyerChannels(d); } catch (e) { console.error("setup-buyer-channelsに失敗:", e.message); }
-      } else if (d.type === 2 && d.data && d.data.name === "fix-buyer-permissions") {
-        try { await handleFixBuyerPermissions(d); } catch (e) { console.error("fix-buyer-permissionsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("buyerch")) {
         try { await handleSetupBuyerConfirm(d); } catch (e) { console.error("buyerch確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "fix-buyer-permissions") {
+        try { await handleFixBuyerPermissions(d); } catch (e) { console.error("fix-buyer-permissionsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
