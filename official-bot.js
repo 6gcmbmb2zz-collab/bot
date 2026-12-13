@@ -171,6 +171,12 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8", // Administrator
   },
+  {
+    name: "buyer-channel-form",
+    description: "購入者専用チャンネル＋対応ロールを作るフォームを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -1022,7 +1028,8 @@ function buildBuyerChannelOverwrites(base, guildId, role, meId, staffRole, roles
   let ow = base;
   ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
   for (const r of roles) {
-    if (r.id !== role.id && BUYER_APPS.some((app) => buyerRoleName(app) === r.name)) {
+    // 固定30組以外の「◯◯購入者」ロール（フォームで作った分）も対象にする
+    if (r.id !== role.id && r.name.endsWith("購入者")) {
       ow = stripViewAllow(ow, r.id);
     }
   }
@@ -1045,13 +1052,15 @@ function overwritesEqual(a, b) {
 // 個別上書きのある（非同期の）チャンネルには継承されない。先に全購入者チャンネルへ
 // 個別上書きを付けて非同期化しておけば、カテゴリに全購入者ロールの閲覧許可を付けても
 // 各チャンネルは対応ロールだけが見える形のままになる。
-// カテゴリ配下に同期したままの想定外チャンネルがあれば、botの上書きを足して
+// カテゴリ配下に同期したままのチャンネルがあれば、botの上書きを足して
 // 非同期化してからカテゴリを変更し、全購入者ロールに見える事故を防ぐ。
 async function fixBuyerCategory(guildId, cat, channels, roles, meId, staffRole) {
   let protectedStray = 0;
-  const buyerNames = new Set(BUYER_APPS.map(buyerChannelName));
   for (const ch of channels) {
-    if (ch.type === 4 || ch.parent_id !== cat.id || buyerNames.has(ch.name)) continue;
+    if (ch.type === 4 || ch.parent_id !== cat.id) continue;
+    // 購入者チャンネルも含め、カテゴリと同期したままの子は全部非同期化してから
+    // カテゴリを変更する（同期中だと全購入者ロールの許可が伝播してしまうため）。
+    // 個別上書きのある通常の購入者チャンネルはここでは触らない。
     if (!overwritesEqual(ch.permission_overwrites, cat.permission_overwrites)) continue;
     // 同期中チャンネル: 現在の権限を保ったまま bot 上書きを足して非同期化する
     const ow = mergeOverwriteTyped(cloneOverwrites(ch), meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
@@ -1062,9 +1071,10 @@ async function fixBuyerCategory(guildId, cat, channels, roles, meId, staffRole) 
   let ow = cloneOverwrites(cat);
   ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW);
   for (const r of buyerCustomerRoles(roles)) ow = stripViewAllow(ow, r.id);
-  for (const app of BUYER_APPS) {
-    const role = roles.find((r) => r.name === buyerRoleName(app));
-    if (role) ow = mergeOverwrite(ow, role.id, PERM_VIEW, PERM_TALK);
+  // 固定30組に加え、フォームで作った任意の「◯◯購入者」ロールにもカテゴリ閲覧を付ける。
+  // 既存のカテゴリ上書きは cloneOverwrites で保持したまま追加する。
+  for (const role of roles) {
+    if (role.name.endsWith("購入者")) ow = mergeOverwrite(ow, role.id, PERM_VIEW, PERM_TALK);
   }
   ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
   if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
@@ -1201,7 +1211,7 @@ async function handleSetupBuyerConfirm(d) {
     if (!failed.length) {
       const { protectedStray } = await fixBuyerCategory(guildId, cat, channels, roles, me.id, staffRole);
       categoryNote = "\nカテゴリ「" + BUYER_CATEGORY_NAME + "」も整えたよ（@everyone閲覧不可、全購入者ロールにカテゴリ閲覧許可。各チャンネルは対応ロールだけ見えるよ）。" +
-        (protectedStray ? "\n※カテゴリ配下の想定外チャンネル" + protectedStray + "個は同期を外して保護したよ。" : "");
+        (protectedStray ? "\n※カテゴリと同期していたチャンネル" + protectedStray + "個は同期を外して保護したよ。" : "");
     } else {
       categoryNote = "\n※失敗が残っているのでカテゴリ権限の変更は保留したよ。直してから /fix-buyer-permissions を実行してね。";
     }
@@ -1281,7 +1291,7 @@ async function handleFixBuyerPermissions(d) {
       const { protectedStray } = await fixBuyerCategory(guildId, cat, channels, roles, me.id, staffRole);
       categoryNote = "\nカテゴリ「" + BUYER_CATEGORY_NAME + "」も整えたよ（@everyone閲覧不可、全購入者ロールにカテゴリ閲覧許可、客ロールは閲覧不可）。" +
         "\n各チャンネルは個別上書きで対応ロールだけが見える形なので、他のIPAの購入者には見えないよ。" +
-        (protectedStray ? "\n※カテゴリ配下の想定外チャンネル" + protectedStray + "個は同期を外して保護したよ。" : "");
+        (protectedStray ? "\n※カテゴリと同期していたチャンネル" + protectedStray + "個は同期を外して保護したよ。" : "");
     }
     await editDeferred(d,
       "購入者専用の権限を付け直したよ。\n" +
@@ -1291,6 +1301,158 @@ async function handleFixBuyerPermissions(d) {
       (failed.length ? "\n失敗:\n" + failed.join("\n") : ""));
   } catch (e) {
     try { await editDeferred(d, "購入者権限の付け直しに失敗: " + e.message); } catch (e2) { /* ignore */ }
+  }
+}
+
+// ---- 購入者チャンネル作成フォーム ----
+// /buyer-channel-form でボタン付きパネルを投稿し、ボタン→モーダルで
+// 任意のアプリ名の購入者専用チャンネル＋対応ロールを1組作る。
+// custom_id は固定文字列なので、botを再起動してもパネルのボタンは効く。
+function isAdminInteraction(d) {
+  const perms = d.member && d.member.permissions;
+  if (!perms) return false;
+  try { return (BigInt(perms) & 8n) === 8n; } catch (e) { return false; } // Administrator
+}
+
+async function handleBuyerChannelForm(d) {
+  if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await api("POST", "/channels/" + d.channel_id + "/messages", {
+    embeds: [{
+      title: "購入者専用チャンネル作成",
+      description: "下のボタンを押してアプリ名を入力すると、購入者だけ見れる専用チャンネルと対応ロールが自動で作られます。権限設定も自動です（管理者のみ）。",
+      color: 0x7B6DC5,
+    }],
+    components: [{ type: 1, components: [{ type: 2, style: 1, label: "購入者チャンネルを作る", custom_id: "buyer_form_open" }] }],
+  });
+  await replyInteraction(d, { content: "フォームを投稿したよ。" });
+}
+
+async function handleBuyerFormOpen(d) {
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  const field = (id, label, required, placeholder) => ({
+    type: 1,
+    components: [{ type: 4, custom_id: id, label, style: 1, required, placeholder, max_length: 50 }],
+  });
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 9, // MODAL
+    data: {
+      custom_id: "buyer_form_modal",
+      title: "購入者専用チャンネル作成",
+      components: [
+        field("buyer_app_name", "アプリ名", true, "例: spotify"),
+        field("buyer_display_name", "表示名（省略可・ロール名と説明に使う）", false, "例: Spotify"),
+      ],
+    },
+  });
+}
+
+// アプリ名をチャンネル名の素に整える。英字は小文字化、空白はハイフン、
+// チャンネル名に使えない記号は落とす。日本語名（例: アプリ複製）はそのまま残る。
+function normalizeBuyerAppName(raw) {
+  let name = String(raw || "").trim();
+  name = name.replace(/-?購入者専用$/, "").replace(/購入者$/, "").trim();
+  name = name.toLowerCase().replace(/\s+/g, "-");
+  name = name.replace(/[#@:!?"'`<>\/\\|*~^=+,.;()[\]{}]/g, "");
+  name = name.replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+  return name.slice(0, 80);
+}
+
+async function handleBuyerFormModal(d) {
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const values = {};
+  for (const row of (d.data.components || [])) {
+    if (row.component) values[row.component.custom_id] = row.component.value;
+    for (const c of (row.components || [])) values[c.custom_id] = c.value;
+  }
+  const app = normalizeBuyerAppName(values.buyer_app_name);
+  if (!app) {
+    await replyInteraction(d, { content: "アプリ名が空か、チャンネル名に使える文字がなかったよ。例: spotify" });
+    return;
+  }
+  const display = String(values.buyer_display_name || "").trim()
+    .replace(/購入者$/, "").trim().slice(0, 80) || app;
+  const roleName = buyerRoleName(display);
+  const channelName = buyerChannelName(app);
+
+  await deferInteraction(d); // ephemeral（本人だけに見える）
+  try {
+    const me = await api("GET", "/users/@me");
+    const channels = await api("GET", "/guilds/" + guildId + "/channels");
+    const roles = await api("GET", "/guilds/" + guildId + "/roles");
+    const staffRole = roles.find((r) => r.name === "運営") || null;
+
+    // 1. ロール（既存なら再利用＋VIEW_CHANNEL を足す）
+    let role = roles.find((r) => r.name === roleName);
+    let roleNote;
+    if (!role) {
+      role = await api("POST", "/guilds/" + guildId + "/roles", {
+        name: roleName, color: 0x7B6DC5, permissions: String(PERM_VIEW), mentionable: false, hoist: false,
+      });
+      roles.push(role);
+      roleNote = "ロール「" + roleName + "」を作成";
+      await sleep(400);
+    } else {
+      const added = await ensureBuyerRoleViewPermission(guildId, role);
+      roleNote = "ロール「" + roleName + "」は既存を再利用" + (added ? "（「チャンネルを見る」を追加）" : "");
+    }
+
+    // 2. カテゴリ（無ければ @everyone 閲覧拒否だけで作る。全購入者ロールの許可は最後）
+    let cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+    if (!cat) {
+      cat = await api("POST", "/guilds/" + guildId + "/channels", {
+        name: BUYER_CATEGORY_NAME,
+        type: 4,
+        permission_overwrites: [{ id: guildId, type: 0, allow: "0", deny: String(PERM_VIEW) }],
+      });
+      channels.push(cat);
+      await sleep(400);
+    }
+
+    // 3. チャンネル（既存ならカテゴリ配下へ移して権限だけ整える）
+    //    @everyone 閲覧・発言拒否 / 対応ロール閲覧＋履歴のみ / bot・運営 閲覧・発言可 /
+    //    他の購入者ロール・客ロールは閲覧拒否
+    const buildOverwrites = (base) =>
+      buildBuyerChannelOverwrites(base, guildId, role, me.id, staffRole, roles);
+    let ch = channels.find((c) => c.type === 0 && c.name === channelName);
+    let channelNote;
+    if (!ch) {
+      ch = await api("POST", "/guilds/" + guildId + "/channels", {
+        name: channelName,
+        type: 0,
+        parent_id: cat.id,
+        topic: display + "購入者専用｜更新IPAをここに貼ります",
+        permission_overwrites: buildOverwrites([]),
+      });
+      channels.push(ch);
+      channelNote = "チャンネル <#" + ch.id + ">（#" + channelName + "）を作成";
+    } else {
+      await api("PATCH", "/channels/" + ch.id, {
+        parent_id: cat.id,
+        lock_permissions: false, // カテゴリ権限へ同期させない
+        permission_overwrites: buildOverwrites(cloneOverwrites(ch)),
+      });
+      ch.parent_id = cat.id;
+      channelNote = "チャンネル <#" + ch.id + ">（#" + channelName + "）は既存の権限を整備";
+    }
+    await sleep(400);
+
+    // 4. 最後にカテゴリ権限（このロール含む全購入者ロールへ閲覧許可を追加。
+    //    チャンネル個別上書きを先に整えて非同期化してあるので伝播しない）
+    const { protectedStray } = await fixBuyerCategory(guildId, cat, channels, roles, me.id, staffRole);
+
+    await editDeferred(d,
+      "購入者専用チャンネルを用意したよ。\n" +
+      "- " + roleNote + "\n" +
+      "- " + channelNote + "\n" +
+      "- カテゴリ「" + BUYER_CATEGORY_NAME + "」の権限も整えたよ（@everyone閲覧不可、購入者ロールにカテゴリ閲覧許可。各チャンネルは対応ロールだけ見えるよ）" +
+      (protectedStray ? "\n※カテゴリと同期していたチャンネル" + protectedStray + "個は同期を外して保護したよ。" : "") +
+      (staffRole ? "" : "\n※「運営」ロールが見つからなかったので、運営への閲覧許可は付けていないよ（管理者権限の人はそのまま見えるよ）。") +
+      "\n購入者にはロール「" + roleName + "」を付けてね。");
+  } catch (e) {
+    console.error("buyer_form_modalに失敗:", e.message);
+    try { await editDeferred(d, "購入者専用チャンネルの作成に失敗: " + e.message); } catch (e2) { /* ignore */ }
   }
 }
 
@@ -1673,6 +1835,12 @@ function connect() {
         try { await handleSetupBuyerConfirm(d); } catch (e) { console.error("buyerch確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "fix-buyer-permissions") {
         try { await handleFixBuyerPermissions(d); } catch (e) { console.error("fix-buyer-permissionsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "buyer-channel-form") {
+        try { await handleBuyerChannelForm(d); } catch (e) { console.error("buyer-channel-formに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "buyer_form_open") {
+        try { await handleBuyerFormOpen(d); } catch (e) { console.error("buyer_form_openに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "buyer_form_modal") {
+        try { await handleBuyerFormModal(d); } catch (e) { console.error("buyer_form_modalに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
