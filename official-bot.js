@@ -177,6 +177,12 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8", // Administrator
   },
+  {
+    name: "setup-staff-role",
+    description: "スタッフ用ロールを作り、運営・チケット等の非公開エリアを見えるようにする（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -1037,6 +1043,9 @@ function buildBuyerChannelOverwrites(base, guildId, role, meId, staffRole, roles
   ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
   ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
   if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  // 雇ったスタッフ用ロール「スタッフ」も運営と同じく閲覧・発言可
+  const hiredStaffRole = roles.find((r) => r.name === "スタッフ");
+  if (hiredStaffRole) ow = mergeOverwrite(ow, hiredStaffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
   return ow;
 }
 
@@ -1078,6 +1087,9 @@ async function fixBuyerCategory(guildId, cat, channels, roles, meId, staffRole) 
   }
   ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
   if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  // 雇ったスタッフ用ロール「スタッフ」も運営と同じく閲覧・発言可
+  const hiredStaffRole = roles.find((r) => r.name === "スタッフ");
+  if (hiredStaffRole) ow = mergeOverwrite(ow, hiredStaffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
   await api("PATCH", "/channels/" + cat.id, { permission_overwrites: ow });
   return { protectedStray };
 }
@@ -1508,6 +1520,156 @@ async function handleBuyerFormModal(d) {
   }
 }
 
+// ---- スタッフ用ロール ----
+// /setup-staff-role でロール「スタッフ」を作り（既存なら権限を整え）、
+// 運営・チケット・購入者専用など非公開カテゴリ／チャンネルに
+// 閲覧＋発言＋履歴閲覧の許可を付ける。通常チャンネルは触らない。
+// ロール自体の権限は VIEW_CHANNEL / SEND_MESSAGES / READ_MESSAGE_HISTORY /
+// MANAGE_MESSAGES の4つだけ（KICK・BANは付けない）。
+const STAFF_ROLE_NAME = "スタッフ";
+const PERM_MANAGE_MESSAGES = 8192n; // 1<<13
+const STAFF_ROLE_PERMISSIONS = PERM_VIEW | PERM_SEND | PERM_READ_HISTORY | PERM_MANAGE_MESSAGES;
+const STAFF_CHANNEL_ALLOW = PERM_VIEW | PERM_SEND | PERM_READ_HISTORY;
+const pendingStaffSetups = new Map(); // key -> { guildId, userId, expires }
+
+// スタッフに見せる対象: 非公開カテゴリ自体＋その配下＋非公開チャンネル名のもの。
+// スレッド（type 11/12）は権限上書きを持てないので除く。
+function staffTargets(channels) {
+  return channels.filter((ch) => ch.type !== 11 && ch.type !== 12 && isPrivateChannel(ch, channels));
+}
+
+async function handleSetupStaffRole(d) {
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  let channels, roles;
+  try {
+    channels = await api("GET", "/guilds/" + guildId + "/channels");
+    roles = await api("GET", "/guilds/" + guildId + "/roles");
+  } catch (e) {
+    await replyInteraction(d, { content: "チャンネル／ロール一覧の取得に失敗: " + e.message });
+    return;
+  }
+  const roleExists = roles.some((r) => r.name === STAFF_ROLE_NAME);
+  const targets = staffTargets(channels);
+  const categories = targets.filter((c) => c.type === 4);
+  const childChannels = targets.filter((c) => c.type !== 4);
+  const foundCatNames = categories.map((c) => c.name);
+  const missingCatNames = [...PRIVATE_CATEGORY_NAMES].filter((n) => !foundCatNames.includes(n));
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingStaffSetups.set(key, {
+    guildId,
+    userId: d.member && d.member.user ? d.member.user.id : null,
+    expires: Date.now() + 5 * 60 * 1000,
+  });
+  await replyInteraction(d, {
+    content:
+      "ロール「" + STAFF_ROLE_NAME + "」を" + (roleExists ? "既存のものを使って権限を整える" : "新規作成する") + "よ。\n" +
+      "ロール自体の権限は「チャンネルを見る／メッセージを送信／メッセージ履歴を読む／メッセージの管理」の4つだけ（KICK・BANは付けない）。色は紫、メンション可、メンバー一覧に表示するよ。" +
+      (roleExists ? "\n※既存ロールの権限はこの4つに揃えるよ（余分な権限は外れるよ）。" : "") + "\n" +
+      "非公開エリア（カテゴリ" + categories.length + "個" +
+      (foundCatNames.length ? "：" + foundCatNames.join("、") : "") +
+      "／チャンネル" + childChannels.length + "個）に、スタッフの閲覧＋発言＋履歴閲覧の許可を付けるよ。購入者専用チャンネルも運営と同じく閲覧・発言可だよ。\n" +
+      "認証チャンネル等の通常チャンネルはそのまま触らないよ。" +
+      (missingCatNames.length ? "\n※カテゴリ「" + missingCatNames.join("」「") + "」は見つからなかったよ（無ければその分は対象なし）。" : ""),
+    components: [{ type: 1, components: [
+      { type: 2, style: 1, label: "作る", custom_id: "staffrole:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "staffrole-cancel:" + key },
+    ] }],
+  });
+}
+
+async function handleSetupStaffConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("staffrole-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingStaffSetups.get(key);
+  pendingStaffSetups.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!pending || pending.expires < Date.now()) {
+    await replyInteraction(d, { content: "期限切れだよ。もう一度コマンドを実行してね。" });
+    return;
+  }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) {
+    await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" });
+    return;
+  }
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  const guildId = pending.guildId;
+  await deferInteraction(d);
+  try {
+    const channels = await api("GET", "/guilds/" + guildId + "/channels");
+    const roles = await api("GET", "/guilds/" + guildId + "/roles");
+
+    // 1. ロール（既存なら権限・色・メンション・表示を正しい形に揃える）
+    let role = roles.find((r) => r.name === STAFF_ROLE_NAME);
+    let roleNote;
+    const roleBody = {
+      color: 0x7B6DC5,
+      permissions: String(STAFF_ROLE_PERMISSIONS),
+      mentionable: true,
+      hoist: true,
+    };
+    if (!role) {
+      role = await api("POST", "/guilds/" + guildId + "/roles",
+        Object.assign({ name: STAFF_ROLE_NAME }, roleBody));
+      roleNote = "ロール「" + STAFF_ROLE_NAME + "」を作成";
+      await sleep(400);
+    } else {
+      const alreadyOk =
+        BigInt(role.permissions || "0") === STAFF_ROLE_PERMISSIONS &&
+        role.color === 0x7B6DC5 && role.mentionable === true && role.hoist === true;
+      if (!alreadyOk) {
+        role = await api("PATCH", "/guilds/" + guildId + "/roles/" + role.id, roleBody);
+        await sleep(400);
+      }
+      roleNote = "ロール「" + STAFF_ROLE_NAME + "」は既存を" + (alreadyOk ? "そのまま使用（権限は既に正しい形）" : "使って権限を整備");
+    }
+
+    // 2. 非公開エリアに閲覧＋発言＋履歴の許可。
+    //    子チャンネルを先に整えてからカテゴリを変更する
+    //    （カテゴリ権限は同期中チャンネルにだけ伝播するので、順序を守れば
+    //     購入者専用カテゴリの他ロール許可が各チャンネルへ広がる事故を防げる）。
+    const targets = staffTargets(channels);
+    const ordered = targets.filter((c) => c.type !== 4).concat(targets.filter((c) => c.type === 4));
+    let updated = 0, already = 0;
+    const failed = [];
+    for (const ch of ordered) {
+      const existing = (ch.permission_overwrites || []).find((o) => o.id === role.id);
+      if (existing &&
+          (BigInt(existing.allow) & STAFF_CHANNEL_ALLOW) === STAFF_CHANNEL_ALLOW &&
+          !(BigInt(existing.deny) & STAFF_CHANNEL_ALLOW)) {
+        already++;
+        continue;
+      }
+      try {
+        const ow = mergeOverwrite(cloneOverwrites(ch), role.id, STAFF_CHANNEL_ALLOW, 0n);
+        await api("PATCH", "/channels/" + ch.id, { permission_overwrites: ow });
+        updated++;
+        await sleep(400);
+      } catch (e) {
+        failed.push(ch.name + ": " + e.message);
+        console.error("スタッフ権限設定失敗 " + ch.name + ": " + e.message);
+        if (String(e.message).includes("429")) await sleep(5000);
+      }
+    }
+
+    await editDeferred(d,
+      "スタッフ用ロールのセットアップ完了だよ。\n" +
+      "- " + roleNote + "（権限はチャンネルを見る／メッセージを送信／履歴を読む／メッセージの管理の4つ、KICK・BANなし、紫・メンション可・メンバー一覧に表示）\n" +
+      "- 非公開エリアの権限設定" + updated + "個 / 既に設定済み" + already + "個（運営・チケット・購入者専用など。購入者専用も閲覧・発言可）" +
+      (failed.length
+        ? "\n失敗" + failed.length + "個（もう一度実行すれば付け直せるよ）:\n- " +
+          failed.slice(0, 10).join("\n- ") + (failed.length > 10 ? "\n- ほか" + (failed.length - 10) + "個" : "")
+        : "") +
+      "\n雇ったスタッフにロール「" + STAFF_ROLE_NAME + "」を付けてね。");
+  } catch (e) {
+    console.error("setup-staff-roleに失敗:", e.message);
+    try { await editDeferred(d, "スタッフ用ロールのセットアップに失敗: " + e.message); } catch (e2) { /* ignore */ }
+  }
+}
+
 const PRODUCT_CHANNELS = [
   { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
   { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
@@ -1893,6 +2055,10 @@ function connect() {
         try { await handleBuyerFormOpen(d); } catch (e) { console.error("buyer_form_openに失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "buyer_form_modal") {
         try { await handleBuyerFormModal(d); } catch (e) { console.error("buyer_form_modalに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "setup-staff-role") {
+        try { await handleSetupStaffRole(d); } catch (e) { console.error("setup-staff-roleに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("staffrole")) {
+        try { await handleSetupStaffConfirm(d); } catch (e) { console.error("staffrole確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
