@@ -165,6 +165,12 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8", // Administrator
   },
+  {
+    name: "fix-buyer-permissions",
+    description: "購入者専用チャンネル全部に、対応ロールの閲覧許可を設定し直す（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -1113,6 +1119,55 @@ async function handleSetupBuyerConfirm(d) {
   }
 }
 
+// 購入者専用チャンネルの閲覧権限だけを設定し直す（作成・削除はしない）
+// 同名ロール／同名チャンネルが複数ある場合も全部に付ける（付け間違い対策）
+async function handleFixBuyerPermissions(d) {
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await deferInteraction(d);
+  try {
+    const channels = await api("GET", "/guilds/" + guildId + "/channels");
+    const roles = await api("GET", "/guilds/" + guildId + "/roles");
+    const staffRole = roles.find((r) => r.name === "運営") || null;
+    let fixed = 0;
+    const missing = [];
+    const failed = [];
+    for (const app of BUYER_APPS) {
+      const appRoles = roles.filter((r) => r.name === buyerRoleName(app));
+      const appChannels = channels.filter((c) => c.type === 0 && c.name === buyerChannelName(app));
+      if (!appRoles.length || !appChannels.length) {
+        missing.push(app + "（" + (!appRoles.length ? "ロールなし" : "チャンネルなし") + "）");
+        continue;
+      }
+      for (const ch of appChannels) {
+        try {
+          let ow = cloneOverwrites(ch);
+          ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
+          for (const role of appRoles) {
+            ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
+          }
+          if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+          await api("PATCH", "/channels/" + ch.id, { permission_overwrites: ow });
+          fixed++;
+          await sleep(400);
+        } catch (e) {
+          failed.push(app + ": " + e.message);
+          console.error("購入者権限の修正失敗 " + app + ": " + e.message);
+          if (String(e.message).includes("429")) await sleep(5000);
+        }
+      }
+    }
+    await editDeferred(d,
+      "購入者専用チャンネルの閲覧権限を設定し直したよ（" + fixed + "チャンネル）。\n" +
+      "対応ロールは「チャンネルを見る＝許可」、@everyoneは閲覧不可、発言は不可のまま。\n" +
+      (missing.length ? "見つからなかった組: " + missing.join("、") + "\n" : "") +
+      (failed.length ? "失敗:\n" + failed.join("\n") + "\n" : "") +
+      "それでも見れない客さんがいたら、Discordアプリを完全に閉じて開き直してもらってね。");
+  } catch (e) {
+    try { await editDeferred(d, "購入者権限の修正に失敗: " + e.message); } catch (e2) { /* ignore */ }
+  }
+}
+
 const PRODUCT_CHANNELS = [
   { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
   { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
@@ -1488,6 +1543,8 @@ function connect() {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-buyer-channels") {
         try { await handleSetupBuyerChannels(d); } catch (e) { console.error("setup-buyer-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "fix-buyer-permissions") {
+        try { await handleFixBuyerPermissions(d); } catch (e) { console.error("fix-buyer-permissionsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("buyerch")) {
         try { await handleSetupBuyerConfirm(d); } catch (e) { console.error("buyerch確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
