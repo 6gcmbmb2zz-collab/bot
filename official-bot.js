@@ -159,6 +159,12 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8", // Administrator
   },
+  {
+    name: "setup-buyer-channels",
+    description: "IPAごとの購入者専用チャンネルと対応ロールを一括作成（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -818,7 +824,7 @@ const PERM_SEND_IN_THREADS = 274877906944n; // 1<<38
 const PERM_TALK = PERM_SEND | PERM_CREATE_PUBLIC_THREADS | PERM_CREATE_PRIVATE_THREADS | PERM_SEND_IN_THREADS;
 
 // 客ロールに絶対に見せないカテゴリ／チャンネル
-const PRIVATE_CATEGORY_NAMES = new Set(["運営", "チケット"]);
+const PRIVATE_CATEGORY_NAMES = new Set(["運営", "チケット", "購入者専用"]);
 const PRIVATE_CHANNEL_NAMES = new Set(["運営チャット", "注文ログ", "売上メモ", "moderator-only"]);
 
 function cloneOverwrites(ch) {
@@ -942,6 +948,169 @@ async function handleSetupTalk(d) {
     await sleep(400);
   }
   await editDeferred(d, "客ロールが喋れるのは詐欺報告と雑談だけにしたよ（" + changed + "個のチャンネルを設定、スレッドとVC発話も含む）。自分のチケット内はそのまま喋れるよ。");
+}
+
+// 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
+const BUYER_APPS = [
+  "アプリ複製", "nuvio", "wqfiles", "stremio", "ppsspp", "palladium",
+  "swipterm", "swipt", "hinoki", "stikdebug", "ipadn", "reynard",
+  "pokemogo", "roblox", "discordphoenix", "telegram", "bitchord",
+  "yt-music", "spotify", "facebook-plus", "ryukgram", "regram",
+  "twitter-x", "threads", "turrit", "reddit", "twitch", "youtube",
+  "messenger-plus", "tiktok",
+];
+const BUYER_CATEGORY_NAME = "購入者専用";
+const PERM_READ_HISTORY = 65536n; // 1<<16
+const pendingBuyerSetups = new Map(); // key -> { guildId, userId, expires }
+
+function buyerRoleName(app) { return app + "購入者"; }
+function buyerChannelName(app) { return app + "-購入者専用"; }
+
+// mergeOverwrite の type 指定版（bot本人は type 1 = メンバー）
+function mergeOverwriteTyped(overwrites, id, type, allowBits, denyBits) {
+  let ow = overwrites.find((o) => o.id === id);
+  if (!ow) { ow = { id, type, allow: "0", deny: "0" }; overwrites.push(ow); }
+  ow.type = type;
+  let allow = BigInt(ow.allow), deny = BigInt(ow.deny);
+  allow = (allow | allowBits) & ~denyBits;
+  deny = (deny | denyBits) & ~allowBits;
+  ow.allow = String(allow); ow.deny = String(deny);
+  return overwrites;
+}
+
+async function handleSetupBuyerChannels(d) {
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  let channels, roles;
+  try {
+    channels = await api("GET", "/guilds/" + guildId + "/channels");
+    roles = await api("GET", "/guilds/" + guildId + "/roles");
+  } catch (e) {
+    await replyInteraction(d, { content: "チャンネル／ロール一覧の取得に失敗: " + e.message });
+    return;
+  }
+  const catExists = channels.some((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+  const lines = BUYER_APPS.map((app) => {
+    const roleExists = roles.some((r) => r.name === buyerRoleName(app));
+    const chExists = channels.some((c) => c.type === 0 && c.name === buyerChannelName(app));
+    const mark = (roleExists && chExists) ? "既にあるので権限だけ整える" : "作成";
+    return "- " + buyerRoleName(app) + " / #" + buyerChannelName(app) + "（" + mark + "）";
+  });
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingBuyerSetups.set(key, {
+    guildId,
+    userId: d.member && d.member.user ? d.member.user.id : null,
+    expires: Date.now() + 5 * 60 * 1000,
+  });
+  await replyInteraction(d, {
+    content:
+      "カテゴリ「" + BUYER_CATEGORY_NAME + "」" + (catExists ? "（既存）" : "（新規作成）") +
+      "の下に、購入者専用チャンネルと対応ロールを" + BUYER_APPS.length + "組作るよ。\n" +
+      "@everyoneは閲覧不可、対応ロールは閲覧のみ（発言不可）、botと運営ロールは閲覧・発言可にするよ。\n" +
+      lines.join("\n"),
+    components: [{ type: 1, components: [
+      { type: 2, style: 1, label: "作る", custom_id: "buyerch:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "buyerch-cancel:" + key },
+    ] }],
+  });
+}
+
+async function handleSetupBuyerConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("buyerch-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingBuyerSetups.get(key);
+  pendingBuyerSetups.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!pending || pending.expires < Date.now()) {
+    await replyInteraction(d, { content: "期限切れだよ。もう一度コマンドを実行してね。" });
+    return;
+  }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) {
+    await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" });
+    return;
+  }
+  const guildId = pending.guildId;
+  await deferInteraction(d);
+  try {
+    const me = await api("GET", "/users/@me");
+    let channels = await api("GET", "/guilds/" + guildId + "/channels");
+    let roles = await api("GET", "/guilds/" + guildId + "/roles");
+    const staffRole = roles.find((r) => r.name === "運営") || null;
+
+    // カテゴリ（@everyone 閲覧不可）
+    let cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+    if (!cat) {
+      cat = await api("POST", "/guilds/" + guildId + "/channels", {
+        name: BUYER_CATEGORY_NAME,
+        type: 4,
+        permission_overwrites: [{ id: guildId, type: 0, allow: "0", deny: String(PERM_VIEW) }],
+      });
+      channels.push(cat);
+      await sleep(400);
+    } else {
+      const ow = mergeOverwrite(cloneOverwrites(cat), guildId, 0n, PERM_VIEW);
+      await api("PATCH", "/channels/" + cat.id, { permission_overwrites: ow });
+      await sleep(400);
+    }
+
+    let madeRoles = 0, madeChannels = 0, fixedChannels = 0;
+    const failed = [];
+    for (const app of BUYER_APPS) {
+      try {
+        let role = roles.find((r) => r.name === buyerRoleName(app));
+        if (!role) {
+          role = await api("POST", "/guilds/" + guildId + "/roles", {
+            name: buyerRoleName(app), color: 0x7B6DC5, permissions: "0", mentionable: false, hoist: false,
+          });
+          roles.push(role);
+          madeRoles++;
+          await sleep(400);
+        }
+        // @everyone: 閲覧・発言不可 / 購入者ロール: 閲覧＋履歴のみ / bot・運営: 閲覧・発言可
+        const buildOverwrites = (base) => {
+          let ow = base;
+          ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
+          ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
+          ow = mergeOverwriteTyped(ow, me.id, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+          if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+          return ow;
+        };
+        const existingCh = channels.find((c) => c.type === 0 && c.name === buyerChannelName(app));
+        if (!existingCh) {
+          const ch = await api("POST", "/guilds/" + guildId + "/channels", {
+            name: buyerChannelName(app),
+            type: 0,
+            parent_id: cat.id,
+            topic: app + "購入者専用｜更新IPAをここに貼ります",
+            permission_overwrites: buildOverwrites([]),
+          });
+          channels.push(ch);
+          madeChannels++;
+        } else {
+          // 既存チャンネルは消さず、権限だけ正しい形に整える（他の上書きは残す）
+          await api("PATCH", "/channels/" + existingCh.id, {
+            permission_overwrites: buildOverwrites(cloneOverwrites(existingCh)),
+          });
+          fixedChannels++;
+        }
+        await sleep(400);
+      } catch (e) {
+        failed.push(app + ": " + e.message);
+        console.error("購入者専用セットアップ失敗 " + app + ": " + e.message);
+        if (String(e.message).includes("429")) await sleep(5000);
+      }
+    }
+    await editDeferred(d,
+      "購入者専用チャンネルのセットアップ完了だよ。\n" +
+      "ロール作成" + madeRoles + "個 / チャンネル作成" + madeChannels + "個 / 既存チャンネルの権限整備" + fixedChannels + "個" +
+      (staffRole ? "" : "\n※「運営」ロールが見つからなかったので、運営への閲覧許可は付けていないよ（管理者権限の人はそのまま見えるよ）。") +
+      (failed.length ? "\n失敗:\n" + failed.join("\n") : "") +
+      "\n購入者には対応する「◯◯購入者」ロールを付けてね。");
+  } catch (e) {
+    try { await editDeferred(d, "購入者専用セットアップに失敗: " + e.message); } catch (e2) { /* ignore */ }
+  }
 }
 
 const PRODUCT_CHANNELS = [
@@ -1317,6 +1486,10 @@ function connect() {
         try { await handleGiveawayReroll(d); } catch (e) { console.error("giveaway-rerollに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-shop") {
         try { await handleSetupShop(d); } catch (e) { console.error("setup-shopに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "setup-buyer-channels") {
+        try { await handleSetupBuyerChannels(d); } catch (e) { console.error("setup-buyer-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("buyerch")) {
+        try { await handleSetupBuyerConfirm(d); } catch (e) { console.error("buyerch確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
