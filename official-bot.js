@@ -972,6 +972,22 @@ const pendingBuyerSetups = new Map(); // key -> { guildId, userId, expires }
 function buyerRoleName(app) { return app + "購入者"; }
 function buyerChannelName(app) { return app + "-購入者専用"; }
 
+// 購入者ロール自体の権限に VIEW_CHANNEL（1024）を足す（他の権限は保持）。
+// ロール自体に付けても、購入者専用チャンネルはチャンネル側上書き
+// （@everyone閲覧拒否＋対応ロールのみ許可）が優先されるため、
+// 他のIPAの購入者チャンネルは見えない。既に付いていれば何もしない。
+async function ensureBuyerRoleViewPermission(guildId, role) {
+  const current = BigInt(role.permissions || "0");
+  if (current & PERM_VIEW) return false;
+  const next = current | PERM_VIEW;
+  const updated = await api("PATCH", "/guilds/" + guildId + "/roles/" + role.id, {
+    permissions: String(next),
+  });
+  role.permissions = (updated && updated.permissions) || String(next);
+  await sleep(400);
+  return true;
+}
+
 // mergeOverwrite の type 指定版（bot本人は type 1 = メンバー）
 function mergeOverwriteTyped(overwrites, id, type, allowBits, denyBits) {
   let ow = overwrites.find((o) => o.id === id);
@@ -1084,7 +1100,7 @@ async function handleSetupBuyerChannels(d) {
     content:
       "カテゴリ「" + BUYER_CATEGORY_NAME + "」" + (catExists ? "（既存）" : "（新規作成）") +
       "の下に、購入者専用チャンネルと対応ロールを" + BUYER_APPS.length + "組作るよ。\n" +
-      "@everyoneは閲覧不可、対応ロールは閲覧のみ（発言不可）、botと運営ロールは閲覧・発言可にするよ。\n" +
+      "@everyoneは閲覧不可、対応ロールは閲覧のみ（発言不可）、botと運営ロールは閲覧・発言可にするよ。購入者ロール自体にも「チャンネルを見る」権限を付けるよ。\n" +
       "カテゴリにも全購入者ロールの閲覧許可を付けるけど、各チャンネルは対応ロールだけが見える形のままにするよ。\n" +
       lines.join("\n"),
     components: [{ type: 1, components: [
@@ -1132,18 +1148,20 @@ async function handleSetupBuyerConfirm(d) {
       await sleep(400);
     }
 
-    let madeRoles = 0, madeChannels = 0, fixedChannels = 0;
+    let madeRoles = 0, madeChannels = 0, fixedChannels = 0, fixedRoles = 0;
     const failed = [];
     for (const app of BUYER_APPS) {
       try {
         let role = roles.find((r) => r.name === buyerRoleName(app));
         if (!role) {
           role = await api("POST", "/guilds/" + guildId + "/roles", {
-            name: buyerRoleName(app), color: 0x7B6DC5, permissions: "0", mentionable: false, hoist: false,
+            name: buyerRoleName(app), color: 0x7B6DC5, permissions: String(PERM_VIEW), mentionable: false, hoist: false,
           });
           roles.push(role);
           madeRoles++;
           await sleep(400);
+        } else if (await ensureBuyerRoleViewPermission(guildId, role)) {
+          fixedRoles++;
         }
         // @everyone: 閲覧・発言不可 / 対応ロールのみ閲覧＋履歴 / bot・運営: 閲覧・発言可
         const buildOverwrites = (base) =>
@@ -1189,7 +1207,7 @@ async function handleSetupBuyerConfirm(d) {
     }
     await editDeferred(d,
       "購入者専用チャンネルのセットアップ完了だよ。\n" +
-      "ロール作成" + madeRoles + "個 / チャンネル作成" + madeChannels + "個 / 既存チャンネルの権限整備" + fixedChannels + "個" +
+      "ロール作成" + madeRoles + "個 / 既存ロールへ「チャンネルを見る」追加" + fixedRoles + "個 / チャンネル作成" + madeChannels + "個 / 既存チャンネルの権限整備" + fixedChannels + "個" +
       categoryNote +
       (staffRole ? "" : "\n※「運営」ロールが見つからなかったので、運営への閲覧許可は付けていないよ（管理者権限の人はそのまま見えるよ）。") +
       (failed.length ? "\n失敗:\n" + failed.join("\n") : "") +
@@ -1214,7 +1232,7 @@ async function handleFixBuyerPermissions(d) {
     const staffRole = roles.find((r) => r.name === "運営") || null;
     const cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME) || null;
 
-    let fixedChannels = 0;
+    let fixedChannels = 0, fixedRoles = 0;
     const missing = [];
     const failed = [];
     for (const app of BUYER_APPS) {
@@ -1222,9 +1240,20 @@ async function handleFixBuyerPermissions(d) {
       const ch = channels.find((c) => c.type === 0 && c.name === buyerChannelName(app));
       if (!role || !ch) {
         missing.push(app + "（" + (!role ? "ロールなし" : "") + (!role && !ch ? "・" : "") + (!ch ? "チャンネルなし" : "") + "）");
+        // チャンネルが無くても、既存の購入者ロール自体には VIEW_CHANNEL を足す
+        if (role) {
+          try {
+            if (await ensureBuyerRoleViewPermission(guildId, role)) fixedRoles++;
+          } catch (e) {
+            failed.push(app + "（ロール権限）: " + e.message);
+            console.error("購入者ロール権限の付け直し失敗 " + app + ": " + e.message);
+            if (String(e.message).includes("429")) await sleep(5000);
+          }
+        }
         continue;
       }
       try {
+        if (await ensureBuyerRoleViewPermission(guildId, role)) fixedRoles++;
         const body = {
           permission_overwrites: buildBuyerChannelOverwrites(cloneOverwrites(ch), guildId, role, me.id, staffRole, roles),
         };
@@ -1256,7 +1285,7 @@ async function handleFixBuyerPermissions(d) {
     }
     await editDeferred(d,
       "購入者専用の権限を付け直したよ。\n" +
-      "チャンネル整備" + fixedChannels + "個" + categoryNote +
+      "購入者ロールへ「チャンネルを見る」追加" + fixedRoles + "個 / チャンネル整備" + fixedChannels + "個" + categoryNote +
       (staffRole ? "" : "\n※「運営」ロールが見つからなかったので、運営への閲覧許可は付けていないよ（管理者権限の人はそのまま見えるよ）。") +
       (missing.length ? "\n不足（作成はしていないよ。/setup-buyer-channels で作ってね）:\n- " + missing.join("\n- ") : "") +
       (failed.length ? "\n失敗:\n" + failed.join("\n") : ""));
