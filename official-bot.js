@@ -183,6 +183,12 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8", // Administrator
   },
+  {
+    name: "scan-permissions",
+    description: "サーバー全体の権限設定をスキャンして問題を一覧表示する（管理者のみ・読み取り専用）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -1673,6 +1679,304 @@ async function handleSetupStaffConfirm(d) {
   }
 }
 
+// ---- 権限スキャン（読み取り専用） ----
+// /scan-permissions でサーバー全体の権限設定を点検する。何も変更しない。
+// 上書きの有無だけでなく、@everyone／客／購入者ロールだけを持つ人の
+// 実効権限（ベース権限→@everyone上書き→ロール上書き集約）でも判定する。
+function scanPermissions(guildId, channels, roles) {
+  const sections = [
+    { title: "購入者専用チャンネル", items: [] },
+    { title: "カテゴリ「" + BUYER_CATEGORY_NAME + "」", items: [] },
+    { title: "運営・チケットなど非公開エリア", items: [] },
+    { title: "認証前に見えるチャンネル", items: [] },
+    { title: "スタッフロール", items: [] },
+    { title: "同名の重複", items: [] },
+    { title: "カテゴリ同期", items: [] },
+  ];
+  const add = (idx, text) => sections[idx].items.push(text);
+  const byId = new Map(channels.map((c) => [c.id, c]));
+  const everyoneRole = roles.find((r) => r.id === guildId) || null;
+  const customerRoles = buyerCustomerRoles(roles);
+  const buyerRoles = roles.filter((r) => r.name.endsWith("購入者"));
+  const buyerChannels = channels.filter(
+    (c) => c.type !== 4 && c.type !== 11 && c.type !== 12 && c.name.endsWith("-購入者専用")
+  );
+  const buyerCats = channels.filter((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+  const buyerCat = buyerCats[0] || null;
+
+  const owFor = (ch, id) => (ch.permission_overwrites || []).find((o) => o.id === id && o.type === 0) || null;
+  const allowHas = (ch, id, bits) => {
+    const ow = owFor(ch, id);
+    return !!(ow && (BigInt(ow.allow || "0") & bits));
+  };
+  const denyHas = (ch, id, bits) => {
+    const ow = owFor(ch, id);
+    return !!(ow && (BigInt(ow.deny || "0") & bits));
+  };
+  // memberRoleIds のロールだけを持つ人の実効権限（メンバー個別上書きは除く）
+  const effective = (ch, memberRoleIds) => {
+    let perms = everyoneRole ? BigInt(everyoneRole.permissions || "0") : 0n;
+    for (const id of memberRoleIds) {
+      const role = roles.find((r) => r.id === id);
+      if (role) perms |= BigInt(role.permissions || "0");
+    }
+    const everyoneOw = owFor(ch, guildId);
+    if (everyoneOw) perms = (perms & ~BigInt(everyoneOw.deny || "0")) | BigInt(everyoneOw.allow || "0");
+    let denyAll = 0n, allowAll = 0n;
+    for (const id of memberRoleIds) {
+      const ow = owFor(ch, id);
+      if (!ow) continue;
+      denyAll |= BigInt(ow.deny || "0");
+      allowAll |= BigInt(ow.allow || "0");
+    }
+    return (perms & ~denyAll) | allowAll;
+  };
+  const canView = (ch, memberRoleIds) => !!(effective(ch, memberRoleIds) & PERM_VIEW);
+  const label = (ch) => {
+    if (ch.type === 4) return "カテゴリ「" + ch.name + "」";
+    const parent = ch.parent_id ? byId.get(ch.parent_id) : null;
+    return "#" + ch.name + (parent ? "（" + parent.name + "配下）" : "");
+  };
+  const names = (list, max) => {
+    const shown = list.slice(0, max || 6).join("、");
+    return list.length > (max || 6) ? shown + " ほか" + (list.length - (max || 6)) + "個" : shown;
+  };
+
+  // 対応ロール候補（/fix-buyer-permissions と同じ対応付け）
+  const buyerRoleCandidates = (ch) => {
+    const prefix = ch.name.slice(0, -"-購入者専用".length);
+    const topicMatch = String(ch.topic || "").match(/^(.+?)購入者専用/);
+    return buyerRoles.filter((r) =>
+      r.name === prefix + "購入者" ||
+      (topicMatch && r.name === topicMatch[1] + "購入者") ||
+      normalizeBuyerAppName(r.name) === prefix
+    );
+  };
+
+  // 1. 購入者専用チャンネル
+  const matchedRoleIds = new Set();
+  for (const ch of buyerChannels) {
+    const candidates = buyerRoleCandidates(ch);
+    for (const r of candidates) matchedRoleIds.add(r.id);
+    if (allowHas(ch, guildId, PERM_VIEW)) {
+      add(0, label(ch) + ": @everyoneに閲覧許可が付いている");
+    } else if (canView(ch, [])) {
+      add(0, label(ch) + ": @everyoneの閲覧拒否が無く、誰でも見える状態");
+    }
+    for (const r of customerRoles) {
+      if (allowHas(ch, r.id, PERM_VIEW)) {
+        add(0, label(ch) + ": 客ロール「" + r.name + "」に閲覧許可が付いている");
+      }
+    }
+    const otherAllow = buyerRoles.filter(
+      (r) => !candidates.some((c) => c.id === r.id) && allowHas(ch, r.id, PERM_VIEW)
+    );
+    if (otherAllow.length) {
+      add(0, label(ch) + ": 他の購入者ロールに閲覧許可（" + names(otherAllow.map((r) => r.name)) + "）");
+    }
+    if (!candidates.length) {
+      add(0, label(ch) + ": 対応する購入者ロールが存在しない");
+    } else if (candidates.length > 1) {
+      add(0, label(ch) + ": 対応ロール候補が複数ある（" + names(candidates.map((r) => r.name)) + "）");
+    }
+    for (const role of candidates) {
+      if (!(BigInt(role.permissions || "0") & PERM_VIEW)) {
+        add(0, "ロール「" + role.name + "」自体に「チャンネルを見る」が無い");
+      }
+      if (!allowHas(ch, role.id, PERM_VIEW)) {
+        add(0, label(ch) + ": 対応ロール「" + role.name + "」に閲覧許可が無い");
+      } else if (denyHas(ch, role.id, PERM_VIEW)) {
+        add(0, label(ch) + ": 対応ロール「" + role.name + "」に閲覧拒否も付いている");
+      }
+      if (allowHas(ch, role.id, PERM_TALK)) {
+        add(0, label(ch) + ": 購入者ロール「" + role.name + "」に発言許可が付いている");
+      }
+      const memberIds = [role.id].concat(customerRoles.map((r) => r.id));
+      if (effective(ch, memberIds) & PERM_TALK) {
+        add(0, label(ch) + ": 購入者（" + role.name + "）が実際に発言できる状態");
+      }
+    }
+    if (buyerCat && ch.parent_id !== buyerCat.id) {
+      add(0, label(ch) + ": カテゴリ「" + BUYER_CATEGORY_NAME + "」の配下に無い");
+    }
+    if (ch.parent_id && !byId.has(ch.parent_id)) {
+      add(0, label(ch) + ": 親カテゴリが見つからない");
+    }
+  }
+  const orphanRoles = buyerRoles.filter((r) => !matchedRoleIds.has(r.id));
+  if (orphanRoles.length) {
+    add(0, "対応チャンネルが無い購入者ロール" + orphanRoles.length + "個: " + names(orphanRoles.map((r) => r.name)));
+  }
+
+  // 2. カテゴリ「購入者専用」
+  if (!buyerCats.length) {
+    add(1, "カテゴリ「" + BUYER_CATEGORY_NAME + "」が存在しない");
+  }
+  for (const cat of buyerCats) {
+    if (allowHas(cat, guildId, PERM_VIEW)) {
+      add(1, label(cat) + ": @everyoneに閲覧許可が付いている");
+    } else if (canView(cat, [])) {
+      add(1, label(cat) + ": @everyoneの閲覧拒否が無く、誰でも見える状態");
+    }
+    for (const r of customerRoles) {
+      if (allowHas(cat, r.id, PERM_VIEW)) {
+        add(1, label(cat) + ": 客ロール「" + r.name + "」に閲覧許可が付いている");
+      }
+    }
+    const missingAllow = buyerRoles.filter((r) => !allowHas(cat, r.id, PERM_VIEW));
+    if (missingAllow.length) {
+      add(1, label(cat) + ": 閲覧許可が無い購入者ロール" + missingAllow.length + "個: " + names(missingAllow.map((r) => r.name)));
+    }
+    const sendAllow = buyerRoles.filter((r) => allowHas(cat, r.id, PERM_TALK));
+    if (sendAllow.length) {
+      add(1, label(cat) + ": 発言許可が付いている購入者ロール" + sendAllow.length + "個: " + names(sendAllow.map((r) => r.name)));
+    }
+  }
+
+  // 3. 運営・チケットなど非公開エリア（購入者専用は上のセクションで確認済み）
+  const privateCatIds = new Set(
+    channels.filter((c) => c.type === 4 && (c.name === "運営" || c.name === "チケット")).map((c) => c.id)
+  );
+  for (const ch of channels) {
+    if (ch.type === 11 || ch.type === 12) continue;
+    const isPrivate =
+      privateCatIds.has(ch.id) ||
+      (ch.parent_id && privateCatIds.has(ch.parent_id)) ||
+      PRIVATE_CHANNEL_NAMES.has(ch.name);
+    if (!isPrivate) continue;
+    if (canView(ch, [])) {
+      add(2, label(ch) + ": @everyone（未認証）から見える");
+    }
+    for (const r of customerRoles) {
+      if (canView(ch, [r.id])) {
+        add(2, label(ch) + ": 客ロール「" + r.name + "」から見える");
+      }
+    }
+  }
+
+  // 4. 認証前に見えるチャンネル（#認証 以外）
+  if (!customerRoles.length) {
+    add(3, "客ロール（「客」／「認証済み」）が存在しない");
+  }
+  for (const ch of channels) {
+    if (ch.type === 11 || ch.type === 12) continue;
+    if (ch.type === 0 && ch.name === "認証") continue;
+    if (canView(ch, [])) add(3, label(ch));
+  }
+
+  // 5. スタッフロール
+  const PERM_NAMES = [
+    [1n, "招待リンクの作成"], [2n, "メンバーのキック"], [4n, "メンバーのBAN"],
+    [8n, "管理者"], [16n, "チャンネルの管理"], [32n, "サーバーの管理"],
+    [64n, "リアクションの追加"], [128n, "監査ログの表示"], [1024n, "チャンネルを見る"],
+    [2048n, "メッセージを送信"], [8192n, "メッセージの管理"], [16384n, "リンクの埋め込み"],
+    [32768n, "ファイルの添付"], [65536n, "メッセージ履歴を読む"], [131072n, "全員メンション"],
+    [268435456n, "ロールの管理"], [536870912n, "Webhookの管理"], [1073741824n, "絵文字等の管理"],
+  ];
+  const permNames = (bits) => {
+    const out = [];
+    for (const pair of PERM_NAMES) if (bits & pair[0]) out.push(pair[1]);
+    const known = PERM_NAMES.reduce((acc, pair) => acc | pair[0], 0n);
+    if (bits & ~known) out.push("その他（" + String(bits & ~known) + "）");
+    return out;
+  };
+  const staffRoles = roles.filter((r) => r.name === STAFF_ROLE_NAME);
+  if (!staffRoles.length) {
+    add(4, "ロール「" + STAFF_ROLE_NAME + "」が存在しない");
+  }
+  for (const role of staffRoles) {
+    const perms = BigInt(role.permissions || "0");
+    if (perms !== STAFF_ROLE_PERMISSIONS) {
+      const missing = STAFF_ROLE_PERMISSIONS & ~perms;
+      const extra = perms & ~STAFF_ROLE_PERMISSIONS;
+      add(4, "ロール「" + STAFF_ROLE_NAME + "」の権限が想定と違う" +
+        (missing ? "（不足: " + permNames(missing).join("、") + "）" : "") +
+        (extra ? "（余分: " + permNames(extra).join("、") + "）" : ""));
+    }
+  }
+
+  // 6. 同名ロール・同名チャンネルの重複
+  const groupBy = (list, keyFn) => {
+    const map = new Map();
+    for (const item of list) {
+      const key = keyFn(item);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(item);
+    }
+    return map;
+  };
+  for (const entry of groupBy(roles, (r) => r.name)) {
+    if (entry[1].length > 1) add(5, "同名ロール「" + entry[0] + "」が" + entry[1].length + "個ある");
+  }
+  for (const entry of groupBy(channels, (c) => c.type + ":" + c.name)) {
+    if (entry[1].length > 1) {
+      const places = entry[1].map((c) => {
+        const parent = c.parent_id ? byId.get(c.parent_id) : null;
+        return c.type === 4 ? "カテゴリ" : (parent ? parent.name + "配下" : "カテゴリなし");
+      });
+      add(5, "同名チャンネル「" + entry[1][0].name + "」が" + entry[1].length + "個ある（" + names(places) + "）");
+    }
+  }
+
+  // 7. カテゴリと同期したままの購入者チャンネル
+  for (const ch of buyerChannels) {
+    const parent = ch.parent_id ? byId.get(ch.parent_id) : null;
+    if (parent && overwritesEqual(ch.permission_overwrites, parent.permission_overwrites)) {
+      add(6, label(ch) + ": カテゴリ「" + parent.name + "」と同期したまま（カテゴリ権限がそのまま伝播する）");
+    }
+  }
+  // 購入者専用カテゴリ配下で同期したままの購入者チャンネル以外も危険
+  // （全購入者ロールのカテゴリ閲覧許可が伝播して見えてしまう）
+  if (buyerCat) {
+    for (const ch of channels) {
+      if (ch.type === 4 || ch.type === 11 || ch.type === 12) continue;
+      if (ch.parent_id !== buyerCat.id || ch.name.endsWith("-購入者専用")) continue;
+      if (overwritesEqual(ch.permission_overwrites, buyerCat.permission_overwrites)) {
+        add(6, label(ch) + ": 購入者専用カテゴリと同期したまま（全購入者に見える恐れ）");
+      }
+    }
+  }
+
+  return { sections, buyerChannelCount: buyerChannels.length, buyerRoleCount: buyerRoles.length };
+}
+
+function formatScanResult(guildId, channels, roles) {
+  const result = scanPermissions(guildId, channels, roles);
+  const total = result.sections.reduce((acc, s) => acc + s.items.length, 0);
+  const header =
+    "権限スキャン結果（読み取り専用・何も変更していないよ）\n" +
+    "チャンネル" + channels.length + "個 / ロール" + roles.length + "個 / " +
+    "購入者チャンネル" + result.buyerChannelCount + "個 / 購入者ロール" + result.buyerRoleCount + "個を点検したよ。";
+  if (!total) return header + "\n✅ 問題なしだよ。";
+  const lines = [header, "⚠️ " + total + "件見つかったよ。"];
+  for (const section of result.sections) {
+    if (!section.items.length) continue;
+    lines.push("\n【" + section.title + "】" + section.items.length + "件");
+    for (const item of section.items.slice(0, 8)) {
+      lines.push("- " + (item.length > 220 ? item.slice(0, 220) + "…" : item));
+    }
+    if (section.items.length > 8) lines.push("- ほか" + (section.items.length - 8) + "件");
+  }
+  let text = lines.join("\n");
+  if (text.length > 1950) text = text.slice(0, 1920) + "\n…（長すぎるので省略したよ）";
+  return text;
+}
+
+async function handleScanPermissions(d) {
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  await deferInteraction(d); // ephemeral（本人だけに見える）
+  try {
+    const channels = await api("GET", "/guilds/" + guildId + "/channels");
+    const roles = await api("GET", "/guilds/" + guildId + "/roles");
+    await editDeferred(d, formatScanResult(guildId, channels, roles));
+  } catch (e) {
+    console.error("scan-permissionsに失敗:", e.message);
+    try { await editDeferred(d, "権限スキャンに失敗: " + e.message); } catch (e2) { /* ignore */ }
+  }
+}
+
 const PRODUCT_CHANNELS = [
   { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
   { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
@@ -2062,6 +2366,8 @@ function connect() {
         try { await handleSetupStaffRole(d); } catch (e) { console.error("setup-staff-roleに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("staffrole")) {
         try { await handleSetupStaffConfirm(d); } catch (e) { console.error("staffrole確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "scan-permissions") {
+        try { await handleScanPermissions(d); } catch (e) { console.error("scan-permissionsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
