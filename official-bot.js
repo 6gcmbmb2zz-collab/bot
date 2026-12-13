@@ -189,6 +189,16 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8", // Administrator
   },
+  {
+    name: "clone-category",
+    description: "カテゴリの権限設定をそのままコピーして新しいカテゴリを作る（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8", // Administrator
+    options: [
+      { name: "category_id", description: "複製元カテゴリID", type: 3, required: true },
+      { name: "name", description: "新しいカテゴリ名", type: 3, required: true, max_length: 100 },
+    ],
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -1977,6 +1987,122 @@ async function handleScanPermissions(d) {
   }
 }
 
+// ---- カテゴリ複製 ----
+// /clone-category category_id:<複製元ID> name:<新しい名前> で、
+// 複製元カテゴリの権限上書き（permission_overwrites）をそのままコピーした
+// 新しいカテゴリを作る。中のチャンネルは作らない（カテゴリだけ）。
+// 作成にはbotに「チャンネルの管理」権限が必要。
+const pendingCloneCategories = new Map(); // key -> { guildId, userId, sourceId, name, expires }
+
+async function handleCloneCategory(d) {
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  const guildId = d.guild_id;
+  if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  const categoryId = String(opts.category_id || "").trim();
+  const name = String(opts.name || "").trim();
+  if (!/^\d+$/.test(categoryId)) {
+    await replyInteraction(d, { content: "category_idは数字のIDで指定してね。" });
+    return;
+  }
+  if (!name || name.length > 100) {
+    await replyInteraction(d, { content: "新しいカテゴリ名は1〜100文字で指定してね。" });
+    return;
+  }
+  let channels;
+  try {
+    channels = await api("GET", "/guilds/" + guildId + "/channels");
+  } catch (e) {
+    await replyInteraction(d, { content: "チャンネル一覧の取得に失敗: " + e.message });
+    return;
+  }
+  const source = channels.find((c) => c.id === categoryId);
+  if (!source) {
+    await replyInteraction(d, { content: "そのIDのカテゴリが見つからなかったよ。カテゴリIDを確認してね。" });
+    return;
+  }
+  if (source.type !== 4) {
+    await replyInteraction(d, { content: "「" + source.name + "」はカテゴリじゃないよ。カテゴリのIDを指定してね。" });
+    return;
+  }
+  const overwriteCount = (source.permission_overwrites || []).length;
+  const sameNameExists = channels.some((c) => c.type === 4 && c.name === name);
+  const key = Math.random().toString(36).slice(2, 10);
+  pendingCloneCategories.set(key, {
+    guildId,
+    userId: d.member && d.member.user ? d.member.user.id : null,
+    sourceId: source.id,
+    name,
+    expires: Date.now() + 5 * 60 * 1000,
+  });
+  await replyInteraction(d, {
+    content:
+      "カテゴリを複製するよ。\n" +
+      "- 複製元：「" + source.name + "」（ID: `" + source.id + "`）\n" +
+      "- コピーする権限上書き：" + overwriteCount + "件\n" +
+      "- 新しいカテゴリ名：「" + name + "」\n" +
+      "中のチャンネルは作らないよ（カテゴリだけ）。" +
+      (sameNameExists ? "\n※同じ名前のカテゴリが既にあるよ（作ることはできるけど、見分けにくくなるよ）。" : ""),
+    components: [{ type: 1, components: [
+      { type: 2, style: 1, label: "作る", custom_id: "clonecat:" + key },
+      { type: 2, style: 2, label: "やめる", custom_id: "clonecat-cancel:" + key },
+    ] }],
+  });
+}
+
+async function handleCloneCategoryConfirm(d) {
+  const customId = d.data.custom_id || "";
+  const isCancel = customId.startsWith("clonecat-cancel:");
+  const key = customId.split(":")[1];
+  const pending = pendingCloneCategories.get(key);
+  if (!pending || pending.expires < Date.now()) {
+    pendingCloneCategories.delete(key);
+    await replyInteraction(d, { content: isCancel ? "キャンセルしたよ。" : "期限切れだよ。もう一度コマンドを実行してね。" });
+    return;
+  }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (pending.userId && userId !== pending.userId) {
+    await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" });
+    return;
+  }
+  pendingCloneCategories.delete(key);
+  if (isCancel) { await replyInteraction(d, { content: "キャンセルしたよ。" }); return; }
+  if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
+  await deferInteraction(d); // ephemeral（本人だけに見える）
+  try {
+    // 確認の間に複製元が変わっている可能性があるので、最新の権限上書きを取り直す
+    const channels = await api("GET", "/guilds/" + pending.guildId + "/channels");
+    const source = channels.find((c) => c.id === pending.sourceId);
+    if (!source) {
+      await editDeferred(d, "複製元カテゴリが見つからなくなったよ（消されたかも）。もう一度コマンドを実行してね。");
+      return;
+    }
+    if (source.type !== 4) {
+      await editDeferred(d, "「" + source.name + "」はカテゴリじゃないよ。カテゴリのIDを指定してね。");
+      return;
+    }
+    const overwrites = cloneOverwrites(source);
+    const created = await api("POST", "/guilds/" + pending.guildId + "/channels", {
+      name: pending.name,
+      type: 4,
+      permission_overwrites: overwrites,
+    });
+    await editDeferred(d,
+      "カテゴリ「" + created.name + "」を作ったよ。\n" +
+      "- 新カテゴリID: `" + created.id + "`\n" +
+      "- 複製元：「" + source.name + "」\n" +
+      "- コピーした権限上書き：" + overwrites.length + "件\n" +
+      "中のチャンネルは作っていないよ。並び順は手動で動かしてね。");
+  } catch (e) {
+    console.error("clone-categoryに失敗:", e.message);
+    const hint = String(e.message).includes("403")
+      ? "\nbotに「チャンネルの管理」権限があるか確認してね。"
+      : "";
+    try { await editDeferred(d, "カテゴリの複製に失敗: " + e.message + hint); } catch (e2) { /* ignore */ }
+  }
+}
+
 const PRODUCT_CHANNELS = [
   { name: "nuvio-1-1-0-beta7", topic: "Nuvio 1.1.0 Beta 7｜映画・アニメ・ドラマをまとめて見られるメディアアプリ｜100円" },
   { name: "wqfiles-0-9-51", topic: "WQFiles 0.9.51｜iPhone内のファイルを扱えるファイルマネージャー｜100円" },
@@ -2368,6 +2494,10 @@ function connect() {
         try { await handleSetupStaffConfirm(d); } catch (e) { console.error("staffrole確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "scan-permissions") {
         try { await handleScanPermissions(d); } catch (e) { console.error("scan-permissionsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "clone-category") {
+        try { await handleCloneCategory(d); } catch (e) { console.error("clone-categoryに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("clonecat")) {
+        try { await handleCloneCategoryConfirm(d); } catch (e) { console.error("clonecat確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
