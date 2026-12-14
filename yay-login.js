@@ -1,4 +1,4 @@
-// yay-login.js (v6: ログイン画面が出ない時はサイトデータを消して自動で開き直す。失敗時は終了コード2)
+// yay-login.js (v7: すでにログイン済みなら成功として終わる。画面が出ない時はサイトデータを消して開き直す)
 // Yay ウェブ版にサブ垢（メール）でログインするスクリプト（Swipterm / Node.js 用）
 // 認証情報は ~/yay-login.txt（1行目: メールアドレス / 2行目: パスワード、権限600）から読む
 // v5: ログインAPIのエラー本文と、送信データの「キー名だけ」（値は出さない）を記録する
@@ -129,6 +129,22 @@ function log() {
       log("画面の準備: 再試行もタイムアウト");
       await diagState("DIAG2:");
     }
+  }
+  const already = await page.evaluate(function () {
+    const hasPw = !!document.querySelector('input[name="password"]');
+    const hasEmail = !!document.querySelector('input[name="email"]');
+    let loginBtn = false;
+    const els = document.querySelectorAll("button, [role=button], a");
+    for (let i = 0; i < els.length; i++) {
+      const t = (els[i].innerText || els[i].textContent || "").trim();
+      if (["Login", "Log in", "ログイン"].indexOf(t) >= 0) { loginBtn = true; break; }
+    }
+    return !hasPw && !hasEmail && !loginBtn;
+  });
+  if (already) {
+    log("すでにログイン済みです。完了");
+    await browser.close();
+    return;
   }
   const hasForm = await page.evaluate(function () {
     return !!document.querySelector('input[name="password"]');
