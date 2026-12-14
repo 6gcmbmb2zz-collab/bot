@@ -1,4 +1,5 @@
-// yay-join.js (v10: ログイン画面への遷移・Try again上限・入室タイムアウトでも自動復旧する)
+// yay-join.js (v11: ブラウザ落ち・例外でも終了せず自動で開き直す。ロック残りも掃除)
+// v10: ログイン画面への遷移・Try again上限・入室タイムアウトでも自動復旧する
 // v9: 401/403セッション切れを検知したら自動でプロファイル削除→再ログイン→再入室
 // v8: 403（Failed to Start Call）対策。Try again連打をやめ、間隔を空けて再試行（上限あり）
 // v7: 「Try again」エラー画面を入室済みと誤判定する問題を修正（クリックして再試行、監視中も検知）
@@ -264,7 +265,14 @@ async function joinStateMachine(state, maxSec) {
   return false;
 }
 
+function cleanProfileLocks() {
+  ["SingletonLock", "SingletonCookie", "SingletonSocket"].forEach(function (n) {
+    try { fs.rmSync(path.join(PROFILE_DIR, n), { force: true }); } catch (e) {}
+  });
+}
+
 async function runSession() {
+  cleanProfileLocks();
   const headless = !process.env.DISPLAY;
   log("Chromium 起動中... headless =", headless, "/ 音楽モード =", !!MUSIC_FILE);
   const launchArgs = [
@@ -353,8 +361,15 @@ async function runSession() {
 (async function () {
   const reloginTimes = [];
   let restartCount = 0;
+  process.on("unhandledRejection", function (e) { log("未処理エラー（継続します）:", e && e.message ? e.message : e); });
   while (true) {
-    const result = await runSession();
+    let result;
+    try {
+      result = await runSession();
+    } catch (e) {
+      log("セッション例外。開き直します:", e && e.message ? e.message.slice(0, 120) : e);
+      result = "restart";
+    }
     if (result === "restart") {
       restartCount++;
       const waitSec = Math.min(60 * restartCount, 300);
