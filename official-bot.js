@@ -3372,6 +3372,7 @@ async function handleVendingPayModal(d) {
     } catch (e) { console.error("注文ログ投稿に失敗:", e.message); }
   }
   try {
+    if (!isTest) {
     const allOrders = Object.values(vending.orders);
     const totalSales = allOrders.reduce((a,x)=>a+(x.price||0),0);
     await api("POST", "/channels/1581248595582124046/messages", {
@@ -3382,6 +3383,7 @@ async function handleVendingPayModal(d) {
         { name: "合計", value: total + "円（" + ((sel.payType === "lite") ? "PayPayマネーライト" : "PayPayマネー") + "）", inline: true },
       ], timestamp: new Date().toISOString() }],
     });
+    }
   } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
   await replyInteraction(d, { content: "注文を受け付けたよ → <#" + ch.id + "> でお待ちください。" });
 }
