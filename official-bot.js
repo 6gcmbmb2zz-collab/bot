@@ -246,6 +246,12 @@ const COMMANDS = [
     default_member_permissions: "8",
     options: [{ name: "name", description: "商品名", type: 3, required: true, max_length: 50 }],
   },
+  {
+    name: "ticket-delete",
+    description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
 ];
 
 const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expires }
@@ -2898,6 +2904,27 @@ function connect() {
         try { await handleVendingConfirm(d); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-cancel:")) {
         try { await handleVendingCancel(d); } catch (e) { console.error("注文キャンセルに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "ticket-delete") {
+        try {
+          if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
+          else {
+            await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+              type: 4,
+              data: { flags: 64, content: "このチャンネルを消す？ 元に戻せないよ。",
+                components: [{ type: 1, components: [
+                  { type: 2, style: 4, label: "消す", custom_id: "ticket-delete-confirm" },
+                ] }] },
+            });
+          }
+        } catch (e) { console.error("ticket-deleteに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "ticket-delete-confirm") {
+        try {
+          if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
+          else {
+            await replyInteraction(d, { content: "消すね。" });
+            await api("DELETE", "/channels/" + d.channel_id);
+          }
+        } catch (e) { console.error("チケット削除に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
