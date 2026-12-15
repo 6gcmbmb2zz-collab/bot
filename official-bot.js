@@ -2708,10 +2708,31 @@ function withVendingLock(fn) {
 } // userId -> { productIds, expires }
 async function handleVendingSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  const productIds = (d.data.values || []).filter((id) => vending.products[id]);
-  if (!userId || !productIds.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  const picked = (d.data.values || []).filter((id) => vending.products[id]);
+  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  const prev = vendingSelections.get(userId);
+  const productIds = [...new Set([...(prev && prev.expires > Date.now() ? prev.productIds : []), ...picked])];
   vendingSelections.set(userId, { productIds, expires: Date.now() + 10 * 60 * 1000 });
-  const names = productIds.map((id) => vending.products[id].name).join("、");
+  const total = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64,
+      content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
+        "\n合計（1個ずつ）：" + total + "円\n\n他のカテゴリも追加できるよ。",
+      components: [{ type: 1, components: [
+        { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-more" },
+        { type: 2, style: 1, label: "購入手続きへ", custom_id: "vending-checkout" },
+        { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
+      ] }] },
+  });
+}
+async function handleVendingCheckout(d) {
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || !sel.productIds.length) {
+    await replyInteraction(d, { content: "カートが空だよ。もう一度「購入」から選んでね。" }); return;
+  }
+  const productIds = sel.productIds;
   const qtyFields = productIds.slice(0, 4).map((id, i) => ({ type: 1, components: [{
     type: 4, custom_id: "qty_" + i,
     label: (vending.products[id].name + "（" + vending.products[id].price + "円）の個数").slice(0, 45),
@@ -2719,11 +2740,8 @@ async function handleVendingSelect(d) {
   }] }));
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
-    data: {
-      custom_id: "vending-pay-modal",
-      title: "お支払い",
-      components: [
-        ...qtyFields,
+    data: { custom_id: "vending-pay-modal", title: "お支払い",
+      components: [ ...qtyFields,
         { type: 1, components: [{
           type: 4, custom_id: "paypay_link",
           label: ("PayPay送金リンク（1個ずつ合計 " +
@@ -2731,8 +2749,7 @@ async function handleVendingSelect(d) {
           style: 1, required: true, max_length: 500,
           placeholder: "個数を変えたら合計も変わります。https://pay.paypay.ne.jp/...",
         }] },
-      ],
-    },
+      ] },
   });
 }
 async function handleVendingPayModal(d) {
@@ -3035,6 +3052,14 @@ function connect() {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cat") {
         try { await handleVendingCat(d); } catch (e) { console.error("カテゴリ選択に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-more") {
+        try { await handleVendingOpen(d); } catch (e) { console.error("追加選択に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-checkout") {
+        try { await handleVendingCheckout(d); } catch (e) { console.error("購入手続きに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cart-clear") {
+        const uid = d.member && d.member.user ? d.member.user.id : null;
+        if (uid) vendingSelections.delete(uid);
+        try { await replyInteraction(d, { content: "カートを空にしたよ。" }); } catch (e) {}
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-select") {
         try { await handleVendingSelect(d); } catch (e) { console.error("商品選択に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-pay-modal") {
