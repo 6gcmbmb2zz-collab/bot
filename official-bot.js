@@ -208,8 +208,8 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8",
     options: [
-      { name: "category_id", description: "注文チャンネルを作るカテゴリID（省略で1581252779140325427）", type: 3, required: false },
       { name: "payment_text", description: "支払い案内（PayPay IDなど）", type: 3, required: true, max_length: 500 },
+      { name: "category_id", description: "注文チャンネルを作るカテゴリID（省略で1581252779140325427）", type: 3, required: false },
       { name: "log_channel_id", description: "売上ログ投稿先チャンネルID（省略可）", type: 3, required: false },
       { name: "notify_user_id", description: "注文が入ったらメンションする運営のユーザーID（省略可）", type: 3, required: false },
     ],
