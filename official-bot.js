@@ -2889,7 +2889,10 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-select") {
         try { await handleVendingSelect(d); } catch (e) { console.error("商品選択に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-pay-modal") {
-        try { await handleVendingPayModal(d); } catch (e) { console.error("支払いフォームに失敗:", e.message); }
+        try { await handleVendingPayModal(d); } catch (e) {
+          console.error("支払いフォームに失敗:", e.message);
+          try { await replyInteraction(d, { content: "注文チャンネルを作れなかったよ。運営にこの文を見せてね： " + e.message }); } catch (_) {}
+        }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
         try { await handleVendingConfirm(d); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-cancel:")) {
