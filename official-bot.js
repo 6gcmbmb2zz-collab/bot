@@ -763,35 +763,50 @@ async function handleSortChannels(d) {
 }
 
 const deleteChannelsSelections = new Map();
-async function handleDeleteChannelsForm(d) {
+async function handleDeleteChannelsForm(d, page) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const cats = channels.filter((c) => c.type === 4)
     .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
+  const pages = Math.max(1, Math.ceil(cats.length / 25));
+  page = Math.min(Math.max(page || 0, 0), pages - 1);
+  const components = [{ type: 1, components: [{
+    type: 3, custom_id: "delete-channels-cat", placeholder: "カテゴリを選択",
+    options: cats.slice(page * 25, page * 25 + 25).map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
+  }] }];
+  if (pages > 1) components.push({ type: 1, components: [
+    { type: 2, style: 2, label: "前へ", custom_id: "delete-channels-catpage:" + (page - 1), disabled: page === 0 },
+    { type: 2, style: 2, label: (page + 1) + " / " + pages, custom_id: "delete-channels-noop", disabled: true },
+    { type: 2, style: 2, label: "次へ", custom_id: "delete-channels-catpage:" + (page + 1), disabled: page >= pages - 1 },
+  ] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: "消すチャンネルのカテゴリを選んでね。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "delete-channels-cat", placeholder: "カテゴリを選択",
-        options: cats.slice(0, 25).map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
-      }] }] },
+    data: { flags: 64, content: "消すチャンネルのカテゴリを選んでね。（全" + cats.length + "カテゴリ）", components },
   });
 }
-async function handleDeleteChannelsCat(d) {
+async function handleDeleteChannelsCat(d, catId, page) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  const catId = (d.data.values || [])[0];
+  catId = catId || (d.data.values || [])[0];
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const items = channels.filter((c) => c.parent_id === catId && c.type !== 4)
-    .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true })).slice(0, 25);
+    .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
   if (!items.length) { await replyInteraction(d, { content: "そのカテゴリにチャンネルがないよ。" }); return; }
+  const pages = Math.max(1, Math.ceil(items.length / 25));
+  page = Math.min(Math.max(page || 0, 0), pages - 1);
+  const slice = items.slice(page * 25, page * 25 + 25);
+  const components = [{ type: 1, components: [{
+    type: 3, custom_id: "delete-channels-select", placeholder: "消すチャンネルを選択",
+    min_values: 1, max_values: slice.length,
+    options: slice.map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
+  }] }];
+  if (pages > 1) components.push({ type: 1, components: [
+    { type: 2, style: 2, label: "前へ", custom_id: "delete-channels-page:" + catId + ":" + (page - 1), disabled: page === 0 },
+    { type: 2, style: 2, label: (page + 1) + " / " + pages, custom_id: "delete-channels-noop", disabled: true },
+    { type: 2, style: 2, label: "次へ", custom_id: "delete-channels-page:" + catId + ":" + (page + 1), disabled: page >= pages - 1 },
+  ] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "delete-channels-select", placeholder: "消すチャンネルを選択",
-        min_values: 1, max_values: items.length,
-        options: items.map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
-      }] }] },
+    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）", components },
   });
 }
 async function handleDeleteChannelsSelect(d) {
@@ -3458,6 +3473,11 @@ function connect() {
         try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels-form") {
         try { await handleDeleteChannelsForm(d); } catch (e) { console.error("delete-channels-formに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("delete-channels-catpage:")) {
+        try { await handleDeleteChannelsForm(d, Number(d.data.custom_id.split(":")[1])); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("delete-channels-page:")) {
+        const parts = d.data.custom_id.split(":");
+        try { await handleDeleteChannelsCat(d, parts[1], Number(parts[2])); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-cat") {
         try { await handleDeleteChannelsCat(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-select") {
