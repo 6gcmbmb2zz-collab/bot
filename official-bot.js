@@ -957,7 +957,7 @@ async function handleVerifyButton(d) {
 }
 
 // /setup-talk の固定対象。指定カテゴリとその中は一切触らない。
-const TALK_SKIP_CATEGORY_ID = "1581570613988818984";
+const TALK_SKIP_CATEGORY_IDS = new Set(["1581570613988818984", "1581252779140325427"]);
 const TALK_ALLOWED_CHANNEL_IDS = new Set(["1581248585197158549", "1581248515965853777"]);
 const PERM_CREATE_THREADS = PERM_CREATE_PUBLIC_THREADS | PERM_CREATE_PRIVATE_THREADS;
 
@@ -986,7 +986,7 @@ async function handleSetupTalk(d) {
   // カテゴリ権限が同期中チャンネルへ伝播して、発言許可チャンネルを潰さないため。
   const ordered = [...channels].sort((a, b) => (a.type === 4 ? 1 : 0) - (b.type === 4 ? 1 : 0));
   for (const ch of ordered) {
-    if (ch.id === TALK_SKIP_CATEGORY_ID || ch.parent_id === TALK_SKIP_CATEGORY_ID) {
+    if (TALK_SKIP_CATEGORY_IDS.has(ch.id) || TALK_SKIP_CATEGORY_IDS.has(ch.parent_id)) {
       skipped++;
       continue;
     }
