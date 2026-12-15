@@ -282,7 +282,8 @@ async function api(method, route, body) {
   try { data = text ? JSON.parse(text) : null; } catch (e) { /* ignore */ }
   if (!res.ok) {
     const msg = data && data.message ? data.message : text.slice(0, 200);
-    throw new Error(method + " " + route + " -> " + res.status + " " + msg);
+    const detail = data && data.errors ? " " + JSON.stringify(data.errors).slice(0, 500) : "";
+    throw new Error(method + " " + route + " -> " + res.status + " " + msg + detail);
   }
   return data;
 }
@@ -2657,7 +2658,7 @@ async function handleVendingPayModal(d) {
   vending.seq += 1;
   const orderId = String(vending.seq);
   const ch = await api("POST", "/guilds/" + d.guild_id + "/channels", {
-    name: "注文-" + orderId,
+    name: "order-" + orderId,
     type: 0,
     parent_id: vending.config.categoryId,
     permission_overwrites: [
