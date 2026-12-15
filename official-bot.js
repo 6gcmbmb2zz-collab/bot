@@ -3340,6 +3340,11 @@ async function handleVendingPayModal(d) {
     { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
     { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
     { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
+  ] }, { type: 1, components: [
+    { type: 2, style: 2, label: "ガイド01", custom_id: "guide-file:01_SideInstaller.html" },
+    { type: 2, style: 2, label: "ガイド02", custom_id: "guide-file:02_LiveContainer.html" },
+    { type: 2, style: 2, label: "ガイド03", custom_id: "guide-file:03_iLoader.html" },
+    { type: 2, style: 2, label: "ガイド04", custom_id: "guide-file:04_VPN.html" },
   ] }];
   const fullOrderText = orderHead + itemLines.join("\n") + orderTail;
   if (fullOrderText.length <= 1900) {
@@ -3367,6 +3372,20 @@ async function handleVendingPayModal(d) {
     } catch (e) { console.error("注文ログ投稿に失敗:", e.message); }
   }
   await replyInteraction(d, { content: "注文を受け付けたよ → <#" + ch.id + "> でお待ちください。" });
+}
+async function handleGuideFile(d, fileName) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html"];
+  if (!allowed.includes(fileName)) { await replyInteraction(d, { content: "そのファイルはないよ。" }); return; }
+  await deferInteraction(d);
+  const form = new FormData();
+  form.append("files[0]", new Blob([fs.readFileSync(path.join(__dirname, "guides", fileName))], { type: "text/html" }), fileName);
+  form.append("payload_json", JSON.stringify({ content: "ガイドを送ります。ファイルを開いて手順を確認してください。" }));
+  const res = await fetch("https://discord.com/api/v10/channels/" + d.channel_id + "/messages", {
+    method: "POST", headers: { Authorization: "Bot " + token }, body: form,
+  });
+  if (!res.ok) throw new Error("guide upload " + res.status);
+  await editDeferred(d, fileName + "を投稿したよ。");
 }
 async function handleVendingConfirm(d) {
   const orderId = String(d.data.custom_id || "").split(":")[1];
@@ -3697,6 +3716,8 @@ function connect() {
           console.error("支払いフォームに失敗:", e.message);
           try { await replyInteraction(d, { content: "注文チャンネルを作れなかったよ。運営にこの文を見せてね： " + e.message }); } catch (_) {}
         }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
+        try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
         try { await withVendingLock(() => handleVendingConfirm(d)); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-cancel:")) {
