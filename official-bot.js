@@ -43,6 +43,12 @@ const COMMANDS = [
     options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
   },
   {
+    name: "sort-channels",
+    description: "指定カテゴリ内のチャンネルを五十音・アルファベット順に並べ替える（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "create-forum",
     description: "掲示板（フォーラムチャンネル）を作る（管理者のみ）",
     type: 1,
@@ -725,6 +731,24 @@ async function handleCreateForum(d) {
   }
 }
 
+
+async function handleSortChannels(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const categoryIds = ["1581248619426750495", "1581637365594857503", "1581637402974490719", "1581570613988818984"];
+  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  const results = [];
+  for (const catId of categoryIds) {
+    const cat = channels.find((c) => c.id === catId && c.type === 4);
+    if (!cat) { results.push(catId + "：カテゴリが見つからなかった"); continue; }
+    const children = channels.filter((c) => c.parent_id === catId && c.type !== 4)
+      .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
+    if (!children.length) { results.push(cat.name + "：チャンネルなし"); continue; }
+    await api("PATCH", "/guilds/" + d.guild_id + "/channels",
+      children.map((c, i) => ({ id: c.id, position: i, parent_id: catId, lock_permissions: false })));
+    results.push(cat.name + "：" + children.length + "個を並べ替えた");
+  }
+  await replyInteraction(d, { content: results.join("\n") });
+}
 async function handleListChannels(d) {
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
@@ -3353,6 +3377,8 @@ function connect() {
         try { await handleDeleteEmojiConfirm(d); } catch (e) { console.error("絵文字削除確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-emojis") {
         try { await handleDeleteAllEmojis(d); } catch (e) { console.error("delete-all-emojisに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "sort-channels") {
+        try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "list-channels") {
         try { await handleListChannels(d); } catch (e) { console.error("list-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "create-forum") {
