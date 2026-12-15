@@ -28,12 +28,6 @@ const COMMANDS = [
     ],
   },
   {
-    name: "delete-all-emojis",
-    description: "このサーバーのカスタム絵文字を全部消す（管理者のみ・確認ボタン付き）",
-    type: 1,
-    default_member_permissions: "8",
-  },
-  {
     name: "sort-channels",
     description: "指定カテゴリ内のチャンネルを五十音・アルファベット順に並べ替える（管理者のみ）",
     type: 1,
@@ -58,13 +52,6 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
-    name: "add-product-channels",
-    description: "指定カテゴリに商品チャンネルを1つずつ作る（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
-  },
-  {
     name: "post-product-messages",
     description: "商品チャンネルに説明メッセージを投稿する（管理者のみ）",
     type: 1,
@@ -76,12 +63,6 @@ const COMMANDS = [
     description: "商品チャンネル作成テンプレート（フォーム）を投稿する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
-  },
-  {
-    name: "setup-buyer-channels",
-    description: "IPAごとの購入者専用チャンネルと対応ロールを一括作成（管理者のみ・確認ボタン付き）",
-    type: 1,
-    default_member_permissions: "8", // Administrator
   },
   {
     name: "buyer-channel-form",
@@ -131,6 +112,12 @@ const COMMANDS = [
     options: [
       { name: "file", description: "vending.json", type: 11, required: true },
     ],
+  },
+  {
+    name: "admin-panel",
+    description: "運営ボタン（並べ替え・チャンネル削除）を投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
   },
   {
     name: "ticket-delete",
@@ -636,6 +623,18 @@ async function handleCreateForum(d) {
 }
 
 
+async function handleAdminPanel(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  await api("POST", "/channels/" + d.channel_id + "/messages", {
+    content: "運営パネル",
+    components: [{ type: 1, components: [
+      { type: 2, style: 1, label: "チャンネル並べ替え", custom_id: "admin-sort-channels" },
+      { type: 2, style: 1, label: "チケット並べ替え", custom_id: "admin-sort-ticket" },
+      { type: 2, style: 4, label: "チャンネル削除", custom_id: "admin-delete-channels" },
+    ] }],
+  });
+  await replyInteraction(d, { content: "運営パネルを投稿したよ。" });
+}
 async function handleSortChannels(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
@@ -3454,6 +3453,14 @@ function connect() {
         try { await handleSortTicketChannels(d); } catch (e) { console.error("sort-ticket-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "sort-channels") {
         try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "admin-panel") {
+        try { await handleAdminPanel(d); } catch (e) { console.error("admin-panelに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-sort-channels") {
+        try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-sort-ticket") {
+        try { await handleSortTicketChannels(d); } catch (e) { console.error("sort-ticket-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-delete-channels") {
+        try { await handleDeleteChannelsForm(d); } catch (e) { console.error("delete-channels-formに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels-form") {
         try { await handleDeleteChannelsForm(d); } catch (e) { console.error("delete-channels-formに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("delete-channels-catpage:")) {
