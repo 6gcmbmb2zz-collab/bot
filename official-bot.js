@@ -2550,7 +2550,17 @@ function vendingPanelComponents() {
     { type: 2, style: 2, label: "更新（運営のみ）", custom_id: "vending-panel-update" },
     { type: 2, style: 4, label: "商品削除（運営のみ）", custom_id: "vending-del-open" },
     { type: 2, style: 2, label: "価格変更（運営のみ）", custom_id: "vending-price-open" },
+    { type: 2, style: 3, label: "商品追加（運営のみ）", custom_id: "vending-add-open" },
   ] }];
+}
+
+async function vendingRefreshPanel() {
+  if (!vending.config || !vending.config.panelChannelId || !vending.config.panelMessageId) return;
+  try {
+    await api("PATCH", "/channels/" + vending.config.panelChannelId + "/messages/" + vending.config.panelMessageId, {
+      content: "", embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
+    });
+  } catch (e) { console.error("パネル自動更新に失敗:", e.message); }
 }
 async function handleVendingSetup(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -2578,15 +2588,21 @@ async function handleVendingAdd(d) {
     roleId: opts.role_id ? String(opts.role_id).trim() : null,
   };
   saveVending();
+  await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + name + "」を登録したよ（" + vending.products[id].price + "円 / 在庫" +
     (vending.products[id].stock < 0 ? "無制限" : vending.products[id].stock) + "）。パネルは出し直してね。" });
 }
 async function handleVendingPanel(d) {
   if (!(await vendingAdminOnly(d))) return;
   if (!vending.config) { await replyInteraction(d, { content: "先に /vending-setup をやってね。" }); return; }
-  await api("POST", "/channels/" + d.channel_id + "/messages", {
+  const msg = await api("POST", "/channels/" + d.channel_id + "/messages", {
     embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
   });
+  if (vending.config) {
+    vending.config.panelChannelId = d.channel_id;
+    vending.config.panelMessageId = msg.id;
+    saveVending();
+  }
   await replyInteraction(d, { content: "自販機パネルを投稿したよ。" });
 }
 async function handleVendingList(d) {
@@ -2606,7 +2622,8 @@ async function handleVendingRemove(d) {
   if (!found) { await replyInteraction(d, { content: "その商品は見つからなかったよ。商品名をそのまま入れてね。" }); return; }
   delete vending.products[found.id];
   saveVending();
-  await replyInteraction(d, { content: "商品「" + name + "」を消したよ。パネルは出し直してね。" });
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: "商品「" + name + "」を消したよ。" });
 }
 
 const VENDING_SEED = [
@@ -2684,7 +2701,8 @@ async function handleVendingDelSelect(d) {
   const names = ids.map((id) => vending.products[id].name);
   for (const id of ids) delete vending.products[id];
   saveVending();
-  await replyInteraction(d, { content: "消したよ：" + names.join("、") + "\nパネルの「更新」ボタンを押してね。" });
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: "消したよ：" + names.join("、") });
 }
 
 const vendingPriceSelections = new Map();
@@ -2750,7 +2768,44 @@ async function handleVendingPriceModal(d) {
     names.push(vending.products[id].name);
   }
   saveVending();
-  await replyInteraction(d, { content: names.length + "個を " + price + "円 に変えたよ：" + names.join("、") + "\nパネルの「更新」ボタンを押してね。" });
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: names.length + "個を " + price + "円 に変えたよ：" + names.join("、") });
+}
+
+async function handleVendingAddOpen(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品追加は運営だけができるよ。" }); return; }
+  const field = (id, label, ph) => ({ type: 1, components: [{
+    type: 4, custom_id: id, label, style: 1, required: true, max_length: 200, placeholder: ph }] });
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 9,
+    data: { custom_id: "vending-add-modal", title: "商品追加",
+      components: [
+        field("name", "商品名", "例：〇〇 1.0.0"),
+        field("price", "価格（円）", "例：100"),
+        field("category", "カテゴリ（サービス/アプリ/ゲーム/SNS/その他）", "例：アプリ"),
+        field("delivery", "お渡し文面", "入金確認後に渡す文面"),
+      ] },
+  });
+}
+async function handleVendingAddModal(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品追加は運営だけができるよ。" }); return; }
+  const f = {};
+  for (const row of (d.data.components || []))
+    for (const c of (row.components || [])) f[c.custom_id] = String(c.value || "").trim();
+  const price = Math.floor(Number(f.price));
+  if (!f.name || !Number.isFinite(price) || price < 0) {
+    await replyInteraction(d, { content: "商品名と価格（数字）を入れてね。" }); return;
+  }
+  const cats = ["サービス", "アプリ", "ゲーム", "SNS", "その他"];
+  let id = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  if (!id || (vending.products[id] && vending.products[id].name !== f.name))
+    id = "item-" + Buffer.from(f.name).toString("hex").slice(0, 24);
+  vending.products[id] = { id, name: f.name, price, stock: -1,
+    category: cats.includes(f.category) ? f.category : "その他",
+    deliveryText: f.delivery || "ご購入ありがとうございます。運営が案内します。", roleId: null };
+  saveVending();
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: "商品「" + f.name + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
 }
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
@@ -3174,6 +3229,10 @@ function connect() {
         try { await handleVendingPriceSelect(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-price-modal") {
         try { await handleVendingPriceModal(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-add-open") {
+        try { await handleVendingAddOpen(d); } catch (e) { console.error("商品追加に失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "vending-add-modal") {
+        try { await handleVendingAddModal(d); } catch (e) { console.error("商品追加に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-more") {
         try { await handleVendingOpen(d); } catch (e) { console.error("追加選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-checkout") {
