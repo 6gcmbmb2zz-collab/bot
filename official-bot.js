@@ -2673,16 +2673,15 @@ function vendingSortedProducts(items) {
 function vendingPanelEmbed() {
   const items = vendingSortedProducts(Object.values(vending.products));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
-  const icons = { "サービス": "🛠️", "アプリ": "📱", "ゲーム": "🎮", "SNS": "💬", "その他": "📦" };
-  const fields = cats.map((c) => {
+    const fields = cats.map((c) => {
     const list = items.filter((x) => (x.category || "その他") === c);
-    return { name: (icons[c] || "📦") + " " + c + "（" + list.length + "個）",
+    return { name: c + "（" + list.length + "個）",
       value: list.map((x) => "・" + x.name + "　**" + x.price + "円**").join("\n").slice(0, 1024) || "なし",
       inline: false };
   });
-  return { title: "🛒 自販機", color: 0x7B6DC5,
+  return { title: "自販機", color: 0x8F8CC3,
     description: items.length
-      ? "**買い方**\n1️⃣ 「購入」を押す\n2️⃣ カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n3️⃣ 個数を選んで、合計を確認\n4️⃣ PayPayの送金リンクを貼る\n\n運営が入金を確認したら、商品をお渡しします。"
+      ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. PayPayの送金リンクを貼る\n\n運営が入金を確認したら、商品をお渡しします。"
       : "商品はまだ登録されていません。",
     fields: fields.slice(0, 25),
     footer: { text: "全" + items.length + "商品 ・ 価格は税込" } };
@@ -2691,7 +2690,7 @@ function vendingPanelComponents() {
   const items = vendingSortedProducts(Object.values(vending.products));
   return [
     { type: 1, components: [
-      { type: 2, style: 1, label: "🛒 購入する", custom_id: "vending-open", disabled: !items.length },
+      { type: 2, style: 1, label: "購入する", custom_id: "vending-open", disabled: !items.length },
     ] },
     { type: 1, components: [
       { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
