@@ -223,7 +223,7 @@ const COMMANDS = [
       { name: "name", description: "商品名", type: 3, required: true, max_length: 50 },
       { name: "price", description: "価格（円）", type: 4, required: true, min_value: 1, max_value: 100000 },
       { name: "stock", description: "在庫数（-1で無制限）", type: 4, required: true, min_value: -1, max_value: 9999 },
-      { name: "delivery_text", description: "入金確認後に渡す文面（リンク・案内など）", type: 3, required: true, max_length: 1500 },
+      { name: "delivery_text", description: "入金確認後に渡す文面（省略でseedと同じデフォルト文面）", type: 3, required: false, max_length: 1500 },
       { name: "role_id", description: "購入者に付けるロールID（省略可）", type: 3, required: false },
       { name: "version", description: "バージョン（省略可）", type: 3, required: false, max_length: 30 },
       { name: "category", description: "カテゴリ（省略でその他）", type: 3, required: false,
@@ -2594,19 +2594,20 @@ async function handleVendingSetup(d) {
 async function handleVendingAdd(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
-  const name = String(opts.name || "").trim() + (opts.version ? " " + String(opts.version).trim() : "");
+  const version = String(opts.version || "").trim();
+  const name = String(opts.name || "").trim() + (version ? " " + version : "");
   const id = name.toLowerCase().replace(/\s+/g, "-").slice(0, 40);
   vending.products[id] = {
     id, name, category: opts.category || (vending.products[id] && vending.products[id].category) || "その他",
     price: Math.floor(Number(opts.price)),
     stock: Math.floor(Number(opts.stock)),
-    deliveryText: String(opts.delivery_text || "").trim(),
+    deliveryText: String(opts.delivery_text || "").trim() || VENDING_DEFAULT_DELIVERY,
     roleId: opts.role_id ? String(opts.role_id).trim() : null,
   };
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + name + "」を登録したよ（" + vending.products[id].price + "円 / 在庫" +
-    (vending.products[id].stock < 0 ? "無制限" : vending.products[id].stock) + "）。パネルは出し直してね。" });
+    (vending.products[id].stock < 0 ? "無制限" : vending.products[id].stock) + "）。パネルがあれば自動で更新されるよ。" });
 }
 async function handleVendingPanel(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -2623,9 +2624,11 @@ async function handleVendingPanel(d) {
 }
 async function handleVendingList(d) {
   if (!(await vendingAdminOnly(d))) return;
-  const items = Object.values(vending.products);
+  const catRank = (p) => { const i = VENDING_CAT_ORDER.indexOf(p.category || "その他"); return i < 0 ? 99 : i; };
+  const items = Object.values(vending.products).sort((a, b) =>
+    (catRank(a) - catRank(b)) || String(a.name).localeCompare(String(b.name), "ja"));
   const text = items.length
-    ? items.map((p) => "- " + p.name + "：" + p.price + "円 / 在庫" + (p.stock < 0 ? "無制限" : p.stock)).join("\n")
+    ? items.map((p) => "- [" + (p.category || "その他") + "] " + p.name + "：" + p.price + "円 / 在庫" + (p.stock < 0 ? "無制限" : p.stock)).join("\n")
     : "商品はまだないよ。";
   await replyInteraction(d, { content: text });
 }
@@ -2850,7 +2853,7 @@ async function handleVendingAddOpen(d) {
         field("name", "商品名", "例：〇〇", 50),
         field("version", "バージョン（省略可）", "例：1.0.0", 30, false),
         field("price", "価格（円）", "例：100", 10),
-        field("category", "カテゴリ（サービス/アプリ/ゲーム/SNS/その他）", "例：アプリ", 20),
+        field("category", "カテゴリ（サービス/ゲーム/アプリ/SNS/その他）", "例：アプリ", 20),
         field("delivery", "お渡し文面（省略可）", "空ならデフォルト文面", 1500, false),
       ] },
   });
@@ -2866,20 +2869,21 @@ async function handleVendingAddModal(d) {
   }
   const cats = VENDING_CAT_ORDER;
   if (!cats.includes(f.category)) {
-    await replyInteraction(d, { content: "カテゴリは「サービス / アプリ / ゲーム / SNS / その他」のどれかをそのまま入れてね。" }); return;
+    await replyInteraction(d, { content: "カテゴリは「サービス / ゲーム / アプリ / SNS / その他」のどれかをそのまま入れてね。" }); return;
   }
-  let id = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
-  if (!id || (vending.products[id] && vending.products[id].name !== f.name))
-    id = "item-" + Buffer.from(f.name).toString("hex").slice(0, 24);
+  const fullName = f.version ? f.name + " " + f.version : f.name;
+  let id = fullName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  if (!id || (vending.products[id] && vending.products[id].name !== fullName))
+    id = "item-" + Buffer.from(fullName).toString("hex").slice(0, 24);
   if (vending.products[id]) {
-    await replyInteraction(d, { content: "「" + f.name + "」はもうあるよ。上書きしないように止めたから、価格変更はパネルの「価格変更」、消す時は「商品削除」を使ってね。" }); return;
+    await replyInteraction(d, { content: "「" + fullName + "」はもうあるよ。上書きしないように止めたから、価格変更はパネルの「価格変更」、消す時は「商品削除」を使ってね。" }); return;
   }
-  vending.products[id] = { id, name: f.version ? f.name + " " + f.version : f.name, version: f.version || null, price, stock: -1,
+  vending.products[id] = { id, name: fullName, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || VENDING_DEFAULT_DELIVERY, roleId: null };
   saveVending();
   await vendingRefreshPanel();
-  await replyInteraction(d, { content: "商品「" + f.name + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
+  await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
 }
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
