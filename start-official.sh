@@ -3,10 +3,10 @@
 cd ~/bot || exit 1
 git pull || echo "git pullに失敗したよ。今あるコードのまま起動するね"
 swipterm caffeinate 2>/dev/null
-pkill -f official-watchdog.sh 2>/dev/null
+pkill -f official-watchdog 2>/dev/null
 pkill -f official-bot.js 2>/dev/null
 sleep 2
-pkill -9 -f official-watchdog.sh 2>/dev/null
+pkill -9 -f official-watchdog 2>/dev/null
 pkill -9 -f official-bot.js 2>/dev/null
 sleep 1
 nohup bash ~/bot/official-watchdog.sh > /dev/null 2>&1 &

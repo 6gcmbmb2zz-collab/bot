@@ -7,6 +7,13 @@
 // 止め方: pkill -f official-bot.js
 const fs = require("fs");
 const path = require("path");
+// 多重起動防止：古いbotが残ってたら止めてから起動する
+try {
+  const pidFile = path.join(__dirname, ".official-bot-node.pid");
+  const oldPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+  if (oldPid && oldPid !== process.pid) { try { process.kill(oldPid, "SIGKILL"); } catch (e) {} }
+  fs.writeFileSync(pidFile, String(process.pid));
+} catch (e) {}
 
 const COMMANDS = [
   { name: "ping", description: "Botが生きてるか確認する", type: 1 },
