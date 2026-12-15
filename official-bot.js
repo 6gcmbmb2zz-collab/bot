@@ -104,9 +104,12 @@ const COMMANDS = [
   },
   {
     name: "setup-talk",
-    description: "客ロールが発言できるチャンネルを詐欺報告と雑談だけにする（管理者のみ）",
+    description: "認証済みが発言できるチャンネルを指定2つだけにし、スレ立てを全禁止にする（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
+    options: [
+      { name: "dry_run", description: "trueなら変更せず対象だけ表示", type: 5, required: false },
+    ],
   },
   {
     name: "add-product-channels",
@@ -953,35 +956,70 @@ async function handleVerifyButton(d) {
   await replyInteraction(d, { content: "認証完了！チャンネルが見えるようになったよ。" });
 }
 
+// /setup-talk の固定対象。指定カテゴリとその中は一切触らない。
+const TALK_SKIP_CATEGORY_ID = "1581570613988818984";
+const TALK_ALLOWED_CHANNEL_IDS = new Set(["1581248585197158549", "1581248515965853777"]);
+const PERM_CREATE_THREADS = PERM_CREATE_PUBLIC_THREADS | PERM_CREATE_PRIVATE_THREADS;
+
 async function handleSetupTalk(d) {
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await deferInteraction(d);
-  const role = await getOrCreateVerifyRole(guildId);
+  const opts = {};
+  for (const o of (d.data && d.data.options) || []) opts[o.name] = o.value;
+  const dryRun = opts.dry_run === true;
+  let role;
+  if (dryRun) {
+    const roles = await api("GET", "/guilds/" + guildId + "/roles");
+    role = roles.find((r) => r.name === "客") || roles.find((r) => r.name === "認証済み");
+    if (!role) { await editDeferred(d, "dry_runだよ。認証済みロールがまだないから、実行時に作るよ。変更はしてないよ。"); return; }
+  } else {
+    role = await getOrCreateVerifyRole(guildId);
+  }
   const channels = await api("GET", "/guilds/" + guildId + "/channels");
-  const talkNames = new Set(["詐欺報告", "雑談", "詐欺・迷惑報告-scam-report"]);
+  const foundAllowed = channels.filter((ch) => TALK_ALLOWED_CHANNEL_IDS.has(ch.id));
   let changed = 0;
-  for (const ch of channels) {
-    if (ch.type === 4) continue;
-    let overwrites = cloneOverwrites(ch);
-    if (isPrivateChannel(ch, channels)) {
-      // 運営・チケット配下は客ロールの上書き自体を剥がす（チケット作成者本人の上書きは残る）
-      if (!overwrites.some((o) => o.id === role.id)) continue;
-      overwrites = overwrites.filter((o) => o.id !== role.id);
-    } else if (talkNames.has(ch.name)) {
-      mergeOverwrite(overwrites, role.id, PERM_SEND | PERM_SEND_IN_THREADS, 0n);
-    } else {
-      // スレッド経由の発言と、VCでの発話も止める
-      const denyBits = PERM_TALK | ((ch.type === 2 || ch.type === 13) ? PERM_SPEAK : 0n);
-      mergeOverwrite(overwrites, role.id, 0n, denyBits);
+  let skipped = 0;
+  let keptPrivate = 0;
+  const targets = [];
+  // 子チャンネルを先に個別上書きで非同期化してからカテゴリを触る。
+  // カテゴリ権限が同期中チャンネルへ伝播して、発言許可チャンネルを潰さないため。
+  const ordered = [...channels].sort((a, b) => (a.type === 4 ? 1 : 0) - (b.type === 4 ? 1 : 0));
+  for (const ch of ordered) {
+    if (ch.id === TALK_SKIP_CATEGORY_ID || ch.parent_id === TALK_SKIP_CATEGORY_ID) {
+      skipped++;
+      continue;
     }
+    let overwrites = cloneOverwrites(ch);
+    if (isPrivateChannel(ch, channels) || wasPrivateBefore(ch, guildId, role.id)) {
+      // 運営・チケット・購入者専用・もともと非公開の場所は、認証済みに見せないまま。
+      if (!overwrites.some((o) => o.id === role.id)) { keptPrivate++; continue; }
+      overwrites = overwrites.filter((o) => o.id !== role.id);
+      keptPrivate++;
+    } else if (TALK_ALLOWED_CHANNEL_IDS.has(ch.id)) {
+      // 発言できる2チャンネル。ただしスレ立てはここでも禁止。
+      // 既存スレッド内での発言だけ許可する。
+      mergeOverwrite(overwrites, role.id, PERM_VIEW | PERM_SEND | PERM_SEND_IN_THREADS, PERM_CREATE_THREADS);
+    } else {
+      // それ以外は閲覧だけ。発言・スレ立て・スレ内発言・VC発話を禁止。
+      const denyBits = PERM_TALK | ((ch.type === 2 || ch.type === 13) ? PERM_SPEAK : 0n);
+      mergeOverwrite(overwrites, role.id, PERM_VIEW, denyBits);
+    }
+    targets.push(ch);
+    if (dryRun) continue;
     try {
       await api("PATCH", "/channels/" + ch.id, { permission_overwrites: overwrites });
       changed++;
     } catch (e) { console.error("発言権限設定失敗 " + ch.name + ": " + e.message); }
     await sleep(400);
   }
-  await editDeferred(d, "客ロールが喋れるのは詐欺報告と雑談だけにしたよ（" + changed + "個のチャンネルを設定、スレッドとVC発話も含む）。自分のチケット内はそのまま喋れるよ。");
+  const missing = [...TALK_ALLOWED_CHANNEL_IDS].filter((id) => !foundAllowed.some((ch) => ch.id === id));
+  const warn = missing.length ? "\n注意: 発言許可チャンネルが見つからないID: " + missing.join(", ") : "";
+  if (dryRun) {
+    await editDeferred(d, "dry_runだよ。変更はしてないよ。対象は" + targets.length + "個、触らないカテゴリ配下は" + skipped + "個、非公開のままは" + keptPrivate + "個。発言できるのは指定2チャンネルだけ、スレ立ては全チャンネル禁止にするよ。" + warn);
+    return;
+  }
+  await editDeferred(d, "認証済みが発言できるのは指定2チャンネルだけにしたよ（" + changed + "個を設定、触らないカテゴリ配下" + skipped + "個はそのまま、非公開" + keptPrivate + "個は見えないまま）。他は閲覧だけ、スレ立ては全チャンネル禁止だよ。自分のチケット内はそのまま喋れるよ。" + warn);
 }
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
