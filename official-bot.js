@@ -3270,15 +3270,15 @@ async function handleVendingPayModal(d) {
     for (const c of (row.components || [])) fields[c.custom_id] = c.value;
   }
   const paypayLink = String(fields.paypay_link || "").trim();
-  if (!/^https:\/\/(pay\.paypay\.ne\.jp|qr\.paypay\.ne\.jp)\//.test(paypayLink)) {
+  const isTest = paypayLink === "daiki.chibi@icloud.com" && vending.config && userId === vending.config.notifyUserId;
+  if (!isTest && !/^https:\/\/(pay\.paypay\.ne\.jp|qr\.paypay\.ne\.jp)\//.test(paypayLink)) {
     await replyInteraction(d, { content: "PayPayの送金リンクを正しく貼ってね（https://pay.paypay.ne.jp/... の形）。" });
     return;
   }
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
-  const TEST_PAYPAY_LINK = "https://pay.paypay.ne.jp/Sz3C4XzBueZMxJuk"; // テスト用：何回でも使える
   const normLink = (u) => u.toLowerCase().replace(/\/$/, "").split(/[?#]/)[0]
     .replace("qr.paypay.ne.jp", "pay.paypay.ne.jp");
-  const dupLink = paypayLink === TEST_PAYPAY_LINK ? null : Object.values(vending.orders).find((o) =>
+  const dupLink = isTest ? null : Object.values(vending.orders).find((o) =>
     o.paypayLink && normLink(o.paypayLink) === normLink(paypayLink));
   if (dupLink) {
     await replyInteraction(d, { content: "そのPayPayリンクはすでに注文" + dupLink.id + "で使われているよ。新しい送金リンクを貼ってね。" });
