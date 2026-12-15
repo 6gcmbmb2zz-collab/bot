@@ -3380,7 +3380,7 @@ async function handleGuideFile(d, fileName) {
   await deferInteraction(d);
   const form = new FormData();
   form.append("files[0]", new Blob([fs.readFileSync(path.join(__dirname, "guides", fileName))], { type: "text/html" }), fileName);
-  form.append("payload_json", JSON.stringify({ content: "ガイドを送ります。ファイルを開いて手順を確認してください。" }));
+  form.append("payload_json", JSON.stringify({ content: "ガイドを送ります。ファイルを開いて手順を確認してください。\n分からないことがあったらなんでも聞いてください。" }));
   const res = await fetch("https://discord.com/api/v10/channels/" + d.channel_id + "/messages", {
     method: "POST", headers: { Authorization: "Bot " + token }, body: form,
   });
