@@ -2519,6 +2519,7 @@ function vendingPanelComponents() {
       { type: 2, style: 3, label: "商品追加", custom_id: "vending-add-open" },
       { type: 2, style: 2, label: "価格変更", custom_id: "vending-price-open" },
       { type: 2, style: 4, label: "商品削除", custom_id: "vending-del-open" },
+      { type: 2, style: 2, label: "永久更新対象", custom_id: "vending-permex-open" },
     ] },
   ];
 }
@@ -2840,6 +2841,53 @@ async function handleVendingAddModal(d) {
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
 }
+
+async function handleVendingPermexOpen(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  const items = Object.values(vending.products);
+  const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: "永久更新を選べなくする商品のカテゴリを選んでね。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "vending-permex-cat", placeholder: "カテゴリを選択",
+        options: cats.slice(0, 25).map((c) => ({ label: c, value: c })),
+      }] }] },
+  });
+}
+const vendingPermexCat = new Map();
+async function handleVendingPermexCat(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  const cat = (d.data.values || [])[0];
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (userId) vendingPermexCat.set(userId, cat);
+  const excluded = new Set((vending.config && vending.config.permanentExcludedIds) || []);
+  const items = Object.values(vending.products)
+    .filter((x) => (x.category || "その他") === cat).slice(0, 25);
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: cat + "：永久更新を選べなくする商品を選んでね。選ばなかった商品は選べるようになるよ。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "vending-permex-select", placeholder: "対象外にする商品を選択",
+        min_values: 0, max_values: items.length,
+        options: items.map((x) => ({ label: x.name.slice(0, 100), value: x.id,
+          default: excluded.has(x.id) || x.name.includes("脱獄プロンプト") || x.name.includes("IPA作成") })),
+      }] }] },
+  });
+}
+async function handleVendingPermexSelect(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const cat = userId ? vendingPermexCat.get(userId) : null;
+  if (!vending.config) vending.config = {};
+  const prev = new Set(vending.config.permanentExcludedIds || []);
+  for (const x of Object.values(vending.products))
+    if ((x.category || "その他") === cat) prev.delete(x.id);
+  for (const id of (d.data.values || [])) prev.add(id);
+  vending.config.permanentExcludedIds = [...prev];
+  saveVending();
+  await replyInteraction(d, { content: "永久更新の対象外を更新したよ。" });
+}
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
   const all = Object.values(vending.products).filter((p) => vendingAvailable(p) > 0);
@@ -3014,7 +3062,9 @@ async function handleVendingQtyModal(d) {
   sel.unitPrices = sel.productIds.map((id) => vending.products[id].price);
   sel.permanentIds = [];
   sel.expires = Date.now() + 10 * 60 * 1000;
+  const excludedIds = vending.config && vending.config.permanentExcludedIds;
   const eligible = sel.productIds.filter((id) => {
+    if (excludedIds) return !excludedIds.includes(id);
     const n = vending.products[id].name;
     return !n.includes("脱獄プロンプト") && !n.includes("IPA作成");
   });
@@ -3409,6 +3459,12 @@ function connect() {
         try { await handleVendingAddOpen(d); } catch (e) { console.error("商品追加に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-add-modal") {
         try { await handleVendingAddModal(d); } catch (e) { console.error("商品追加に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-open") {
+        try { await handleVendingPermexOpen(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-cat") {
+        try { await handleVendingPermexCat(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-select") {
+        try { await handleVendingPermexSelect(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-more") {
         try { await handleVendingOpen(d); } catch (e) { console.error("追加選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-checkout") {
