@@ -3380,7 +3380,6 @@ async function handleVendingPayModal(d) {
         { name: "購入者", value: "<@" + userId + ">", inline: true },
         { name: "商品", value: itemLines.join("\n").slice(0,1024) },
         { name: "合計", value: total + "円（" + ((sel.payType === "lite") ? "PayPayマネーライト" : "PayPayマネー") + "）", inline: true },
-        { name: "累計", value: allOrders.length + "件 / " + totalSales + "円", inline: true },
       ], timestamp: new Date().toISOString() }],
     });
   } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
