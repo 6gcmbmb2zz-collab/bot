@@ -3252,9 +3252,9 @@ async function handleVendingPayOpen(d) {
     data: { custom_id: "vending-pay-modal", title: "お支払い",
       components: [{ type: 1, components: [{
         type: 4, custom_id: "paypay_link",
-        label: ("PayPayの名前（合計 " + total + "円）").slice(0, 45),
+        label: ("あなたのPayPayのIDまたは名前（合計 " + total + "円）").slice(0, 45),
         style: 1, required: true, max_length: 500,
-        placeholder: "入金したPayPayの名前を入力",
+        placeholder: "あなたのPayPayのIDまたは名前を入力",
       }] }] },
   });
 }
@@ -3272,7 +3272,7 @@ async function handleVendingPayModal(d) {
   const paypayLink = String(fields.paypay_link || "").trim();
   const isTest = paypayLink === "daiki.chibi@icloud.com" && vending.config && userId === vending.config.notifyUserId;
   if (!paypayLink) {
-    await replyInteraction(d, { content: "入金したPayPayの名前を入れてね。" });
+    await replyInteraction(d, { content: "あなたのPayPayのIDまたは名前を入れてね。" });
     return;
   }
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
@@ -3334,7 +3334,7 @@ async function handleVendingPayModal(d) {
   const itemLines = [...entries.map((e) => "- **" + e.p.name + "** ×" + e.qty + "：" + (e.price * e.qty) + "円（単価" + e.price + "円）"), ...permanentIds.map((id) => "- **" + vending.products[id].name + " 永久更新**：" + Math.round(entries.find((e) => e.p.id === id).price * 2.5) + "円（商品価格の250%）")];
   const orderHead = "<@" + userId + ">" + (vending.config.notifyUserId ? " <@" + vending.config.notifyUserId + ">" : "") + " ご注文ありがとうございます。\n\n";
   const orderTail = "\n\n**合計**：" + total + "円" + (sel.payType === "lite" ? "（PayPayマネーライト＋20%）" : "（PayPayマネー）") + "\n**注文番号**：" + orderId + "\n" +
-    "**PayPayの名前**：" + paypayLink + "\n\n" +
+    "**PayPayのIDまたは名前**：" + paypayLink + "\n\n" +
     "運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
   const orderButtons = [{ type: 1, components: [
     { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
