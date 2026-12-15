@@ -252,6 +252,15 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "vending-import",
+    description: "vending.jsonを添付して自販機データを引き継ぐ（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      { name: "file", description: "vending.json", type: 11, required: true },
+    ],
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -2739,6 +2748,19 @@ async function handleVendingSetup(d) {
   saveVending();
   await replyInteraction(d, { content: "自販機を設定したよ。次に /vending-add で商品を登録して、/vending-panel でパネルを出してね。" });
 }
+async function handleVendingImport(d) {
+  if (!(await vendingAdminOnly(d))) return;
+  const opts = vendingOpts(d);
+  const att = d.data && d.data.resolved && d.data.resolved.attachments && d.data.resolved.attachments[opts.file];
+  if (!att || !att.url) { await replyInteraction(d, { content: "ファイルが読めなかったよ。" }); return; }
+  const res = await fetch(att.url);
+  const data = JSON.parse(await res.text());
+  if (!data || typeof data !== "object" || !data.products) { await replyInteraction(d, { content: "vending.jsonの形式じゃないよ。" }); return; }
+  vending = { config: data.config || null, products: data.products || {}, orders: data.orders || {}, seq: data.seq || 0 };
+  saveVending();
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: "自販機データを引き継いだよ。商品" + Object.keys(vending.products).length + "個。パネルがあれば自動で更新されるよ。" });
+}
 async function handleVendingAdd(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
@@ -3660,7 +3682,7 @@ function connect() {
       } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("vending-")) {
         const handlers = {
           "vending-setup": handleVendingSetup,
-          "vending-panel": handleVendingPanel, "vending-permanent-excluded": handleVendingPermanentExcluded,
+          "vending-panel": handleVendingPanel, "vending-permanent-excluded": handleVendingPermanentExcluded, "vending-import": handleVendingImport,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-panel-update") {
