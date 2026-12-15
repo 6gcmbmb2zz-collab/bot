@@ -253,6 +253,16 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "vending-price",
+    description: "自販機の商品価格を変更する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      { name: "name", description: "商品名", type: 3, required: true, max_length: 50 },
+      { name: "price", description: "新しい価格（円）", type: 4, required: true, min_value: 0 },
+    ],
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -2602,6 +2612,18 @@ async function handleVendingSeed(d) {
   saveVending();
   await replyInteraction(d, { content: "商品を登録したよ（全" + Object.keys(vending.products).length + "個、新規" + added + "個）。/vending-panel でパネルを出し直してね。" });
 }
+
+async function handleVendingPrice(d) {
+  if (!(await vendingAdminOnly(d))) return;
+  const opts = vendingOpts(d);
+  const name = String(opts.name || "").trim();
+  const p = Object.values(vending.products).find((x) => x.name === name);
+  if (!p) { await replyInteraction(d, { content: "「" + name + "」は見つからなかったよ。/vending-list で名前を確認してね。" }); return; }
+  const old = p.price;
+  p.price = Math.floor(Number(opts.price));
+  saveVending();
+  await replyInteraction(d, { content: p.name + " の価格を " + old + "円 → " + p.price + "円 に変えたよ。/vending-panel でパネルを出し直してね。" });
+}
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
   const all = Object.values(vending.products).filter((p) => vendingAvailable(p) > 0);
@@ -2961,7 +2983,7 @@ function connect() {
         const handlers = {
           "vending-setup": handleVendingSetup, "vending-add": handleVendingAdd,
           "vending-panel": handleVendingPanel, "vending-list": handleVendingList,
-          "vending-remove": handleVendingRemove, "vending-seed": handleVendingSeed,
+          "vending-remove": handleVendingRemove, "vending-seed": handleVendingSeed, "vending-price": handleVendingPrice,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
