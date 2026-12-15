@@ -2607,7 +2607,7 @@ function vendingPanelEmbed() {
   });
   return { title: "自販機", color: 0x8F8CC3,
     description: items.length
-      ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. PayPayの送金リンクを貼る\n\n運営が入金を確認したら、商品をお渡しします。"
+      ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. 表示されるリンクから合計金額を入金する\n\n運営が入金を確認したら、商品をお渡しします。"
       : "商品はまだ登録されていません。",
     fields: fields.slice(0, 25),
     footer: { text: "全" + items.length + "商品 ・ 価格は税込" } };
@@ -3168,9 +3168,9 @@ async function vendingFinalConfirm(d, sel) {
         "：" + (sel.unitPrices[i] * sel.quantities[i]) + "円（単価" + sel.unitPrices[i] + "円）").join("\n") +
       (permLines.length ? "\n" + permLines.join("\n") : "") +
       "\n\n**合計：" + total + "円**" + (sel.payType === "lite" ? "（PayPayマネーライト＋20%）" : "（PayPayマネー）") +
-      "\nこの合計金額をPayPayで送金して、送金リンクを貼ってください。",
+      "\n下のリンクから、合計金額を入金してください。\nhttps://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr\n入金できたら「支払い完了」を押してください。",
     components: [{ type: 1, components: [
-      { type: 2, style: 1, label: "PayPayリンクを貼る", custom_id: "vending-pay-open" },
+      { type: 2, style: 1, label: "支払い完了", custom_id: "vending-pay-open" },
       { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
     ] }],
   });
@@ -3252,9 +3252,9 @@ async function handleVendingPayOpen(d) {
     data: { custom_id: "vending-pay-modal", title: "お支払い",
       components: [{ type: 1, components: [{
         type: 4, custom_id: "paypay_link",
-        label: ("PayPay送金リンク（合計 " + total + "円）").slice(0, 45),
+        label: ("PayPayの名前（合計 " + total + "円）").slice(0, 45),
         style: 1, required: true, max_length: 500,
-        placeholder: "https://pay.paypay.ne.jp/...",
+        placeholder: "入金したPayPayの名前を入力",
       }] }] },
   });
 }
@@ -3271,14 +3271,14 @@ async function handleVendingPayModal(d) {
   }
   const paypayLink = String(fields.paypay_link || "").trim();
   const isTest = paypayLink === "daiki.chibi@icloud.com" && vending.config && userId === vending.config.notifyUserId;
-  if (!isTest && !/^https:\/\/(pay\.paypay\.ne\.jp|qr\.paypay\.ne\.jp)\//.test(paypayLink)) {
-    await replyInteraction(d, { content: "PayPayの送金リンクを正しく貼ってね（https://pay.paypay.ne.jp/... の形）。" });
+  if (!paypayLink) {
+    await replyInteraction(d, { content: "入金したPayPayの名前を入れてね。" });
     return;
   }
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
   const normLink = (u) => u.toLowerCase().replace(/\/$/, "").split(/[?#]/)[0]
     .replace("qr.paypay.ne.jp", "pay.paypay.ne.jp");
-  const dupLink = isTest ? null : Object.values(vending.orders).find((o) =>
+  const dupLink = null; const _dup = isTest ? null : Object.values(vending.orders).find((o) =>
     o.paypayLink && normLink(o.paypayLink) === normLink(paypayLink));
   if (dupLink) {
     await replyInteraction(d, { content: "そのPayPayリンクはすでに注文" + dupLink.id + "で使われているよ。新しい送金リンクを貼ってね。" });
@@ -3334,7 +3334,7 @@ async function handleVendingPayModal(d) {
   const itemLines = [...entries.map((e) => "- **" + e.p.name + "** ×" + e.qty + "：" + (e.price * e.qty) + "円（単価" + e.price + "円）"), ...permanentIds.map((id) => "- **" + vending.products[id].name + " 永久更新**：" + Math.round(entries.find((e) => e.p.id === id).price * 2.5) + "円（商品価格の250%）")];
   const orderHead = "<@" + userId + ">" + (vending.config.notifyUserId ? " <@" + vending.config.notifyUserId + ">" : "") + " ご注文ありがとうございます。\n\n";
   const orderTail = "\n\n**合計**：" + total + "円" + (sel.payType === "lite" ? "（PayPayマネーライト＋20%）" : "（PayPayマネー）") + "\n**注文番号**：" + orderId + "\n" +
-    "**PayPayリンク**：" + paypayLink + "\n\n" +
+    "**PayPayの名前**：" + paypayLink + "\n\n" +
     "運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
   const orderButtons = [{ type: 1, components: [
     { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
