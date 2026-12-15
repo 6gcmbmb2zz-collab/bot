@@ -49,6 +49,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "delete-channels-form",
+    description: "チャンネルを選んで一気に消す（管理者のみ・確認付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "create-forum",
     description: "掲示板（フォーラムチャンネル）を作る（管理者のみ）",
     type: 1,
@@ -754,6 +760,68 @@ async function handleSortChannels(d) {
   }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
     { content: results.join("\n") });
+}
+
+const deleteChannelsSelections = new Map();
+async function handleDeleteChannelsForm(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  const cats = channels.filter((c) => c.type === 4)
+    .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: "消すチャンネルのカテゴリを選んでね。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "delete-channels-cat", placeholder: "カテゴリを選択",
+        options: cats.slice(0, 25).map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
+      }] }] },
+  });
+}
+async function handleDeleteChannelsCat(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const catId = (d.data.values || [])[0];
+  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  const items = channels.filter((c) => c.parent_id === catId && c.type !== 4)
+    .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true })).slice(0, 25);
+  if (!items.length) { await replyInteraction(d, { content: "そのカテゴリにチャンネルがないよ。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "delete-channels-select", placeholder: "消すチャンネルを選択",
+        min_values: 1, max_values: items.length,
+        options: items.map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
+      }] }] },
+  });
+}
+async function handleDeleteChannelsSelect(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const ids = d.data.values || [];
+  if (userId) deleteChannelsSelections.set(userId, ids);
+  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  const names = ids.map((id) => { const c = channels.find((x) => x.id === id); return c ? c.name : id; });
+  await replyInteraction(d, {
+    content: "この" + ids.length + "個を消すよ。元に戻せないよ。\n" + names.map((n) => "・" + n).join("\n"),
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "消す", custom_id: "delete-channels-confirm" },
+      { type: 2, style: 2, label: "やめる", custom_id: "delete-channels-cancel" },
+    ] }],
+  });
+}
+async function handleDeleteChannelsConfirm(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const ids = (userId && deleteChannelsSelections.get(userId)) || [];
+  if (userId) deleteChannelsSelections.delete(userId);
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
+  let ok = 0; const failed = [];
+  for (const id of ids) {
+    try { await api("DELETE", "/channels/" + id); ok++; }
+    catch (e) { failed.push(id); }
+  }
+  await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
+    { content: ok + "個消したよ。" + (failed.length ? "\n失敗：" + failed.length + "個" : "") });
 }
 async function handleListChannels(d) {
   const opts = {};
@@ -3388,6 +3456,16 @@ function connect() {
         try { await handleDeleteAllEmojis(d); } catch (e) { console.error("delete-all-emojisに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "sort-channels") {
         try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "delete-channels-form") {
+        try { await handleDeleteChannelsForm(d); } catch (e) { console.error("delete-channels-formに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-cat") {
+        try { await handleDeleteChannelsCat(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-select") {
+        try { await handleDeleteChannelsSelect(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-confirm") {
+        try { await handleDeleteChannelsConfirm(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-cancel") {
+        try { await replyInteraction(d, { content: "やめたよ。" }); } catch (e) {}
       } else if (d.type === 2 && d.data && d.data.name === "list-channels") {
         try { await handleListChannels(d); } catch (e) { console.error("list-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "create-forum") {
