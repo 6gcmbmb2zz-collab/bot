@@ -247,6 +247,12 @@ const COMMANDS = [
     options: [{ name: "name", description: "商品名", type: 3, required: true, max_length: 50 }],
   },
   {
+    name: "vending-seed",
+    description: "商品一覧をまとめて登録する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -2574,10 +2580,46 @@ async function handleVendingRemove(d) {
   saveVending();
   await replyInteraction(d, { content: "商品「" + name + "」を消したよ。パネルは出し直してね。" });
 }
+
+const VENDING_SEED = [
+  ["サービス", [["脱獄プロンプト",100],["署名・導入サポート＋IPA更新",200],["IPA作成",500],["アプリ複製＋複合化",100]]],
+  ["アプリ", [["Nuvio 1.1.0 Beta 7",100],["WQFiles 0.9.51",100],["Stremio 2.1.4 iOS",100],["PPSSPP 2.0",100],["Palladium 1.5.2",100],["Swipterm 0.1.2",100],["Swipt 0.1.0",100],["Hinoki 2.0.0",100],["StikDebug 3.2.2",100],["iPadn 2.3.5",100],["Reynard 0.24.3",100],["AndroidEmu 1.0",100]]],
+  ["ゲーム", [["フォートナイトモバイル 44.00.1",100],["ブロスタ 70.888",100],["アモアス 2026.19.1",100],["Roblox 2.747.1486",100],["原神 7.2.0",100],["モンスト 33.1.0",100],["PUBG 4.7.0",100],["イーフト 11.2.0",100],["ポケモンGO 0.441.0",100]]],
+  ["SNS", [["LINE 26.19.0",100],["YouTube 21.49.5",100],["YouTube Music 9.49.2",100],["Twitter/X 12.51",100],["Discord Phoenix 358.0",100],["Spotify 9.2.6",100],["Twitch 32.4",100],["TikTok 48.1.0",100],["ReGram 7.4 (IG 458.0.0)",100],["Telegram 13.5",100],["RyukGram 2.0.0",100],["Bitchord 1.3.4",100],["Facebook Plus 590.1.0",100],["Threads 458.0.0",100],["Turrit 1.6.3",100],["Reddit 2026.49.0",100],["Messenger Plus 1.0",100],["BeReal 4.145.0",100]]],
+];
+async function handleVendingSeed(d) {
+  if (!(await vendingAdminOnly(d))) return;
+  let added = 0;
+  for (const [category, items] of VENDING_SEED) {
+    for (const [name, price] of items) {
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || name;
+      if (!vending.products[id]) added++;
+      vending.products[id] = { id, name, price, stock: -1, category,
+        deliveryText: "ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。",
+        roleId: vending.products[id] ? vending.products[id].roleId : null };
+    }
+  }
+  saveVending();
+  await replyInteraction(d, { content: "商品を登録したよ（全" + Object.keys(vending.products).length + "個、新規" + added + "個）。/vending-panel でパネルを出し直してね。" });
+}
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
-  const items = Object.values(vending.products).filter((p) => vendingAvailable(p) > 0).slice(0, 25);
-  if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
+  const all = Object.values(vending.products).filter((p) => vendingAvailable(p) > 0);
+  if (!all.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
+  const cats = [...new Set(all.map((p) => p.category).filter(Boolean))];
+  if (cats.length > 1) {
+    await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+      type: 4,
+      data: { flags: 64, content: "カテゴリを選んでください。",
+        components: [{ type: 1, components: [{
+          type: 3, custom_id: "vending-cat", placeholder: "カテゴリを選択",
+          options: cats.slice(0, 25).map((c) => ({ label: c, value: c,
+            description: all.filter((p) => p.category === c).length + "個" })),
+        }] }] },
+    });
+    return;
+  }
+  const items = all.slice(0, 25);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: {
@@ -2596,6 +2638,23 @@ async function handleVendingOpen(d) {
         })),
       }] }],
     },
+  });
+}
+
+async function handleVendingCat(d) {
+  const cat = (d.data.values || [])[0];
+  const items = Object.values(vending.products)
+    .filter((p) => p.category === cat && vendingAvailable(p) > 0).slice(0, 25);
+  if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: cat + "：買いたい商品を選んでください。複数選択できます。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "vending-select", placeholder: "商品を選択",
+        min_values: 1, max_values: items.length,
+        options: items.map((p) => ({ label: p.name.slice(0, 100), value: p.id,
+          description: (p.price + "円").slice(0, 100) })),
+      }] }] },
   });
 }
 const vendingSelections = new Map(); // userId -> { productIds, expires }
@@ -2902,11 +2961,13 @@ function connect() {
         const handlers = {
           "vending-setup": handleVendingSetup, "vending-add": handleVendingAdd,
           "vending-panel": handleVendingPanel, "vending-list": handleVendingList,
-          "vending-remove": handleVendingRemove,
+          "vending-remove": handleVendingRemove, "vending-seed": handleVendingSeed,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cat") {
+        try { await handleVendingCat(d); } catch (e) { console.error("カテゴリ選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-select") {
         try { await handleVendingSelect(d); } catch (e) { console.error("商品選択に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-pay-modal") {
