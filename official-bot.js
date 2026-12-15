@@ -3383,7 +3383,26 @@ async function handleVendingPayModal(d) {
       ], timestamp: new Date().toISOString() }],
     });
   } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
+  try { await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
   await replyInteraction(d, { content: "注文を受け付けたよ → <#" + ch.id + "> でお待ちください。" });
+}
+
+async function updateRanking() {
+  const top = Object.values(vending.orders).filter((o) => o.status !== "cancelled")
+    .sort((a,b) => (b.price||0)-(a.price||0)).slice(0,5);
+  const embeds = [];
+  for (let i=0;i<top.length;i++) {
+    const o=top[i]; let avatar=null, name="<@"+o.userId+">";
+    try { const u=await api("GET","/users/"+o.userId); if(u.avatar) avatar="https://cdn.discordapp.com/avatars/"+o.userId+"/"+u.avatar+".png?size=128"; } catch(e){}
+    embeds.push({ title:(i+1)+"位　"+o.price+"円", description:name+"\n"+String(o.productName||"").slice(0,500), color:0x8F8CC3, thumbnail: avatar?{url:avatar}:undefined });
+  }
+  if (!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
+  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds};
+  if (vending.config && vending.config.rankingMessageId) {
+    try { await api("PATCH","/channels/1582491382780661850/messages/"+vending.config.rankingMessageId,body); return; } catch(e){}
+  }
+  const msg=await api("POST","/channels/1582491382780661850/messages",body);
+  if (vending.config) { vending.config.rankingMessageId=msg.id; saveVending(); }
 }
 async function handleGuideFile(d, fileName) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
