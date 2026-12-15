@@ -2569,7 +2569,10 @@ async function vendingRefreshPanel() {
 async function handleVendingSetup(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
+  const prevConfig = vending.config || {};
   vending.config = {
+    panelChannelId: prevConfig.panelChannelId || null,
+    panelMessageId: prevConfig.panelMessageId || null,
     guildId: d.guild_id,
     categoryId: String(opts.category_id || "1581252779140325427").trim(),
     paymentText: String(opts.payment_text || "").trim(),
@@ -2655,7 +2658,8 @@ async function handleVendingSeed(d) {
     }
   }
   saveVending();
-  await replyInteraction(d, { content: "商品を登録したよ（全" + Object.keys(vending.products).length + "個、新規" + added + "個）。/vending-panel でパネルを出し直してね。" });
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: "商品を登録したよ（全" + Object.keys(vending.products).length + "個、新規" + added + "個）。" });
 }
 
 async function handleVendingPrice(d) {
@@ -2667,7 +2671,8 @@ async function handleVendingPrice(d) {
   const old = p.price;
   p.price = Math.floor(Number(opts.price));
   saveVending();
-  await replyInteraction(d, { content: p.name + " の価格を " + old + "円 → " + p.price + "円 に変えたよ。/vending-panel でパネルを出し直してね。" });
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: p.name + " の価格を " + old + "円 → " + p.price + "円 に変えたよ。" });
 }
 
 async function handleVendingDelOpen(d) {
@@ -2699,14 +2704,43 @@ async function handleVendingDelCat(d) {
       }] }] },
   });
 }
+const vendingDeleteSelections = new Map();
 async function handleVendingDelSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
-  const ids = (d.data.values || []).filter((id) => vending.products[id]);
-  const names = ids.map((id) => vending.products[id].name);
-  for (const id of ids) delete vending.products[id];
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const picked = (d.data.values || []).filter((id) => vending.products[id]);
+  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  const prev = vendingDeleteSelections.get(userId);
+  const ids = [...new Set([...(prev && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
+  vendingDeleteSelections.set(userId, { ids, expires: Date.now() + 10 * 60 * 1000 });
+  await replyInteraction(d, {
+    content: "消す候補：" + ids.map((id) => vending.products[id].name).join("、") +
+      "\nまだ消してないよ。他のカテゴリも追加できるよ。",
+    components: [{ type: 1, components: [
+      { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-del-more" },
+      { type: 2, style: 4, label: "この商品を消す", custom_id: "vending-del-confirm" },
+      { type: 2, style: 2, label: "やめる", custom_id: "vending-del-cancel" },
+    ] }],
+  });
+}
+async function handleVendingDelConfirm(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingDeleteSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || !sel.ids.length) {
+    await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return;
+  }
+  vendingDeleteSelections.delete(userId);
+  const names = sel.ids.filter((id) => vending.products[id]).map((id) => vending.products[id].name);
+  for (const id of sel.ids) delete vending.products[id];
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "消したよ：" + names.join("、") });
+}
+async function handleVendingDelCancel(d) {
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  if (userId) vendingDeleteSelections.delete(userId);
+  await replyInteraction(d, { content: "削除をやめたよ。" });
 }
 
 const vendingPriceSelections = new Map();
@@ -2742,15 +2776,33 @@ async function handleVendingPriceCat(d) {
 async function handleVendingPriceSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  const ids = (d.data.values || []).filter((id) => vending.products[id]);
-  if (!userId || !ids.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  const picked = (d.data.values || []).filter((id) => vending.products[id]);
+  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  const prev = vendingPriceSelections.get(userId);
+  const ids = [...new Set([...(prev && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
   vendingPriceSelections.set(userId, { ids, expires: Date.now() + 10 * 60 * 1000 });
+  await replyInteraction(d, {
+    content: "価格を変える商品：" + ids.map((id) => vending.products[id].name + "（現在" + vending.products[id].price + "円）").join("、") +
+      "\n他のカテゴリも追加できるよ。",
+    components: [{ type: 1, components: [
+      { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-price-more" },
+      { type: 2, style: 1, label: "価格を入力", custom_id: "vending-price-input" },
+    ] }],
+  });
+}
+async function handleVendingPriceInput(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingPriceSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || !sel.ids.length) {
+    await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return;
+  }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
     data: { custom_id: "vending-price-modal", title: "価格変更",
       components: [{ type: 1, components: [{
         type: 4, custom_id: "price",
-        label: (ids.length + "個の商品の新しい価格（円）").slice(0, 45),
+        label: (sel.ids.length + "個の商品の新しい価格（円）").slice(0, 45),
         style: 1, required: true, max_length: 10, placeholder: "例：150",
       }] }] },
   });
@@ -2760,11 +2812,13 @@ async function handleVendingPriceModal(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingPriceSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return; }
-  vendingPriceSelections.delete(userId);
   let price = null;
   for (const row of (d.data.components || []))
     for (const c of (row.components || [])) if (c.custom_id === "price") price = Math.floor(Number(c.value));
-  if (!Number.isFinite(price) || price < 0) { await replyInteraction(d, { content: "価格は数字で入れてね。" }); return; }
+  if (!Number.isFinite(price) || price < 0 || price > 100000) {
+    await replyInteraction(d, { content: "価格は0〜100000の数字で入れてね。選択は残してあるよ。" }); return;
+  }
+  vendingPriceSelections.delete(userId);
   const names = [];
   for (const id of sel.ids) {
     if (!vending.products[id]) continue;
@@ -2778,16 +2832,16 @@ async function handleVendingPriceModal(d) {
 
 async function handleVendingAddOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品追加は運営だけができるよ。" }); return; }
-  const field = (id, label, ph) => ({ type: 1, components: [{
-    type: 4, custom_id: id, label, style: 1, required: true, max_length: 200, placeholder: ph }] });
+  const field = (id, label, ph, max) => ({ type: 1, components: [{
+    type: 4, custom_id: id, label, style: 1, required: true, max_length: max || 200, placeholder: ph }] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
     data: { custom_id: "vending-add-modal", title: "商品追加",
       components: [
-        field("name", "商品名", "例：〇〇 1.0.0"),
-        field("price", "価格（円）", "例：100"),
-        field("category", "カテゴリ（サービス/アプリ/ゲーム/SNS/その他）", "例：アプリ"),
-        field("delivery", "お渡し文面", "入金確認後に渡す文面"),
+        field("name", "商品名", "例：〇〇 1.0.0", 50),
+        field("price", "価格（円）", "例：100", 10),
+        field("category", "カテゴリ（サービス/アプリ/ゲーム/SNS/その他）", "例：アプリ", 20),
+        field("delivery", "お渡し文面", "入金確認後に渡す文面", 1500),
       ] },
   });
 }
@@ -2797,13 +2851,19 @@ async function handleVendingAddModal(d) {
   for (const row of (d.data.components || []))
     for (const c of (row.components || [])) f[c.custom_id] = String(c.value || "").trim();
   const price = Math.floor(Number(f.price));
-  if (!f.name || !Number.isFinite(price) || price < 0) {
-    await replyInteraction(d, { content: "商品名と価格（数字）を入れてね。" }); return;
+  if (!f.name || !Number.isFinite(price) || price < 0 || price > 100000) {
+    await replyInteraction(d, { content: "商品名と価格（0〜100000の数字）を入れてね。" }); return;
   }
   const cats = ["サービス", "アプリ", "ゲーム", "SNS", "その他"];
+  if (!cats.includes(f.category)) {
+    await replyInteraction(d, { content: "カテゴリは「サービス / アプリ / ゲーム / SNS / その他」のどれかをそのまま入れてね。" }); return;
+  }
   let id = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   if (!id || (vending.products[id] && vending.products[id].name !== f.name))
     id = "item-" + Buffer.from(f.name).toString("hex").slice(0, 24);
+  if (vending.products[id]) {
+    await replyInteraction(d, { content: "「" + f.name + "」はもうあるよ。上書きしないように止めたから、価格変更はパネルの「価格変更」、消す時は「商品削除」を使ってね。" }); return;
+  }
   vending.products[id] = { id, name: f.name, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || "ご購入ありがとうございます。運営が案内します。", roleId: null };
@@ -2878,7 +2938,8 @@ async function handleVendingSelect(d) {
   const picked = (d.data.values || []).filter((id) => vending.products[id]);
   if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
   const prev = vendingSelections.get(userId);
-  const productIds = [...new Set([...(prev && prev.expires > Date.now() ? prev.productIds : []), ...picked])];
+  const productIds = [...new Set([...(prev && prev.expires > Date.now()
+    ? prev.productIds.filter((id) => vending.products[id]) : []), ...picked])];
   vendingSelections.set(userId, { productIds, expires: Date.now() + 10 * 60 * 1000 });
   const total = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
@@ -2899,24 +2960,75 @@ async function handleVendingCheckout(d) {
   if (!sel || sel.expires < Date.now() || !sel.productIds.length) {
     await replyInteraction(d, { content: "カートが空だよ。もう一度「購入」から選んでね。" }); return;
   }
-  const productIds = sel.productIds;
+  const productIds = sel.productIds.filter((id) => vending.products[id]);
+  if (!productIds.length) {
+    vendingSelections.delete(userId);
+    await replyInteraction(d, { content: "カートの商品がなくなったよ。もう一度「購入」から選んでね。" }); return;
+  }
+  sel.productIds = productIds;
   const qtyFields = productIds.slice(0, 4).map((id, i) => ({ type: 1, components: [{
     type: 4, custom_id: "qty_" + i,
     label: (vending.products[id].name + "（" + vending.products[id].price + "円）の個数").slice(0, 45),
-    style: 1, required: true, value: "1", max_length: 2,
+    style: 1, required: true, value: String((sel.quantities && sel.quantities[i]) || 1), max_length: 2,
   }] }));
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
+    data: { custom_id: "vending-qty-modal", title: "個数の確認", components: qtyFields },
+  });
+}
+async function handleVendingQtyModal(d) {
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || !sel.productIds.length) {
+    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
+  }
+  const fields = {};
+  for (const row of (d.data.components || []))
+    for (const c of (row.components || [])) fields[c.custom_id] = c.value;
+  const quantities = [];
+  for (let i = 0; i < sel.productIds.length; i++) {
+    const p = vending.products[sel.productIds[i]];
+    if (!p) { await replyInteraction(d, { content: "カートの商品がなくなったよ。もう一度「購入」から選び直してね。" }); return; }
+    if (i >= 4) { quantities.push(1); continue; }
+    const raw = String(fields["qty_" + i] || "").trim();
+    if (!/^\d{1,2}$/.test(raw) || Number(raw) < 1) {
+      await replyInteraction(d, { content: "「" + p.name + "」の個数は1〜99の数字で入れてね。カートは残してあるよ。" }); return;
+    }
+    quantities.push(Number(raw));
+  }
+  sel.quantities = quantities;
+  sel.unitPrices = sel.productIds.map((id) => vending.products[id].price);
+  sel.expires = Date.now() + 10 * 60 * 1000;
+  const total = sel.productIds.reduce((sum, id, i) => sum + sel.unitPrices[i] * quantities[i], 0);
+  await replyInteraction(d, {
+    content: "注文内容を確認してください。\n\n" +
+      sel.productIds.map((id, i) => "- **" + vending.products[id].name + "** ×" + quantities[i] +
+        "：" + (sel.unitPrices[i] * quantities[i]) + "円（単価" + sel.unitPrices[i] + "円）").join("\n") +
+      "\n\n**合計：" + total + "円**" +
+      (sel.productIds.length > 4 ? "\n（5個目以降の商品は1個ずつです）" : "") +
+      "\nこの合計金額をPayPayで送金して、送金リンクを貼ってください。",
+    components: [{ type: 1, components: [
+      { type: 2, style: 1, label: "PayPayリンクを貼る", custom_id: "vending-pay-open" },
+      { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
+    ] }],
+  });
+}
+async function handleVendingPayOpen(d) {
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || !sel.quantities || !sel.unitPrices) {
+    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
+  }
+  const total = sel.productIds.reduce((sum, id, i) => sum + sel.unitPrices[i] * sel.quantities[i], 0);
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 9,
     data: { custom_id: "vending-pay-modal", title: "お支払い",
-      components: [ ...qtyFields,
-        { type: 1, components: [{
-          type: 4, custom_id: "paypay_link",
-          label: ("PayPay送金リンク（1個ずつ合計 " +
-            productIds.reduce((sum, id) => sum + vending.products[id].price, 0) + "円）").slice(0, 45),
-          style: 1, required: true, max_length: 500,
-          placeholder: "個数を変えたら合計も変わります。https://pay.paypay.ne.jp/...",
-        }] },
-      ] },
+      components: [{ type: 1, components: [{
+        type: 4, custom_id: "paypay_link",
+        label: ("PayPay送金リンク（合計 " + total + "円）").slice(0, 45),
+        style: 1, required: true, max_length: 500,
+        placeholder: "https://pay.paypay.ne.jp/...",
+      }] }] },
   });
 }
 async function handleVendingPayModal(d) {
@@ -2926,7 +3038,6 @@ async function handleVendingPayModal(d) {
     await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" });
     return;
   }
-  vendingSelections.delete(userId);
   const fields = {};
   for (const row of (d.data.components || [])) {
     for (const c of (row.components || [])) fields[c.custom_id] = c.value;
@@ -2951,16 +3062,21 @@ async function handleVendingPayModal(d) {
     await replyInteraction(d, { content: "入金待ちの注文がすでに <#" + openOrder.channelId + "> にあるよ。先にそちらを完了かキャンセルしてね。" });
     return;
   }
-  const quantities = sel.productIds.map((id, i) => {
-    const q = Math.floor(Number(fields["qty_" + i]));
-    return Number.isFinite(q) && q >= 1 && q <= 99 ? q : 1;
-  });
-  const items = sel.productIds.map((id) => vending.products[id]).filter(Boolean);
-  if (!items.length || items.some((p, i) => vendingAvailable(p) < quantities[i])) {
+  const quantities = sel.productIds.map((id, i) => (sel.quantities && sel.quantities[i]) || 1);
+  const entries = sel.productIds.map((id, i) => ({
+    p: vending.products[id], qty: quantities[i],
+    price: sel.unitPrices && sel.unitPrices[i] != null ? sel.unitPrices[i] : (vending.products[id] || {}).price,
+  }));
+  if (!entries.length || entries.some((e) => !e.p)) {
+    await replyInteraction(d, { content: "カートの商品がなくなったよ。もう一度「購入」から選び直してね。" });
+    return;
+  }
+  if (entries.some((e) => vendingAvailable(e.p) < e.qty)) {
     await replyInteraction(d, { content: "売り切れた商品が含まれているよ。もう一度選び直してね。" });
     return;
   }
-  const total = items.reduce((sum, p, i) => sum + p.price * quantities[i], 0);
+  const items = entries.map((e) => e.p);
+  const total = entries.reduce((sum, e) => sum + e.price * e.qty, 0);
   vending.seq += 1;
   const orderId = String(vending.seq);
   const ch = await api("POST", "/guilds/" + d.guild_id + "/channels", {
@@ -2976,29 +3092,44 @@ async function handleVendingPayModal(d) {
   });
   vending.orders[orderId] = {
     id: orderId, guildId: d.guild_id, channelId: ch.id, userId,
-    productIds: items.map((p) => p.id),
-    productName: items.map((p, i) => p.name + "×" + quantities[i]).join("、"),
-    quantities,
+    productIds: entries.map((e) => e.p.id),
+    productName: entries.map((e) => e.p.name + "×" + e.qty).join("、"),
+    quantities: entries.map((e) => e.qty),
     price: total, paypayLink, status: "waiting", createdAt: Date.now(),
-    itemSnapshots: items.map((p, i) => ({ id: p.id, name: p.name, price: p.price, qty: quantities[i], deliveryText: p.deliveryText, roleId: p.roleId })),
+    itemSnapshots: entries.map((e) => ({ id: e.p.id, name: e.p.name, price: e.price, qty: e.qty, deliveryText: e.p.deliveryText, roleId: e.p.roleId })),
   };
   saveVending();
-  await api("POST", "/channels/" + ch.id + "/messages", {
-    content: "<@" + userId + ">" + (vending.config.notifyUserId ? " <@" + vending.config.notifyUserId + ">" : "") + " ご注文ありがとうございます。\n\n" +
-      items.map((p, i) => "- **" + p.name + "** ×" + quantities[i] + "：" + (p.price * quantities[i]) + "円（単価" + p.price + "円）").join("\n") +
-      "\n\n**合計**：" + total + "円\n**注文番号**：" + orderId + "\n" +
-      "**PayPayリンク**：" + paypayLink + "\n\n" +
-      "運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。",
-    components: [{ type: 1, components: [
-      { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
-      { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
-      { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
-    ] }],
-  });
+  vendingSelections.delete(userId);
+  const itemLines = entries.map((e) => "- **" + e.p.name + "** ×" + e.qty + "：" + (e.price * e.qty) + "円（単価" + e.price + "円）");
+  const orderHead = "<@" + userId + ">" + (vending.config.notifyUserId ? " <@" + vending.config.notifyUserId + ">" : "") + " ご注文ありがとうございます。\n\n";
+  const orderTail = "\n\n**合計**：" + total + "円\n**注文番号**：" + orderId + "\n" +
+    "**PayPayリンク**：" + paypayLink + "\n\n" +
+    "運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
+  const orderButtons = [{ type: 1, components: [
+    { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
+    { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
+    { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
+  ] }];
+  const fullOrderText = orderHead + itemLines.join("\n") + orderTail;
+  if (fullOrderText.length <= 1900) {
+    await api("POST", "/channels/" + ch.id + "/messages", { content: fullOrderText, components: orderButtons });
+  } else {
+    await api("POST", "/channels/" + ch.id + "/messages", { content: orderHead + orderTail.trim(), components: orderButtons });
+    let chunk = "";
+    for (const line of itemLines) {
+      if (chunk && (chunk + "\n" + line).length > 1900) {
+        await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
+        chunk = line;
+      } else {
+        chunk = chunk ? chunk + "\n" + line : line;
+      }
+    }
+    if (chunk) await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
+  }
   if (vending.config.logChannelId) {
     try {
       await api("POST", "/channels/" + vending.config.logChannelId + "/messages", {
-        content: "🛒 新規注文" + orderId + "：" + items.map((p) => p.name).join("、") +
+        content: "🛒 新規注文" + orderId + "：" + entries.map((e) => e.p.name + "×" + e.qty).join("、") +
           " / 合計" + total + "円 / <@" + userId + "> / <#" + ch.id + ">" +
           (vending.config.notifyUserId ? " <@" + vending.config.notifyUserId + ">" : ""),
       });
@@ -3212,7 +3343,12 @@ function connect() {
             await api("PATCH", "/channels/" + d.channel_id + "/messages/" + d.message.id, {
               content: "", embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
             });
-            await replyInteraction(d, { content: "パネルを更新したよ。" });
+            if (vending.config) {
+              vending.config.panelChannelId = d.channel_id;
+              vending.config.panelMessageId = d.message.id;
+              saveVending();
+            }
+            await replyInteraction(d, { content: "パネルを更新したよ。このパネルが自動更新先になるよ。" });
           }
         } catch (e) { console.error("パネル更新に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
@@ -3225,12 +3361,22 @@ function connect() {
         try { await handleVendingDelCat(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-select") {
         try { await handleVendingDelSelect(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-more") {
+        try { await handleVendingDelOpen(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-confirm") {
+        try { await handleVendingDelConfirm(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-cancel") {
+        try { await handleVendingDelCancel(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-price-open") {
         try { await handleVendingPriceOpen(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-price-cat") {
         try { await handleVendingPriceCat(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-price-select") {
         try { await handleVendingPriceSelect(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-price-more") {
+        try { await handleVendingPriceOpen(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-price-input") {
+        try { await handleVendingPriceInput(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-price-modal") {
         try { await handleVendingPriceModal(d); } catch (e) { console.error("価格変更に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-add-open") {
@@ -3241,6 +3387,10 @@ function connect() {
         try { await handleVendingOpen(d); } catch (e) { console.error("追加選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-checkout") {
         try { await handleVendingCheckout(d); } catch (e) { console.error("購入手続きに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "vending-qty-modal") {
+        try { await handleVendingQtyModal(d); } catch (e) { console.error("個数確認に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-pay-open") {
+        try { await handleVendingPayOpen(d); } catch (e) { console.error("購入手続きに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cart-clear") {
         const uid = d.member && d.member.user ? d.member.user.id : null;
         if (uid) vendingSelections.delete(uid);
