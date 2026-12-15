@@ -744,9 +744,13 @@ async function handleSortChannels(d) {
     const children = channels.filter((c) => c.parent_id === catId && c.type !== 4)
       .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
     if (!children.length) { results.push(cat.name + "：チャンネルなし"); continue; }
-    await api("PATCH", "/guilds/" + d.guild_id + "/channels",
-      children.map((c, i) => ({ id: c.id, position: i })));
-    results.push(cat.name + "：" + children.length + "個を並べ替えた");
+    try {
+      await api("PATCH", "/guilds/" + d.guild_id + "/channels",
+        children.map((c, i) => ({ id: c.id, position: i })));
+      results.push(cat.name + "：" + children.length + "個を並べ替えた");
+    } catch (e) {
+      results.push(cat.name + "：失敗（" + e.message + "）");
+    }
   }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
     { content: results.join("\n") });
@@ -2915,7 +2919,10 @@ async function handleVendingPermexSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const cat = userId ? vendingPermexCat.get(userId) : null;
   if (!vending.config) vending.config = {};
-  const prev = new Set(vending.config.permanentExcludedIds || []);
+  const prev = new Set(vending.config.permanentExcludedIds ||
+    Object.values(vending.products)
+      .filter((x) => x.name.includes("脱獄プロンプト") || x.name.includes("IPA作成"))
+      .map((x) => x.id));
   for (const x of Object.values(vending.products))
     if ((x.category || "その他") === cat) prev.delete(x.id);
   for (const id of (d.data.values || [])) prev.add(id);
