@@ -2546,6 +2546,7 @@ function vendingPanelComponents() {
   return [{ type: 1, components: [
     { type: 2, style: 1, label: "購入", custom_id: "vending-open", disabled: !items.length },
     { type: 2, style: 2, label: "更新（運営のみ）", custom_id: "vending-panel-update" },
+    { type: 2, style: 4, label: "商品削除（運営のみ）", custom_id: "vending-del-open" },
   ] }];
 }
 async function handleVendingSetup(d) {
@@ -2643,6 +2644,44 @@ async function handleVendingPrice(d) {
   p.price = Math.floor(Number(opts.price));
   saveVending();
   await replyInteraction(d, { content: p.name + " の価格を " + old + "円 → " + p.price + "円 に変えたよ。/vending-panel でパネルを出し直してね。" });
+}
+
+async function handleVendingDelOpen(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
+  const items = Object.values(vending.products);
+  const cats = [...new Set(items.map((x) => x.category || "その他"))];
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: "消す商品のカテゴリを選んでね。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "vending-del-cat", placeholder: "カテゴリを選択",
+        options: cats.slice(0, 25).map((c) => ({ label: c, value: c })),
+      }] }] },
+  });
+}
+async function handleVendingDelCat(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
+  const cat = (d.data.values || [])[0];
+  const items = Object.values(vending.products)
+    .filter((x) => (x.category || "その他") === cat).slice(0, 25);
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+    type: 4,
+    data: { flags: 64, content: cat + "：消す商品を選んでね。複数選択できるよ。",
+      components: [{ type: 1, components: [{
+        type: 3, custom_id: "vending-del-select", placeholder: "消す商品を選択",
+        min_values: 1, max_values: items.length,
+        options: items.map((x) => ({ label: x.name.slice(0, 100), value: x.id,
+          description: x.price + "円" })),
+      }] }] },
+  });
+}
+async function handleVendingDelSelect(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
+  const ids = (d.data.values || []).filter((id) => vending.products[id]);
+  const names = ids.map((id) => vending.products[id].name);
+  for (const id of ids) delete vending.products[id];
+  saveVending();
+  await replyInteraction(d, { content: "消したよ：" + names.join("、") + "\nパネルの「更新」ボタンを押してね。" });
 }
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
@@ -3052,6 +3091,12 @@ function connect() {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cat") {
         try { await handleVendingCat(d); } catch (e) { console.error("カテゴリ選択に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-open") {
+        try { await handleVendingDelOpen(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-cat") {
+        try { await handleVendingDelCat(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-select") {
+        try { await handleVendingDelSelect(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-more") {
         try { await handleVendingOpen(d); } catch (e) { console.error("追加選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-checkout") {
