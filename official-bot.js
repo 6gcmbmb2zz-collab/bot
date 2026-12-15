@@ -2554,7 +2554,7 @@ async function handleVendingAdd(d) {
   const name = String(opts.name || "").trim();
   const id = name.toLowerCase().replace(/\s+/g, "-").slice(0, 40);
   vending.products[id] = {
-    id, name,
+    id, name, category: (vending.products[id] && vending.products[id].category) || "その他",
     price: Math.floor(Number(opts.price)),
     stock: Math.floor(Number(opts.stock)),
     deliveryText: String(opts.delivery_text || "").trim(),
@@ -2602,11 +2602,17 @@ async function handleVendingSeed(d) {
   let added = 0;
   for (const [category, items] of VENDING_SEED) {
     for (const [name, price] of items) {
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || name;
-      if (!vending.products[id]) added++;
-      vending.products[id] = { id, name, price, stock: -1, category,
-        deliveryText: "ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。",
-        roleId: vending.products[id] ? vending.products[id].roleId : null };
+      let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+      if (!id || (vending.products[id] && vending.products[id].name !== name)) {
+        id = "seed-" + Buffer.from(name).toString("hex").slice(0, 24);
+      }
+      const prev = vending.products[id];
+      if (!prev) added++;
+      vending.products[id] = prev
+        ? { ...prev, category }
+        : { id, name, price, stock: -1, category,
+            deliveryText: "ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。",
+            roleId: null };
     }
   }
   saveVending();
@@ -2679,7 +2685,13 @@ async function handleVendingCat(d) {
       }] }] },
   });
 }
-const vendingSelections = new Map(); // userId -> { productIds, expires }
+const vendingSelections = new Map();
+let vendingLock = Promise.resolve();
+function withVendingLock(fn) {
+  const run = vendingLock.then(fn, fn);
+  vendingLock = run.then(() => {}, () => {});
+  return run;
+} // userId -> { productIds, expires }
 async function handleVendingSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const productIds = (d.data.values || []).filter((id) => vending.products[id]);
@@ -2726,8 +2738,10 @@ async function handleVendingPayModal(d) {
   }
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
   const TEST_PAYPAY_LINK = "https://pay.paypay.ne.jp/Sz3C4XzBueZMxJuk"; // テスト用：何回でも使える
+  const normLink = (u) => u.toLowerCase().replace(/\/$/, "").split(/[?#]/)[0]
+    .replace("qr.paypay.ne.jp", "pay.paypay.ne.jp");
   const dupLink = paypayLink === TEST_PAYPAY_LINK ? null : Object.values(vending.orders).find((o) =>
-    o.paypayLink === paypayLink && (o.status === "waiting" || o.status === "paid"));
+    o.paypayLink && normLink(o.paypayLink) === normLink(paypayLink));
   if (dupLink) {
     await replyInteraction(d, { content: "そのPayPayリンクはすでに注文" + dupLink.id + "で使われているよ。新しい送金リンクを貼ってね。" });
     return;
@@ -2993,21 +3007,23 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-select") {
         try { await handleVendingSelect(d); } catch (e) { console.error("商品選択に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-pay-modal") {
-        try { await handleVendingPayModal(d); } catch (e) {
+        try { await withVendingLock(() => handleVendingPayModal(d)); } catch (e) {
           console.error("支払いフォームに失敗:", e.message);
           try { await replyInteraction(d, { content: "注文チャンネルを作れなかったよ。運営にこの文を見せてね： " + e.message }); } catch (_) {}
         }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
-        try { await handleVendingConfirm(d); } catch (e) { console.error("入金確認に失敗:", e.message); }
+        try { await withVendingLock(() => handleVendingConfirm(d)); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-cancel:")) {
-        try { await handleVendingCancel(d); } catch (e) { console.error("注文キャンセルに失敗:", e.message); }
+        try { await withVendingLock(() => handleVendingCancel(d)); } catch (e) { console.error("注文キャンセルに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ticket-delete") {
         try {
           if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
-          else {
+          else if (!Object.values(vending.orders).some((o) => o.channelId === d.channel_id)) {
+            await replyInteraction(d, { content: "注文チャンネル以外は消せないよ。" });
+          } else {
             await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
               type: 4,
-              data: { flags: 64, content: "このチャンネルを消す？ 元に戻せないよ。",
+              data: { flags: 64, content: "この注文チャンネルを消す？ 元に戻せないよ。",
                 components: [{ type: 1, components: [
                   { type: 2, style: 4, label: "消す", custom_id: "ticket-delete-confirm" },
                 ] }] },
@@ -3017,10 +3033,12 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "ticket-delete-ask") {
         try {
           if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
-          else {
+          else if (!Object.values(vending.orders).some((o) => o.channelId === d.channel_id)) {
+            await replyInteraction(d, { content: "注文チャンネル以外は消せないよ。" });
+          } else {
             await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
               type: 4,
-              data: { flags: 64, content: "このチャンネルを消す？ 元に戻せないよ。",
+              data: { flags: 64, content: "この注文チャンネルを消す？ 元に戻せないよ。",
                 components: [{ type: 1, components: [
                   { type: 2, style: 4, label: "消す", custom_id: "ticket-delete-confirm" },
                 ] }] },
