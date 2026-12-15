@@ -2667,6 +2667,9 @@ function vendingPanelComponents() {
       { type: 2, style: 4, label: "商品削除", custom_id: "vending-del-open" },
       { type: 2, style: 2, label: "永久更新対象", custom_id: "vending-permex-open" },
     ] },
+    { type: 1, components: [
+      { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
+    ] },
   ];
 }
 async function vendingRefreshPanel() {
@@ -3645,6 +3648,8 @@ function connect() {
         try { await handleVendingAddOpen(d); } catch (e) { console.error("商品追加に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-add-modal") {
         try { await handleVendingAddModal(d); } catch (e) { console.error("商品追加に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-list") {
+        try { await handleVendingPermanentExcluded(d); } catch (e) { console.error("永久更新対象外一覧に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-open") {
         try { await handleVendingPermexOpen(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-cat") {
