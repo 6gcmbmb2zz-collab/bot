@@ -765,9 +765,18 @@ async function handleSortChannels(d) {
 const deleteChannelsSelections = new Map();
 async function handleDeleteChannelsForm(d, page) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  // スラッシュコマンドから開いた時は前回の選択をリセット（ページ送り・カテゴリ変更では保持）
+  if (page === undefined) {
+    const uid = d.member && d.member.user ? d.member.user.id : null;
+    if (uid) deleteChannelsSelections.delete(uid);
+  }
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const cats = channels.filter((c) => c.type === 4)
     .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
+  // カテゴリに入っていないチャンネルも選べるようにする
+  if (channels.some((c) => c.type !== 4 && !c.parent_id)) {
+    cats.unshift({ id: "__none__", name: "（カテゴリなし）", type: 4 });
+  }
   const pages = Math.max(1, Math.ceil(cats.length / 25));
   page = Math.min(Math.max(page || 0, 0), pages - 1);
   const components = [{ type: 1, components: [{
@@ -788,14 +797,14 @@ async function handleDeleteChannelsCat(d, catId, page) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   catId = catId || (d.data.values || [])[0];
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-  const items = channels.filter((c) => c.parent_id === catId && c.type !== 4)
+  const items = channels.filter((c) => c.type !== 4 && (catId === "__none__" ? !c.parent_id : c.parent_id === catId))
     .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
   if (!items.length) { await replyInteraction(d, { content: "そのカテゴリにチャンネルがないよ。" }); return; }
   const pages = Math.max(1, Math.ceil(items.length / 25));
   page = Math.min(Math.max(page || 0, 0), pages - 1);
   const slice = items.slice(page * 25, page * 25 + 25);
   const components = [{ type: 1, components: [{
-    type: 3, custom_id: "delete-channels-select", placeholder: "消すチャンネルを選択",
+    type: 3, custom_id: "delete-channels-select:" + catId, placeholder: "消すチャンネルを選択",
     min_values: 1, max_values: slice.length,
     options: slice.map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
   }] }];
@@ -806,20 +815,35 @@ async function handleDeleteChannelsCat(d, catId, page) {
   ] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）", components },
+    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）" + (() => { const uid = d.member && d.member.user ? d.member.user.id : null; const cur = uid ? deleteChannelsSelections.get(uid) : null; return cur && cur.length ? "\n選択中: " + cur.length + "個（ページやカテゴリを変えても保持されるよ）" : ""; })(), components },
   });
 }
 async function handleDeleteChannelsSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  const ids = d.data.values || [];
+  const catId = String(d.data.custom_id || "").split(":")[1] || "";
+  // ページ・カテゴリをまたいで選択をためられるようにする
+  const prev = (userId && deleteChannelsSelections.get(userId)) || [];
+  const ids = [...new Set([...prev, ...(d.data.values || [])])];
   if (userId) deleteChannelsSelections.set(userId, ids);
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-  const names = ids.map((id) => { const c = channels.find((x) => x.id === id); return c ? c.name : id; });
+  const names = ids.map((id) => {
+    const c = channels.find((x) => x.id === id);
+    if (!c) return id;
+    const parent = c.parent_id ? channels.find((x) => x.id === c.parent_id) : null;
+    return c.name + (parent ? "（" + parent.name + "）" : "（カテゴリなし）");
+  });
+  let list = "";
+  for (const n of names) {
+    if (list.length + n.length + 3 > 1500) { list += "\n…ほか" + (names.length - list.split("\n").length) + "個"; break; }
+    list += (list ? "\n" : "") + "・" + n;
+  }
   await replyInteraction(d, {
-    content: "この" + ids.length + "個を消すよ。元に戻せないよ。\n" + names.map((n) => "・" + n).join("\n"),
+    content: "この" + ids.length + "個を消すよ。元に戻せないよ。\n" + list,
     components: [{ type: 1, components: [
       { type: 2, style: 4, label: "消す", custom_id: "delete-channels-confirm" },
+      { type: 2, style: 1, label: "続けて選ぶ", custom_id: "delete-channels-more:" + catId },
+      { type: 2, style: 2, label: "カテゴリを変える", custom_id: "delete-channels-cats" },
       { type: 2, style: 2, label: "やめる", custom_id: "delete-channels-cancel" },
     ] }],
   });
@@ -3480,11 +3504,17 @@ function connect() {
         try { await handleDeleteChannelsCat(d, parts[1], Number(parts[2])); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-cat") {
         try { await handleDeleteChannelsCat(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-select") {
+      } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("delete-channels-select")) {
         try { await handleDeleteChannelsSelect(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-confirm") {
         try { await handleDeleteChannelsConfirm(d); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("delete-channels-more:")) {
+        try { await handleDeleteChannelsCat(d, d.data.custom_id.split(":")[1], 0); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-cats") {
+        try { await handleDeleteChannelsForm(d, 0); } catch (e) { console.error("delete-channelsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "delete-channels-cancel") {
+        const uid = d.member && d.member.user ? d.member.user.id : null;
+        if (uid) deleteChannelsSelections.delete(uid);
         try { await replyInteraction(d, { content: "やめたよ。" }); } catch (e) {}
       } else if (d.type === 2 && d.data && d.data.name === "list-channels") {
         try { await handleListChannels(d); } catch (e) { console.error("list-channelsに失敗:", e.message); }
