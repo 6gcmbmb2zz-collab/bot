@@ -2644,7 +2644,8 @@ async function handleVendingPayModal(d) {
     return;
   }
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
-  const dupLink = Object.values(vending.orders).find((o) =>
+  const TEST_PAYPAY_LINK = "https://pay.paypay.ne.jp/Sz3C4XzBueZMxJuk"; // テスト用：何回でも使える
+  const dupLink = paypayLink === TEST_PAYPAY_LINK ? null : Object.values(vending.orders).find((o) =>
     o.paypayLink === paypayLink && (o.status === "waiting" || o.status === "paid"));
   if (dupLink) {
     await replyInteraction(d, { content: "そのPayPayリンクはすでに注文" + dupLink.id + "で使われているよ。新しい送金リンクを貼ってね。" });
