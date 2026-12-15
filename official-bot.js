@@ -208,7 +208,7 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8",
     options: [
-      { name: "category_id", description: "注文チャンネルを作るカテゴリID", type: 3, required: true },
+      { name: "category_id", description: "注文チャンネルを作るカテゴリID（省略で1581252779140325427）", type: 3, required: false },
       { name: "payment_text", description: "支払い案内（PayPay IDなど）", type: 3, required: true, max_length: 500 },
       { name: "log_channel_id", description: "売上ログ投稿先チャンネルID（省略可）", type: 3, required: false },
       { name: "notify_user_id", description: "注文が入ったらメンションする運営のユーザーID（省略可）", type: 3, required: false },
@@ -2517,7 +2517,7 @@ async function handleVendingSetup(d) {
   const opts = vendingOpts(d);
   vending.config = {
     guildId: d.guild_id,
-    categoryId: String(opts.category_id || "").trim(),
+    categoryId: String(opts.category_id || "1581252779140325427").trim(),
     paymentText: String(opts.payment_text || "").trim(),
     logChannelId: opts.log_channel_id ? String(opts.log_channel_id).trim() : null,
     notifyUserId: opts.notify_user_id ? String(opts.notify_user_id).trim() : null,
@@ -2663,6 +2663,8 @@ async function handleVendingPayModal(d) {
     permission_overwrites: [
       { id: d.guild_id, type: 0, deny: "1024" },
       { id: userId, type: 1, allow: "3072" },
+      ...(vending.config.notifyUserId && vending.config.notifyUserId !== userId
+        ? [{ id: vending.config.notifyUserId, type: 1, allow: "3072" }] : []),
     ],
   });
   vending.orders[orderId] = {
