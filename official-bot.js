@@ -734,6 +734,7 @@ async function handleCreateForum(d) {
 
 async function handleSortChannels(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   const categoryIds = ["1581248619426750495", "1581637365594857503", "1581637402974490719", "1581570613988818984"];
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const results = [];
@@ -747,7 +748,8 @@ async function handleSortChannels(d) {
       children.map((c, i) => ({ id: c.id, position: i, parent_id: catId, lock_permissions: false })));
     results.push(cat.name + "：" + children.length + "個を並べ替えた");
   }
-  await replyInteraction(d, { content: results.join("\n") });
+  await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
+    { content: results.join("\n") });
 }
 async function handleListChannels(d) {
   const opts = {};
