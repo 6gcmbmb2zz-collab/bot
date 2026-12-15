@@ -225,6 +225,7 @@ const COMMANDS = [
       { name: "stock", description: "在庫数（-1で無制限）", type: 4, required: true, min_value: -1, max_value: 9999 },
       { name: "delivery_text", description: "入金確認後に渡す文面（リンク・案内など）", type: 3, required: true, max_length: 1500 },
       { name: "role_id", description: "購入者に付けるロールID（省略可）", type: 3, required: false },
+      { name: "version", description: "バージョン（省略可）", type: 3, required: false, max_length: 30 },
       { name: "category", description: "カテゴリ（省略でその他）", type: 3, required: false,
         choices: ["サービス", "アプリ", "ゲーム", "SNS", "その他"].map((c) => ({ name: c, value: c })) },
     ],
@@ -2585,7 +2586,7 @@ async function handleVendingSetup(d) {
 async function handleVendingAdd(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
-  const name = String(opts.name || "").trim();
+  const name = String(opts.name || "").trim() + (opts.version ? " " + String(opts.version).trim() : "");
   const id = name.toLowerCase().replace(/\s+/g, "-").slice(0, 40);
   vending.products[id] = {
     id, name, category: opts.category || (vending.products[id] && vending.products[id].category) || "その他",
@@ -2832,13 +2833,14 @@ async function handleVendingPriceModal(d) {
 
 async function handleVendingAddOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品追加は運営だけができるよ。" }); return; }
-  const field = (id, label, ph, max) => ({ type: 1, components: [{
-    type: 4, custom_id: id, label, style: 1, required: true, max_length: max || 200, placeholder: ph }] });
+  const field = (id, label, ph, max, req) => ({ type: 1, components: [{
+    type: 4, custom_id: id, label, style: 1, required: req !== false, max_length: max || 200, placeholder: ph }] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
     data: { custom_id: "vending-add-modal", title: "商品追加",
       components: [
-        field("name", "商品名", "例：〇〇 1.0.0", 50),
+        field("name", "商品名", "例：〇〇", 50),
+        field("version", "バージョン（省略可）", "例：1.0.0", 30, false),
         field("price", "価格（円）", "例：100", 10),
         field("category", "カテゴリ（サービス/アプリ/ゲーム/SNS/その他）", "例：アプリ", 20),
         field("delivery", "お渡し文面", "入金確認後に渡す文面", 1500),
@@ -2864,7 +2866,7 @@ async function handleVendingAddModal(d) {
   if (vending.products[id]) {
     await replyInteraction(d, { content: "「" + f.name + "」はもうあるよ。上書きしないように止めたから、価格変更はパネルの「価格変更」、消す時は「商品削除」を使ってね。" }); return;
   }
-  vending.products[id] = { id, name: f.name, price, stock: -1,
+  vending.products[id] = { id, name: f.version ? f.name + " " + f.version : f.name, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || "ご購入ありがとうございます。運営が案内します。", roleId: null };
   saveVending();
