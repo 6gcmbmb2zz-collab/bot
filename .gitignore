@@ -1,1 +1,24 @@
+# トークン・認証情報（絶対にコミットしない）
+token*.txt
 aaaa-token.txt
+yay-login.txt
+*.p12
+*.mobileprovision
+
+# ログ
+*.log
+
+# 実行時の状態ファイル
+.discord-target
+.discord-target2
+.discord-call.pid
+.discord-call2.pid
+.yay-room
+giveaways.json
+board.json
+server-backup*.json
+
+# 依存・生成物
+node_modules/
+*.wav
+.DS_Store
