@@ -59,18 +59,6 @@ const COMMANDS = [
     options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }, { name: "only", description: "このチャンネル名だけ投稿（例: reynard）", type: 3, required: false }],
   },
   {
-    name: "product-template",
-    description: "商品チャンネル作成テンプレート（フォーム）を投稿する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-  },
-  {
-    name: "buyer-channel-form",
-    description: "購入者専用チャンネル＋対応ロールを作るフォームを投稿する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8", // Administrator
-  },
-  {
     name: "clone-category",
     description: "カテゴリの権限設定をそのままコピーして新しいカテゴリを作る（管理者のみ・確認ボタン付き）",
     type: 1,
