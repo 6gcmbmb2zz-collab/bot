@@ -2691,6 +2691,7 @@ async function handleVendingPayModal(d) {
     components: [{ type: 1, components: [
       { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
       { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
+      { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-confirm" },
     ] }],
   });
   if (vending.config.logChannelId) {
