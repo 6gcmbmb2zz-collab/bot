@@ -28,26 +28,10 @@ const COMMANDS = [
     ],
   },
   {
-    name: "delete-channels",
-    description: "名前を指定してチャンネルを消す（管理者のみ・確認ボタン付き）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [
-      { name: "names", description: "消すチャンネル名（カンマ区切り）", type: 3, required: true },
-    ],
-  },
-  {
     name: "delete-all-emojis",
     description: "このサーバーのカスタム絵文字を全部消す（管理者のみ・確認ボタン付き）",
     type: 1,
     default_member_permissions: "8",
-  },
-  {
-    name: "list-channels",
-    description: "カテゴリ内のチャンネルIDを全部書き出す（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [{ name: "category_id", description: "カテゴリID", type: 3, required: true }],
   },
   {
     name: "sort-channels",
@@ -74,27 +58,6 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
-    name: "setup-verify",
-    description: "認証ロールと認証チャンネルを作り、未認証は他チャンネルを見えなくする（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-  },
-  {
-    name: "verify-panel",
-    description: "このチャンネルに認証ボタンのパネルを投稿する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-  },
-  {
-    name: "setup-talk",
-    description: "認証済みが発言できるチャンネルを指定2つだけにし、スレ立てを全禁止にする（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [
-      { name: "dry_run", description: "trueなら変更せず対象だけ表示", type: 5, required: false },
-    ],
-  },
-  {
     name: "add-product-channels",
     description: "指定カテゴリに商品チャンネルを1つずつ作る（管理者のみ）",
     type: 1,
@@ -115,38 +78,14 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
-    name: "setup-shop",
-    description: "ショップ鯖のカテゴリとチャンネルを一括作成（管理者のみ・既存はスキップ）",
-    type: 1,
-    default_member_permissions: "8", // Administrator
-  },
-  {
     name: "setup-buyer-channels",
     description: "IPAごとの購入者専用チャンネルと対応ロールを一括作成（管理者のみ・確認ボタン付き）",
     type: 1,
     default_member_permissions: "8", // Administrator
   },
   {
-    name: "fix-buyer-permissions",
-    description: "購入者専用カテゴリと各チャンネルの閲覧権限を付け直す（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8", // Administrator
-  },
-  {
     name: "buyer-channel-form",
     description: "購入者専用チャンネル＋対応ロールを作るフォームを投稿する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8", // Administrator
-  },
-  {
-    name: "setup-staff-role",
-    description: "スタッフ用ロールを作り、運営・チケット等の非公開エリアを見えるようにする（管理者のみ・確認ボタン付き）",
-    type: 1,
-    default_member_permissions: "8", // Administrator
-  },
-  {
-    name: "scan-permissions",
-    description: "サーバー全体の権限設定をスキャンして問題を一覧表示する（管理者のみ・読み取り専用）",
     type: 1,
     default_member_permissions: "8", // Administrator
   },
