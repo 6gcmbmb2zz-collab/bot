@@ -3341,10 +3341,10 @@ async function handleVendingPayModal(d) {
     { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
     { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
   ] }, { type: 1, components: [
-    { type: 2, style: 2, label: "ガイド01", custom_id: "guide-file:01_SideInstaller.html" },
-    { type: 2, style: 2, label: "ガイド02", custom_id: "guide-file:02_LiveContainer.html" },
-    { type: 2, style: 2, label: "ガイド03", custom_id: "guide-file:03_iLoader.html" },
-    { type: 2, style: 2, label: "ガイド04", custom_id: "guide-file:04_VPN.html" },
+    { type: 2, style: 2, label: "導入①", custom_id: "guide-file:01_SideInstaller.html" },
+    { type: 2, style: 2, label: "導入②", custom_id: "guide-file:02_LiveContainer.html" },
+    { type: 2, style: 2, label: "PC", custom_id: "guide-file:03_iLoader.html" },
+    { type: 2, style: 2, label: "VPN", custom_id: "guide-file:04_VPN.html" },
   ] }];
   const fullOrderText = orderHead + itemLines.join("\n") + orderTail;
   if (fullOrderText.length <= 1900) {
