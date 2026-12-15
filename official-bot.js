@@ -775,6 +775,11 @@ async function handleSortTicketChannels(d) {
   try {
     const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
     const items = channels.filter((c) => c.parent_id === "1581252779140325427" && c.type !== 4);
+    if (!items.length) {
+      await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
+        { content: "そのカテゴリにチャンネルがないよ。" });
+      return;
+    }
     const key = (name) => { const i = name.lastIndexOf("-"); return i >= 0 ? name.slice(i + 1) : name; };
     const sorted = [...items].sort((a, b) =>
       key(a.name).localeCompare(key(b.name), "ja", { numeric: true, sensitivity: "base" }) ||
