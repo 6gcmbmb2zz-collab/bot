@@ -3388,7 +3388,7 @@ async function handleVendingPayModal(d) {
 }
 
 async function updateRanking() {
-  const top = Object.values(vending.orders).filter((o) => o.status !== "cancelled")
+  const top = Object.values(vending.orders).filter((o) => o.status !== "cancelled" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0))
     .sort((a,b) => (b.price||0)-(a.price||0)).slice(0,5);
   const embeds = [];
   for (let i=0;i<top.length;i++) {
@@ -3397,12 +3397,20 @@ async function updateRanking() {
     embeds.push({ title:(i+1)+"位　"+o.price+"円", description:name+"\n"+String(o.productName||"").slice(0,500), color:0x8F8CC3, thumbnail: avatar?{url:avatar}:undefined });
   }
   if (!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
-  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds};
+  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"}]}]};
   if (vending.config && vending.config.rankingMessageId) {
     try { await api("PATCH","/channels/1582491382780661850/messages/"+vending.config.rankingMessageId,body); return; } catch(e){}
   }
   const msg=await api("POST","/channels/1582491382780661850/messages",body);
   if (vending.config) { vending.config.rankingMessageId=msg.id; saveVending(); }
+}
+async function handleRankingReset(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  if (!vending.config) vending.config={};
+  vending.config.rankingResetAt=Date.now(); saveVending();
+  await deferInteraction(d);
+  await updateRanking();
+  await editDeferred(d, "ランキングを初期化したよ。");
 }
 async function handleGuideFile(d, fileName) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
@@ -3740,6 +3748,8 @@ function connect() {
           console.error("支払いフォームに失敗:", e.message);
           try { await replyInteraction(d, { content: "注文チャンネルを作れなかったよ。運営にこの文を見せてね： " + e.message }); } catch (_) {}
         }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-reset") {
+        try { await handleRankingReset(d); } catch (e) { console.error("ランキング初期化に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
