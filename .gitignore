@@ -22,3 +22,5 @@ server-backup*.json
 node_modules/
 *.wav
 .DS_Store
+
+vending.json
