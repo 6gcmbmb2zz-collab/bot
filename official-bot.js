@@ -3168,7 +3168,7 @@ async function vendingFinalConfirm(d, sel) {
         "：" + (sel.unitPrices[i] * sel.quantities[i]) + "円（単価" + sel.unitPrices[i] + "円）").join("\n") +
       (permLines.length ? "\n" + permLines.join("\n") : "") +
       "\n\n**合計：" + total + "円**" + (sel.payType === "lite" ? "（PayPayマネーライト＋20%）" : "（PayPayマネー）") +
-      "\n下のリンクから、合計金額を入金してください。\nhttps://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr\n入金できたら「支払い完了」を押してください。",
+      "\n下のリンクから、合計金額を入金してください。\nhttps://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr\n入金できたら「支払い完了」を押してください。\n金額は確認できるので、不正があった場合、BAN等の対応をします。",
     components: [{ type: 1, components: [
       { type: 2, style: 1, label: "支払い完了", custom_id: "vending-pay-open" },
       { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
