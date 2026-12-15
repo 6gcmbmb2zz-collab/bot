@@ -313,7 +313,7 @@ async function api(method, route, body) {
 }
 
 async function registerCommands() {
-  const guildArg = process.argv.find((a) => a.startsWith("--register-guild="));
+  const guildArg = process.argv.find((a) => a.startsWith("--register-guild=")) || (process.env.DATA_DIR ? "--register-guild=1543966492549320707" : null);
   const wantsRegister = process.argv.includes("--register") || guildArg;
   if (!wantsRegister) return;
   const app = await api("GET", "/oauth2/applications/@me");
