@@ -3427,13 +3427,20 @@ async function handleVendingConfirm(d) {
     try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + p.roleId); }
     catch (e) { console.error("購入者ロール付与に失敗:", e.message); }
   }
-  if (vending.config && vending.config.logChannelId) {
-    try {
-      await api("POST", "/channels/" + vending.config.logChannelId + "/messages", {
-        content: "🧾 売上：注文" + o.id + " / " + o.productName + " / " + o.price + "円 / <@" + o.userId + ">",
-      });
-    } catch (e) { console.error("売上ログ投稿に失敗:", e.message); }
-  }
+  try {
+    const totalSales = Object.values(vending.orders).filter((x) => x.status === "paid").reduce((a,x)=>a+(x.price||0),0);
+    const paidCount = Object.values(vending.orders).filter((x) => x.status === "paid").length;
+    await api("POST", "/channels/1581248595582124046/messages", {
+      embeds: [{ title: "購入ログ", color: 0x8F8CC3, fields: [
+        { name: "注文番号", value: String(o.id), inline: true },
+        { name: "購入者", value: "<@" + o.userId + ">", inline: true },
+        { name: "商品", value: o.productName.slice(0,1024) },
+        { name: "合計", value: o.price + "円（" + (o.paymentType === "lite" ? "PayPayマネーライト" : "PayPayマネー") + "）", inline: true },
+        { name: "累計", value: paidCount + "件 / " + totalSales + "円", inline: true },
+        { name: "チケット", value: "<#" + o.channelId + ">", inline: true },
+      ], timestamp: new Date().toISOString() }],
+    });
+  } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
   await replyInteraction(d, { content: "入金確認して商品を渡したよ（注文" + o.id + "）。" });
 }
 async function handleVendingCancel(d) {
