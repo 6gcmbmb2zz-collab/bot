@@ -2515,8 +2515,12 @@ async function vendingAdminOnly(d) {
 }
 // 入金待ち注文の分も予約済みとして数える（最後の1個を2人に売らないため）
 function vendingWaitingCount(productId) {
-  return Object.values(vending.orders).filter((o) =>
-    o.status === "waiting" && (o.productIds || [o.productId]).includes(productId)).length;
+  return Object.values(vending.orders).filter((o) => o.status === "waiting")
+    .reduce((sum, o) => {
+      const ids = o.productIds || [o.productId];
+      const i = ids.indexOf(productId);
+      return sum + (i >= 0 ? ((o.quantities && o.quantities[i]) || 1) : 0);
+    }, 0);
 }
 function vendingAvailable(p) {
   return p.stock < 0 ? Infinity : p.stock - vendingWaitingCount(p.id);
@@ -2707,23 +2711,25 @@ async function handleVendingSelect(d) {
   const productIds = (d.data.values || []).filter((id) => vending.products[id]);
   if (!userId || !productIds.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
   vendingSelections.set(userId, { productIds, expires: Date.now() + 10 * 60 * 1000 });
-  const total = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
   const names = productIds.map((id) => vending.products[id].name).join("、");
+  const qtyFields = productIds.slice(0, 4).map((id, i) => ({ type: 1, components: [{
+    type: 4, custom_id: "qty_" + i,
+    label: (vending.products[id].name + "（" + vending.products[id].price + "円）の個数").slice(0, 45),
+    style: 1, required: true, value: "1", max_length: 2,
+  }] }));
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
-    type: 9, // modal
+    type: 9,
     data: {
       custom_id: "vending-pay-modal",
       title: "お支払い",
       components: [
+        ...qtyFields,
         { type: 1, components: [{
-          type: 4, custom_id: "summary", label: ("合計 " + total + "円：" + names).slice(0, 45),
-          style: 2, required: false, value: vending.config ? vending.config.paymentText : "",
-          placeholder: "上の案内に沿ってPayPayで支払い、送金リンクを下に貼ってください",
-        }] },
-        { type: 1, components: [{
-          type: 4, custom_id: "paypay_link", label: "PayPayの送金リンク",
+          type: 4, custom_id: "paypay_link",
+          label: ("PayPay送金リンク（1個ずつ合計 " +
+            productIds.reduce((sum, id) => sum + vending.products[id].price, 0) + "円）").slice(0, 45),
           style: 1, required: true, max_length: 500,
-          placeholder: "https://pay.paypay.ne.jp/...",
+          placeholder: "個数を変えたら合計も変わります。https://pay.paypay.ne.jp/...",
         }] },
       ],
     },
@@ -2761,12 +2767,16 @@ async function handleVendingPayModal(d) {
     await replyInteraction(d, { content: "入金待ちの注文がすでに <#" + openOrder.channelId + "> にあるよ。先にそちらを完了かキャンセルしてね。" });
     return;
   }
+  const quantities = sel.productIds.map((id, i) => {
+    const q = Math.floor(Number(fields["qty_" + i]));
+    return Number.isFinite(q) && q >= 1 && q <= 99 ? q : 1;
+  });
   const items = sel.productIds.map((id) => vending.products[id]).filter(Boolean);
-  if (!items.length || items.some((p) => vendingAvailable(p) <= 0)) {
+  if (!items.length || items.some((p, i) => vendingAvailable(p) < quantities[i])) {
     await replyInteraction(d, { content: "売り切れた商品が含まれているよ。もう一度選び直してね。" });
     return;
   }
-  const total = items.reduce((sum, p) => sum + p.price, 0);
+  const total = items.reduce((sum, p, i) => sum + p.price * quantities[i], 0);
   vending.seq += 1;
   const orderId = String(vending.seq);
   const ch = await api("POST", "/guilds/" + d.guild_id + "/channels", {
@@ -2783,14 +2793,15 @@ async function handleVendingPayModal(d) {
   vending.orders[orderId] = {
     id: orderId, guildId: d.guild_id, channelId: ch.id, userId,
     productIds: items.map((p) => p.id),
-    productName: items.map((p) => p.name).join("、"),
+    productName: items.map((p, i) => p.name + "×" + quantities[i]).join("、"),
+    quantities,
     price: total, paypayLink, status: "waiting", createdAt: Date.now(),
-    itemSnapshots: items.map((p) => ({ id: p.id, name: p.name, price: p.price, deliveryText: p.deliveryText, roleId: p.roleId })),
+    itemSnapshots: items.map((p, i) => ({ id: p.id, name: p.name, price: p.price, qty: quantities[i], deliveryText: p.deliveryText, roleId: p.roleId })),
   };
   saveVending();
   await api("POST", "/channels/" + ch.id + "/messages", {
     content: "<@" + userId + ">" + (vending.config.notifyUserId ? " <@" + vending.config.notifyUserId + ">" : "") + " ご注文ありがとうございます。\n\n" +
-      items.map((p) => "- **" + p.name + "**：" + p.price + "円").join("\n") +
+      items.map((p, i) => "- **" + p.name + "** ×" + quantities[i] + "：" + (p.price * quantities[i]) + "円（単価" + p.price + "円）").join("\n") +
       "\n\n**合計**：" + total + "円\n**注文番号**：" + orderId + "\n" +
       "**PayPayリンク**：" + paypayLink + "\n\n" +
       "運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。",
@@ -2843,7 +2854,7 @@ async function handleVendingConfirm(d) {
   o.paidAt = Date.now();
   for (const it of items) {
     const p = vending.products[it.id];
-    if (p && p.stock > 0) p.stock -= 1;
+    if (p && p.stock > 0) p.stock = Math.max(0, p.stock - (it.qty || 1));
   }
   saveVending();
   for (const p of items) {
