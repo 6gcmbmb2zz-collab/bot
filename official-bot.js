@@ -745,7 +745,7 @@ async function handleSortChannels(d) {
       .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
     if (!children.length) { results.push(cat.name + "：チャンネルなし"); continue; }
     await api("PATCH", "/guilds/" + d.guild_id + "/channels",
-      children.map((c, i) => ({ id: c.id, position: i, parent_id: catId, lock_permissions: false })));
+      children.map((c, i) => ({ id: c.id, position: i })));
     results.push(cat.name + "：" + children.length + "個を並べ替えた");
   }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
