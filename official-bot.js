@@ -2584,9 +2584,10 @@ async function handleVendingRemove(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
   const name = String(opts.name || "").trim();
-  const id = name.toLowerCase().replace(/\s+/g, "-").slice(0, 40);
-  if (!vending.products[id]) { await replyInteraction(d, { content: "その商品は見つからなかったよ。" }); return; }
-  delete vending.products[id];
+  const found = Object.values(vending.products).find((x) =>
+    x.name === name || x.name.toLowerCase().includes(name.toLowerCase()));
+  if (!found) { await replyInteraction(d, { content: "その商品は見つからなかったよ。商品名をそのまま入れてね。" }); return; }
+  delete vending.products[found.id];
   saveVending();
   await replyInteraction(d, { content: "商品「" + name + "」を消したよ。パネルは出し直してね。" });
 }
@@ -2623,7 +2624,7 @@ async function handleVendingPrice(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
   const name = String(opts.name || "").trim();
-  const p = Object.values(vending.products).find((x) => x.name === name);
+  const p = Object.values(vending.products).find((x) => x.name === name || x.name.toLowerCase().includes(name.toLowerCase()));
   if (!p) { await replyInteraction(d, { content: "「" + name + "」は見つからなかったよ。/vending-list で名前を確認してね。" }); return; }
   const old = p.price;
   p.price = Math.floor(Number(opts.price));
