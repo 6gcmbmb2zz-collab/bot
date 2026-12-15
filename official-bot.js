@@ -2312,19 +2312,29 @@ async function handlePostProductCat(d) {
 }
 async function handlePostProductChannels(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const ids = d.data.values.join(",");
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 9, data: {
+    custom_id: "post-product-modal:" + ids, title: "商品説明投稿",
+    components: [{ type: 1, components: [{ type: 4, custom_id: "text", label: "投稿する文", style: 2, required: true, placeholder: "ここに説明文を入力" }] }],
+  } });
+}
+async function handlePostProductModal(d, ids) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const text = String((((d.data.components||[])[0]||{}).components||[])[0]?.value || "").trim();
+  if (!text) { await replyInteraction(d, { content: "文を入れてね。" }); return; }
   await deferInteraction(d);
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const done = [];
-  for (const id of d.data.values) {
+  for (const id of ids.split(",")) {
     const ch = channels.find((c) => c.id === id);
     if (!ch) continue;
-    const content = PRODUCT_MESSAGES[ch.name] || ("# " + ch.name + "\n\n購入・質問はチケットからお願いします。");
-    await api("POST", "/channels/" + ch.id + "/messages", { content });
+    await api("POST", "/channels/" + ch.id + "/messages", { content: text.slice(0,2000) });
     done.push(ch.name);
     await sleep(500);
   }
   await editDeferred(d, done.length + "個のチャンネルに投稿したよ。\n" + done.join(", "));
 }
+
 async function handleCreateProductChannel(d) {
   await productCategorySelect(d, "create-product-cat", "商品チャンネルを作るカテゴリを選んでね。");
 }
@@ -3555,6 +3565,8 @@ function connect() {
         try { await handlePostProductCat(d); } catch (e) { console.error("post-product-catに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-channels") {
         try { await handlePostProductChannels(d); } catch (e) { console.error("post-product-channelsに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("post-product-modal:")) {
+        try { await handlePostProductModal(d, d.data.custom_id.slice("post-product-modal:".length)); } catch (e) { console.error("post-product-modalに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "create-product-cat") {
         try { await handleCreateProductCat(d); } catch (e) { console.error("create-product-catに失敗:", e.message); }
       } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("create-product-modal:")) {
