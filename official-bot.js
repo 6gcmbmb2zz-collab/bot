@@ -215,55 +215,10 @@ const COMMANDS = [
     ],
   },
   {
-    name: "vending-add",
-    description: "自販機に商品を追加・更新する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [
-      { name: "name", description: "商品名", type: 3, required: true, max_length: 50 },
-      { name: "price", description: "価格（円）", type: 4, required: true, min_value: 1, max_value: 100000 },
-      { name: "stock", description: "在庫数（-1で無制限）", type: 4, required: true, min_value: -1, max_value: 9999 },
-      { name: "delivery_text", description: "入金確認後に渡す文面（省略でseedと同じデフォルト文面）", type: 3, required: false, max_length: 1500 },
-      { name: "role_id", description: "購入者に付けるロールID（省略可）", type: 3, required: false },
-      { name: "version", description: "バージョン（省略可）", type: 3, required: false, max_length: 30 },
-      { name: "category", description: "カテゴリ（省略でその他）", type: 3, required: false,
-        choices: ["サービス", "ゲーム", "アプリ", "SNS", "その他"].map((c) => ({ name: c, value: c })) },
-    ],
-  },
-  {
     name: "vending-panel",
     description: "このチャンネルに自販機パネルを投稿する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
-  },
-  {
-    name: "vending-list",
-    description: "自販機の商品と在庫を一覧表示する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-  },
-  {
-    name: "vending-remove",
-    description: "自販機から商品を消す（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [{ name: "name", description: "商品名", type: 3, required: true, max_length: 50 }],
-  },
-  {
-    name: "vending-seed",
-    description: "商品一覧をまとめて登録する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-  },
-  {
-    name: "vending-price",
-    description: "自販機の商品価格を変更する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [
-      { name: "name", description: "商品名", type: 3, required: true, max_length: 50 },
-      { name: "price", description: "新しい価格（円）", type: 4, required: true, min_value: 0 },
-    ],
   },
   {
     name: "ticket-delete",
@@ -3403,9 +3358,8 @@ function connect() {
         try { await handleCloneCategoryConfirm(d); } catch (e) { console.error("clonecat確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("vending-")) {
         const handlers = {
-          "vending-setup": handleVendingSetup, "vending-add": handleVendingAdd,
-          "vending-panel": handleVendingPanel, "vending-list": handleVendingList,
-          "vending-remove": handleVendingRemove, "vending-seed": handleVendingSeed, "vending-price": handleVendingPrice,
+          "vending-setup": handleVendingSetup,
+          "vending-panel": handleVendingPanel,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-panel-update") {
