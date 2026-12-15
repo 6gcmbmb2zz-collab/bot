@@ -2661,10 +2661,10 @@ async function handleVendingPayModal(d) {
     type: 0,
     parent_id: vending.config.categoryId,
     permission_overwrites: [
-      { id: d.guild_id, type: 0, deny: "1024" },
-      { id: userId, type: 1, allow: "3072" },
+      { id: d.guild_id, type: 0, allow: "0", deny: "1024" },
+      { id: userId, type: 1, allow: "3072", deny: "0" },
       ...(vending.config.notifyUserId && vending.config.notifyUserId !== userId
-        ? [{ id: vending.config.notifyUserId, type: 1, allow: "3072" }] : []),
+        ? [{ id: vending.config.notifyUserId, type: 1, allow: "3072", deny: "0" }] : []),
     ],
   });
   vending.orders[orderId] = {
