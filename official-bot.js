@@ -225,6 +225,8 @@ const COMMANDS = [
       { name: "stock", description: "在庫数（-1で無制限）", type: 4, required: true, min_value: -1, max_value: 9999 },
       { name: "delivery_text", description: "入金確認後に渡す文面（リンク・案内など）", type: 3, required: true, max_length: 1500 },
       { name: "role_id", description: "購入者に付けるロールID（省略可）", type: 3, required: false },
+      { name: "category", description: "カテゴリ（省略でその他）", type: 3, required: false,
+        choices: ["サービス", "アプリ", "ゲーム", "SNS", "その他"].map((c) => ({ name: c, value: c })) },
     ],
   },
   {
@@ -2569,7 +2571,7 @@ async function handleVendingAdd(d) {
   const name = String(opts.name || "").trim();
   const id = name.toLowerCase().replace(/\s+/g, "-").slice(0, 40);
   vending.products[id] = {
-    id, name, category: (vending.products[id] && vending.products[id].category) || "その他",
+    id, name, category: opts.category || (vending.products[id] && vending.products[id].category) || "その他",
     price: Math.floor(Number(opts.price)),
     stock: Math.floor(Number(opts.stock)),
     deliveryText: String(opts.delivery_text || "").trim(),
