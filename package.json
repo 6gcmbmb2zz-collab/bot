@@ -1,0 +1,6 @@
+{
+  "name": "official-bot",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node --experimental-websocket official-bot.js" }
+}

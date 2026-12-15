@@ -266,13 +266,17 @@ if (process.argv.includes("--self-test")) {
   process.exit(0);
 }
 
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 const tokenPath = path.join(__dirname, "token-official.txt");
-let token;
-try {
-  token = fs.readFileSync(tokenPath, "utf8").trim();
-} catch (e) {
-  console.error("token-official.txt が読めません。Botトークンを入れてね。");
-  process.exit(1);
+let token = (process.env.DISCORD_TOKEN || "").trim();
+if (!token) {
+  try {
+    token = fs.readFileSync(tokenPath, "utf8").trim();
+  } catch (e) {
+    console.error("DISCORD_TOKEN か token-official.txt が必要です。");
+    process.exit(1);
+  }
 }
 if (!token || /\s/.test(token)) {
   console.error("token-official.txt の中身がおかしいよ（空白なしのトークン1行だけにしてね）。");
@@ -413,7 +417,7 @@ async function handleDeleteConfirm(d) {
 
 
 
-const BOARD_FILE = path.join(__dirname, "board.json");
+const BOARD_FILE = path.join(DATA_DIR, "board.json");
 let boardState = { counters: {} };
 try { boardState = JSON.parse(fs.readFileSync(BOARD_FILE, "utf8")); } catch (e) { /* 初回 */ }
 function saveBoard() { try { fs.writeFileSync(BOARD_FILE, JSON.stringify(boardState)); } catch (e) { console.error("board保存失敗:", e.message); } }
@@ -617,7 +621,7 @@ async function handleBackupServer(d) {
       }
       backup.messages[c.id] = all.reverse().map((m) => ({ id: m.id, authorId: m.author ? m.author.id : null, authorName: m.author ? m.author.username : null, content: m.content || "", attachments: (m.attachments || []).map((a) => a.url), timestamp: m.timestamp }));
     }
-    const file = path.join(__dirname, "backup-" + d.guild_id + ".json");
+    const file = path.join(DATA_DIR, "backup-" + d.guild_id + ".json");
     fs.writeFileSync(file, JSON.stringify(backup, null, 2));
     await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "バックアップを保存したよ: backup-" + d.guild_id + ".json（チャンネル" + channels.length + "個、ロール" + roles.length + "個、絵文字" + emojis.length + "個）" });
   } catch (e) { try { await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", { content: "バックアップに失敗: " + e.message }); } catch (e2) { /* ignore */ } }
@@ -627,7 +631,7 @@ async function handleBackupServer(d) {
 const pendingRestores = new Map();
 async function handleRestoreServer(d) {
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
-  const file = path.join(__dirname, "backup-" + d.guild_id + ".json");
+  const file = path.join(DATA_DIR, "backup-" + d.guild_id + ".json");
   if (!fs.existsSync(file)) { await replyInteraction(d, { content: "バックアップファイルがないよ。先に /backup-server を実行してね。" }); return; }
   const key = Math.random().toString(36).slice(2, 10);
   pendingRestores.set(key, { guildId: d.guild_id, userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
@@ -651,7 +655,7 @@ async function handleRestoreConfirm(d) {
   if (pending.userId && userId !== pending.userId) { await replyInteraction(d, { content: "実行した本人だけが確定できるよ。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   try {
-    const backup = JSON.parse(fs.readFileSync(path.join(__dirname, "backup-" + pending.guildId + ".json"), "utf8"));
+    const backup = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "backup-" + pending.guildId + ".json"), "utf8"));
     const existingRoles = await api("GET", "/guilds/" + pending.guildId + "/roles");
     const roleMap = {};
     for (const r of backup.roles) {
@@ -2490,7 +2494,7 @@ async function handleProductModal(d) {
 
 // ---- 抽選（giveaway）----
 // 状態は giveaways.json に保存するので、botを再起動しても参加者と締め切りは残る。
-const GIVEAWAY_FILE = path.join(__dirname, "giveaways.json");
+const GIVEAWAY_FILE = path.join(DATA_DIR, "giveaways.json");
 let giveaways = {}; // messageId -> { guildId, channelId, prize, winners, endsAt, entries:[], ended, winnerIds:[] }
 const giveawayTimers = new Map();
 
@@ -2629,7 +2633,7 @@ async function handleGiveawayReroll(d) {
 // 購入ボタン -> 注文チャンネル自動作成 -> 支払い案内 -> 管理者が「入金確認」
 // -> 商品文面の自動送信 + ロール付与 + 在庫減算 + 売上ログ。
 // PayPay個人アカウントの入金自動検知は規約違反・凍結リスクのため行わない。
-const VENDING_FILE = path.join(__dirname, "vending.json");
+const VENDING_FILE = path.join(DATA_DIR, "vending.json");
 let vending = { config: null, products: {}, orders: {}, seq: 0 };
 function saveVending() {
   try { fs.writeFileSync(VENDING_FILE, JSON.stringify(vending, null, 2)); }
