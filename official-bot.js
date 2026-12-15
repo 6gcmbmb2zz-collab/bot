@@ -49,6 +49,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "sort-ticket-channels",
+    description: "チケットカテゴリ内を-の後ろの名称ごとに並べ替える（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "delete-channels-form",
     description: "チャンネルを選んで一気に消す（管理者のみ・確認付き）",
     type: 1,
@@ -762,6 +768,28 @@ async function handleSortChannels(d) {
     { content: results.join("\n") });
 }
 
+
+async function handleSortTicketChannels(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
+  try {
+    const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+    const items = channels.filter((c) => c.parent_id === "1581252779140325427" && c.type !== 4);
+    const key = (name) => { const i = name.lastIndexOf("-"); return i >= 0 ? name.slice(i + 1) : name; };
+    const sorted = [...items].sort((a, b) =>
+      key(a.name).localeCompare(key(b.name), "ja", { numeric: true, sensitivity: "base" }) ||
+      a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
+    const base = Math.min(...items.map((c) => c.position || 0));
+    await api("PATCH", "/guilds/" + d.guild_id + "/channels",
+      sorted.map((c, i) => ({ id: c.id, position: base + i })));
+    const groups = [...new Set(sorted.map((c) => key(c.name)))];
+    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
+      { content: sorted.length + "個を名称ごとに並べ替えたよ。（" + groups.join("・") + "）" });
+  } catch (e) {
+    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
+      { content: "並べ替えに失敗したよ：" + e.message });
+  }
+}
 const deleteChannelsSelections = new Map();
 async function handleDeleteChannelsForm(d, page) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
@@ -3496,6 +3524,8 @@ function connect() {
         try { await handleDeleteEmojiConfirm(d); } catch (e) { console.error("絵文字削除確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-emojis") {
         try { await handleDeleteAllEmojis(d); } catch (e) { console.error("delete-all-emojisに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "sort-ticket-channels") {
+        try { await handleSortTicketChannels(d); } catch (e) { console.error("sort-ticket-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "sort-channels") {
         try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-channels-form") {
