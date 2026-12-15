@@ -3392,11 +3392,11 @@ async function updateRanking() {
   const embeds = [];
   for (let i=0;i<top.length;i++) {
     const o=top[i]; let avatar=null, name="<@"+o.userId+">";
-    try { const u=await api("GET","/users/"+o.userId); if(u.avatar) avatar="https://cdn.discordapp.com/avatars/"+o.userId+"/"+u.avatar+".png?size=128"; } catch(e){}
+    try { const u=await api("GET","/users/"+o.userId); avatar=u.avatar?"https://cdn.discordapp.com/avatars/"+o.userId+"/"+u.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(o.userId)>>22n)%6)+".png"; } catch(e){}
     embeds.push({ title:(i+1)+"位　"+o.price+"円", description:name+"\n"+String(o.productName||"").slice(0,500), color:0x8F8CC3, thumbnail: avatar?{url:avatar}:undefined });
   }
   if (!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
-  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"}]}]};
+  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"},{type:2,style:1,label:"更新",custom_id:"ranking-update"}]}]};
   if (vending.config && vending.config.rankingMessageId) {
     try { await api("PATCH","/channels/1582491382780661850/messages/"+vending.config.rankingMessageId,body); return; } catch(e){}
   }
@@ -3424,6 +3424,9 @@ async function handleRankingDelSelect(d) {
   vending.config.rankingExcluded=[...new Set([...(vending.config.rankingExcluded||[]), ...(d.data.values||[])])];
   saveVending(); await deferInteraction(d); await updateRanking();
   await editDeferred(d, "ランキングから消したよ。");
+}
+async function handleRankingUpdate(d) {
+  await deferInteraction(d); await updateRanking(); await editDeferred(d, "ランキングを更新したよ。");
 }
 async function handleGuideFile(d, fileName) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
@@ -3768,6 +3771,8 @@ function connect() {
         try { await handleRankingDelOpen(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-del-select") {
         try { await handleRankingDelSelect(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-update") {
+        try { await handleRankingUpdate(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
