@@ -2530,30 +2530,34 @@ function vendingAvailable(p) {
 function vendingPanelEmbed() {
   const items = Object.values(vending.products);
   const cats = [...new Set(items.map((x) => x.category || "その他"))];
+  const icons = { "サービス": "🛠️", "アプリ": "📱", "ゲーム": "🎮", "SNS": "💬", "その他": "📦" };
   const fields = cats.map((c) => {
     const list = items.filter((x) => (x.category || "その他") === c);
-    return { name: c + "（" + list.length + "個）",
+    return { name: (icons[c] || "📦") + " " + c + "（" + list.length + "個）",
       value: list.map((x) => "・" + x.name + "　**" + x.price + "円**").join("\n").slice(0, 1024) || "なし",
       inline: false };
   });
   return { title: "🛒 自販機", color: 0x7B6DC5,
     description: items.length
-      ? "下の「購入」ボタンを押して、カテゴリと商品を選んでください。\n複数選択できます。合計金額が表示されたら、PayPayの送金リンクを貼ってください。"
+      ? "**買い方**\n1️⃣ 「購入」を押す\n2️⃣ カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n3️⃣ 個数を選んで、合計を確認\n4️⃣ PayPayの送金リンクを貼る\n\n運営が入金を確認したら、商品をお渡しします。"
       : "商品はまだ登録されていません。",
     fields: fields.slice(0, 25),
-    footer: { text: "全" + items.length + "商品" } };
+    footer: { text: "全" + items.length + "商品 ・ 価格は税込" } };
 }
 function vendingPanelComponents() {
   const items = Object.values(vending.products);
-  return [{ type: 1, components: [
-    { type: 2, style: 1, label: "購入", custom_id: "vending-open", disabled: !items.length },
-    { type: 2, style: 2, label: "更新（運営のみ）", custom_id: "vending-panel-update" },
-    { type: 2, style: 4, label: "商品削除（運営のみ）", custom_id: "vending-del-open" },
-    { type: 2, style: 2, label: "価格変更（運営のみ）", custom_id: "vending-price-open" },
-    { type: 2, style: 3, label: "商品追加（運営のみ）", custom_id: "vending-add-open" },
-  ] }];
+  return [
+    { type: 1, components: [
+      { type: 2, style: 1, label: "🛒 購入する", custom_id: "vending-open", disabled: !items.length },
+    ] },
+    { type: 1, components: [
+      { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
+      { type: 2, style: 3, label: "商品追加", custom_id: "vending-add-open" },
+      { type: 2, style: 2, label: "価格変更", custom_id: "vending-price-open" },
+      { type: 2, style: 4, label: "商品削除", custom_id: "vending-del-open" },
+    ] },
+  ];
 }
-
 async function vendingRefreshPanel() {
   if (!vending.config || !vending.config.panelChannelId || !vending.config.panelMessageId) return;
   try {
