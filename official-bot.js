@@ -3383,13 +3383,12 @@ async function handleVendingPayModal(d) {
       ], timestamp: new Date().toISOString() }],
     });
   } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
-  try { await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
   await replyInteraction(d, { content: "注文を受け付けたよ → <#" + ch.id + "> でお待ちください。" });
 }
 
 async function updateRanking() {
-  const top = Object.values(vending.orders).filter((o) => o.status !== "cancelled" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcluded)||[]).includes(String(o.id)))
-    .sort((a,b) => (b.price||0)-(a.price||0)).slice(0,5);
+  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcluded)||[]).includes(String(o.id)))
+    .sort((a,b) => (b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,5);
   const embeds = [];
   for (let i=0;i<top.length;i++) {
     const o=top[i]; let avatar=null, name="<@"+o.userId+">";
@@ -3414,7 +3413,7 @@ async function handleRankingReset(d) {
 }
 async function handleRankingDelOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
-  const top = Object.values(vending.orders).filter((o) => o.status !== "cancelled" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcluded)||[]).includes(String(o.id)))
+  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcluded)||[]).includes(String(o.id)))
     .sort((a,b)=>(b.price||0)-(a.price||0)).slice(0,25);
   if (!top.length) { await replyInteraction(d, { content: "ランキングに何もないよ。" }); return; }
   await replyInteraction(d, { content: "ランキングから消すものを選んでね。", components: [{ type:1, components:[{ type:3, custom_id:"ranking-del-select", min_values:1, max_values:top.length, options: top.map((o,i)=>({label:((i+1)+"位 "+o.price+"円 注文"+o.id).slice(0,100), value:String(o.id), description:String(o.productName||"").slice(0,100)})) }]}] });
@@ -3480,6 +3479,7 @@ async function handleVendingConfirm(d) {
     try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + p.roleId); }
     catch (e) { console.error("購入者ロール付与に失敗:", e.message); }
   }
+  try { await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
   await replyInteraction(d, { content: "入金確認して商品を渡したよ（注文" + o.id + "）。" });
 }
 async function handleVendingCancel(d) {
