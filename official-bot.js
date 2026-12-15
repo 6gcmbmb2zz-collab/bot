@@ -2497,8 +2497,11 @@ function vendingSortCats(cats) {
   });
 }
 const VENDING_DEFAULT_DELIVERY = "ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。";
+function vendingSortedProducts(items) {
+  return [...items].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
+}
 function vendingPanelEmbed() {
-  const items = Object.values(vending.products);
+  const items = vendingSortedProducts(Object.values(vending.products));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   const icons = { "サービス": "🛠️", "アプリ": "📱", "ゲーム": "🎮", "SNS": "💬", "その他": "📦" };
   const fields = cats.map((c) => {
@@ -2515,7 +2518,7 @@ function vendingPanelEmbed() {
     footer: { text: "全" + items.length + "商品 ・ 価格は税込" } };
 }
 function vendingPanelComponents() {
-  const items = Object.values(vending.products);
+  const items = vendingSortedProducts(Object.values(vending.products));
   return [
     { type: 1, components: [
       { type: 2, style: 1, label: "🛒 購入する", custom_id: "vending-open", disabled: !items.length },
@@ -2651,7 +2654,7 @@ async function handleVendingPrice(d) {
 
 async function handleVendingDelOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
-  const items = Object.values(vending.products);
+  const items = vendingSortedProducts(Object.values(vending.products));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -2665,7 +2668,7 @@ async function handleVendingDelOpen(d) {
 async function handleVendingDelCat(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
   const cat = (d.data.values || [])[0];
-  const items = Object.values(vending.products)
+  const items = vendingSortedProducts(Object.values(vending.products))
     .filter((x) => (x.category || "その他") === cat).slice(0, 25);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -2720,7 +2723,7 @@ async function handleVendingDelCancel(d) {
 const vendingPriceSelections = new Map();
 async function handleVendingPriceOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
-  const items = Object.values(vending.products);
+  const items = vendingSortedProducts(Object.values(vending.products));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -2734,7 +2737,7 @@ async function handleVendingPriceOpen(d) {
 async function handleVendingPriceCat(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
   const cat = (d.data.values || [])[0];
-  const items = Object.values(vending.products)
+  const items = vendingSortedProducts(Object.values(vending.products))
     .filter((x) => (x.category || "その他") === cat).slice(0, 25);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -2850,7 +2853,7 @@ async function handleVendingAddModal(d) {
 
 async function handleVendingPermexOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
-  const items = Object.values(vending.products);
+  const items = vendingSortedProducts(Object.values(vending.products));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -2868,7 +2871,7 @@ async function handleVendingPermexCat(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   if (userId) vendingPermexCat.set(userId, cat);
   const excluded = new Set((vending.config && vending.config.permanentExcludedIds) || []);
-  const items = Object.values(vending.products)
+  const items = vendingSortedProducts(Object.values(vending.products))
     .filter((x) => (x.category || "その他") === cat).slice(0, 25);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -2910,7 +2913,7 @@ async function handleVendingPermanentExcluded(d) {
 }
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
-  const all = Object.values(vending.products).filter((p) => vendingAvailable(p) > 0);
+  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => vendingAvailable(p) > 0);
   if (!all.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   const cats = vendingSortCats([...new Set(all.map((p) => p.category).filter(Boolean))]);
   if (cats.length > 1) {
@@ -2949,7 +2952,7 @@ async function handleVendingOpen(d) {
 
 async function handleVendingCat(d) {
   const cat = (d.data.values || [])[0];
-  const items = Object.values(vending.products)
+  const items = vendingSortedProducts(Object.values(vending.products))
     .filter((p) => p.category === cat && vendingAvailable(p) > 0).slice(0, 25);
   if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
