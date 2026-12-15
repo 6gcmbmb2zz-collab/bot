@@ -221,6 +221,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "vending-permanent-excluded",
+    description: "永久更新の対象外商品一覧を見る（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -2888,6 +2894,20 @@ async function handleVendingPermexSelect(d) {
   saveVending();
   await replyInteraction(d, { content: "永久更新の対象外を更新したよ。" });
 }
+
+async function handleVendingPermanentExcluded(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  const excludedIds = vending.config && vending.config.permanentExcludedIds;
+  const items = Object.values(vending.products).filter((x) =>
+    excludedIds ? excludedIds.includes(x.id)
+      : x.name.includes("脱獄プロンプト") || x.name.includes("IPA作成"));
+  const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
+  const body = items.length
+    ? cats.map((c) => "**" + c + "**\n" + items.filter((x) => (x.category || "その他") === c)
+        .map((x) => "・" + x.name).join("\n")).join("\n\n")
+    : "対象外の商品はないよ。";
+  await replyInteraction(d, { content: "永久更新の対象外一覧\n\n" + body });
+}
 async function handleVendingOpen(d) {
   if (!vending.config) { await replyInteraction(d, { content: "自販機はまだ設定されていないよ。" }); return; }
   const all = Object.values(vending.products).filter((p) => vendingAvailable(p) > 0);
@@ -3409,7 +3429,7 @@ function connect() {
       } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("vending-")) {
         const handlers = {
           "vending-setup": handleVendingSetup,
-          "vending-panel": handleVendingPanel,
+          "vending-panel": handleVendingPanel, "vending-permanent-excluded": handleVendingPermanentExcluded,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-panel-update") {
