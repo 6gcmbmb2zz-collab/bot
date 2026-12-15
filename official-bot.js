@@ -3375,13 +3375,12 @@ async function handleVendingPayModal(d) {
     const allOrders = Object.values(vending.orders);
     const totalSales = allOrders.reduce((a,x)=>a+(x.price||0),0);
     await api("POST", "/channels/1581248595582124046/messages", {
-      embeds: [{ title: "購入ログ", color: 0x8F8CC3, fields: [
+      embeds: [{ title: "自販機ログ", color: 0x8F8CC3, fields: [
         { name: "注文番号", value: String(orderId), inline: true },
         { name: "購入者", value: "<@" + userId + ">", inline: true },
         { name: "商品", value: itemLines.join("\n").slice(0,1024) },
         { name: "合計", value: total + "円（" + ((sel.payType === "lite") ? "PayPayマネーライト" : "PayPayマネー") + "）", inline: true },
         { name: "累計", value: allOrders.length + "件 / " + totalSales + "円", inline: true },
-        { name: "チケット", value: "<#" + ch.id + ">", inline: true },
       ], timestamp: new Date().toISOString() }],
     });
   } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
