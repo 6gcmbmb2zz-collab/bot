@@ -2521,7 +2521,7 @@ async function handleVendingSetup(d) {
     categoryId: String(opts.category_id || "1581252779140325427").trim(),
     paymentText: String(opts.payment_text || "").trim(),
     logChannelId: opts.log_channel_id ? String(opts.log_channel_id).trim() : null,
-    notifyUserId: opts.notify_user_id ? String(opts.notify_user_id).trim() : null,
+    notifyUserId: /^\d{17,20}$/.test(String(opts.notify_user_id || "").trim()) ? String(opts.notify_user_id).trim() : null,
   };
   saveVending();
   await replyInteraction(d, { content: "自販機を設定したよ。次に /vending-add で商品を登録して、/vending-panel でパネルを出してね。" });
