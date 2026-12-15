@@ -2692,7 +2692,7 @@ async function handleVendingPayModal(d) {
     components: [{ type: 1, components: [
       { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
       { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
-      { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-confirm" },
+      { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
     ] }],
   });
   if (vending.config.logChannelId) {
@@ -2715,6 +2715,25 @@ async function handleVendingConfirm(d) {
   const items = o.itemSnapshots && o.itemSnapshots.length
     ? o.itemSnapshots
     : (o.productIds || [o.productId]).map((id) => vending.products[id]).filter(Boolean);
+  // Discordの2000文字制限でお渡しが失敗しないよう、商品ごとに分けて投稿する。
+  // 投稿が全部成功してから paid にする（失敗したら入金待ちのまま再試行できる）。
+  await api("POST", "/channels/" + o.channelId + "/messages", {
+    content: "✅ 入金を確認しました。ありがとうございます！\n\n## 商品のお渡し",
+  });
+  if (!items.length) {
+    await api("POST", "/channels/" + o.channelId + "/messages", {
+      content: "（商品文面が見つかりません。運営に連絡してください）",
+    });
+  }
+  for (const it of items) {
+    const text = "### " + it.name + "\n" + it.deliveryText;
+    for (let i = 0; i < text.length; i += 1900) {
+      await api("POST", "/channels/" + o.channelId + "/messages", { content: text.slice(i, i + 1900) });
+    }
+  }
+  await api("POST", "/channels/" + o.channelId + "/messages", {
+    content: "# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。",
+  });
   o.status = "paid";
   o.paidAt = Date.now();
   for (const it of items) {
@@ -2722,13 +2741,6 @@ async function handleVendingConfirm(d) {
     if (p && p.stock > 0) p.stock -= 1;
   }
   saveVending();
-  await api("POST", "/channels/" + o.channelId + "/messages", {
-    content: "✅ 入金を確認しました。ありがとうございます！\n\n## 商品のお渡し\n" +
-      (items.length
-        ? items.map((p) => "### " + p.name + "\n" + p.deliveryText).join("\n\n")
-        : "（商品文面が見つかりません。運営に連絡してください）") +
-      "\n\n# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。",
-  });
   for (const p of items) {
     if (!p.roleId) continue;
     try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + p.roleId); }
@@ -2919,10 +2931,27 @@ function connect() {
             });
           }
         } catch (e) { console.error("ticket-deleteに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "ticket-delete-ask") {
+        try {
+          if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
+          else {
+            await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+              type: 4,
+              data: { flags: 64, content: "このチャンネルを消す？ 元に戻せないよ。",
+                components: [{ type: 1, components: [
+                  { type: 2, style: 4, label: "消す", custom_id: "ticket-delete-confirm" },
+                ] }] },
+            });
+          }
+        } catch (e) { console.error("チケット削除確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "ticket-delete-confirm") {
         try {
           if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
           else {
+            // 入金待ち注文のチャンネルを消す時は注文もキャンセル扱いにして、
+            // 在庫予約と「入金待ちが残って再注文できない」状態を残さない
+            const orphan = Object.values(vending.orders).find((o) => o.channelId === d.channel_id && o.status === "waiting");
+            if (orphan) { orphan.status = "cancelled"; saveVending(); }
             await replyInteraction(d, { content: "消すね。" });
             await api("DELETE", "/channels/" + d.channel_id);
           }
