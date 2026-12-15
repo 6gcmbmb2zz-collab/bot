@@ -907,7 +907,13 @@ async function handleSetupVerify(d) {
   }
   let changed = 0;
   let keptPrivate = 0;
+  let skipped = 0;
   for (const ch of channels) {
+    // /setup-talk と同じく、指定カテゴリとその中は一切触らない。
+    if (TALK_SKIP_CATEGORY_IDS.has(ch.id) || TALK_SKIP_CATEGORY_IDS.has(ch.parent_id)) {
+      skipped++;
+      continue;
+    }
     let overwrites = cloneOverwrites(ch);
     if (ch.id === verifyCh.id) {
       // 認証チャンネルだけは未認証でも見える。発言はさせない。
@@ -931,7 +937,7 @@ async function handleSetupVerify(d) {
     } catch (e) { console.error("権限設定失敗 " + ch.name + ": " + e.message); }
     await sleep(400);
   }
-  await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、未認証は #認証 だけ見えるようにしたよ（" + changed + "個を設定、運営・チケットなど非公開" + keptPrivate + "個は客ロールからも見えないまま）。\n次は #認証 で Unify の /verify を打ってね。");
+  await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、未認証は #認証 だけ見えるようにしたよ（" + changed + "個を設定、運営・チケットなど非公開" + keptPrivate + "個は客ロールからも見えないまま、触らないカテゴリ配下" + skipped + "個はそのまま）。\n次は #認証 で Unify の /verify を打ってね。");
 }
 
 async function handleVerifyPanel(d) {
@@ -981,6 +987,7 @@ async function handleSetupTalk(d) {
   let changed = 0;
   let skipped = 0;
   let keptPrivate = 0;
+  const failed = [];
   const targets = [];
   // 子チャンネルを先に個別上書きで非同期化してからカテゴリを触る。
   // カテゴリ権限が同期中チャンネルへ伝播して、発言許可チャンネルを潰さないため。
@@ -1010,7 +1017,7 @@ async function handleSetupTalk(d) {
     try {
       await api("PATCH", "/channels/" + ch.id, { permission_overwrites: overwrites });
       changed++;
-    } catch (e) { console.error("発言権限設定失敗 " + ch.name + ": " + e.message); }
+    } catch (e) { failed.push(ch.name + ": " + e.message); console.error("発言権限設定失敗 " + ch.name + ": " + e.message); }
     await sleep(400);
   }
   const missing = [...TALK_ALLOWED_CHANNEL_IDS].filter((id) => !foundAllowed.some((ch) => ch.id === id));
@@ -1019,7 +1026,8 @@ async function handleSetupTalk(d) {
     await editDeferred(d, "dry_runだよ。変更はしてないよ。対象は" + targets.length + "個、触らないカテゴリ配下は" + skipped + "個、非公開のままは" + keptPrivate + "個。発言できるのは指定2チャンネルだけ、スレ立ては全チャンネル禁止にするよ。" + warn);
     return;
   }
-  await editDeferred(d, "認証済みが発言できるのは指定2チャンネルだけにしたよ（" + changed + "個を設定、触らないカテゴリ配下" + skipped + "個はそのまま、非公開" + keptPrivate + "個は見えないまま）。他は閲覧だけ、スレ立ては全チャンネル禁止だよ。自分のチケット内はそのまま喋れるよ。" + warn);
+  const failNote = failed.length ? "\n失敗" + failed.length + "個（もう一度実行すれば付け直せるよ）:\n- " + failed.slice(0, 10).join("\n- ") + (failed.length > 10 ? "\n- ほか" + (failed.length - 10) + "個" : "") : "";
+  await editDeferred(d, "認証済みが発言できるのは指定2チャンネルだけにしたよ（" + changed + "個を設定、触らないカテゴリ配下" + skipped + "個はそのまま、非公開" + keptPrivate + "個は見えないまま）。他は閲覧だけ、スレ立ては全チャンネル禁止だよ。自分のチケット内はそのまま喋れるよ。" + warn + failNote);
 }
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
