@@ -2521,19 +2521,28 @@ function vendingWaitingCount(productId) {
 function vendingAvailable(p) {
   return p.stock < 0 ? Infinity : p.stock - vendingWaitingCount(p.id);
 }
-function vendingPanelContent() {
+function vendingPanelEmbed() {
   const items = Object.values(vending.products);
-  if (!items.length) return "# \🛒 自販機\n\n商品はまだ登録されていません。";
-  const lines = items.map((p) =>
-    "- **" + p.name + "**：" + p.price + "円（" + (p.stock < 0 ? "在庫あり" : "残り" + Math.max(0, vendingAvailable(p))) + "）");
-  return "# \🛒 自販機\n\n下の「購入」ボタンを押して、買いたい商品を選んでください。複数選択できます。\n\n" + lines.join("\n");
+  const cats = [...new Set(items.map((x) => x.category || "その他"))];
+  const fields = cats.map((c) => {
+    const list = items.filter((x) => (x.category || "その他") === c);
+    return { name: c + "（" + list.length + "個）",
+      value: list.map((x) => "・" + x.name + "　**" + x.price + "円**").join("\n").slice(0, 1024) || "なし",
+      inline: false };
+  });
+  return { title: "🛒 自販機", color: 0x7B6DC5,
+    description: items.length
+      ? "下の「購入」ボタンを押して、カテゴリと商品を選んでください。\n複数選択できます。合計金額が表示されたら、PayPayの送金リンクを貼ってください。"
+      : "商品はまだ登録されていません。",
+    fields: fields.slice(0, 25),
+    footer: { text: "全" + items.length + "商品" } };
 }
 function vendingPanelComponents() {
   const items = Object.values(vending.products);
-  return [{ type: 1, components: [{
-    type: 2, style: 1, label: "購入", custom_id: "vending-open",
-    disabled: !items.length,
-  }] }];
+  return [{ type: 1, components: [
+    { type: 2, style: 1, label: "購入", custom_id: "vending-open", disabled: !items.length },
+    { type: 2, style: 2, label: "更新（運営のみ）", custom_id: "vending-panel-update" },
+  ] }];
 }
 async function handleVendingSetup(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -2568,7 +2577,7 @@ async function handleVendingPanel(d) {
   if (!(await vendingAdminOnly(d))) return;
   if (!vending.config) { await replyInteraction(d, { content: "先に /vending-setup をやってね。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
-    content: vendingPanelContent(), components: vendingPanelComponents(),
+    embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
   });
   await replyInteraction(d, { content: "自販機パネルを投稿したよ。" });
 }
@@ -3001,6 +3010,16 @@ function connect() {
           "vending-remove": handleVendingRemove, "vending-seed": handleVendingSeed, "vending-price": handleVendingPrice,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-panel-update") {
+        try {
+          if (!isAdmin(d)) { await replyInteraction(d, { content: "更新は運営だけができるよ。" }); }
+          else {
+            await api("PATCH", "/channels/" + d.channel_id + "/messages/" + d.message.id, {
+              content: "", embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
+            });
+            await replyInteraction(d, { content: "パネルを更新したよ。" });
+          }
+        } catch (e) { console.error("パネル更新に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cat") {
