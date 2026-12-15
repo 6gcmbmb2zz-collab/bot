@@ -2727,7 +2727,7 @@ async function handleVendingConfirm(d) {
       (items.length
         ? items.map((p) => "### " + p.name + "\n" + p.deliveryText).join("\n\n")
         : "（商品文面が見つかりません。運営に連絡してください）") +
-      "\n\n分からないことがあれば、このチャンネルで聞いてください。",
+      "\n\n# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。",
   });
   for (const p of items) {
     if (!p.roleId) continue;
