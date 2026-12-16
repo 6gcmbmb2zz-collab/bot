@@ -2286,8 +2286,8 @@ async function handleFixBuyer(d){
  const roles=await api("GET","/guilds/"+d.guild_id+"/roles");
  let n=0;
  for(const ch of channels.filter(c=>c.parent_id==="1581570613988818984"&&c.type===0)){
-  let role=roles.find(r=>r.name===ch.name+"-購入者専用購入者"||r.name===ch.name+"購入者専用購入者"||r.name===ch.name+"購入者");
-  if(!role){role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者",color:0x8F8CC3});roles.push(role);}
+  const base=ch.name.replace(/-購入者専用$/,""); let role=roles.find(r=>r.name===base+"-購入者専用購入者"||r.name===base+"購入者専用購入者"||r.name===base+"購入者"||r.name===ch.name+"-購入者専用購入者");
+  if(!role){role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:base+"-購入者専用購入者",color:0x8F8CC3,permissions:"1024"});roles.push(role);}
   const cat=channels.find(c=>c.id==="1581570613988818984");
   const overwrites=[...(cat.permission_overwrites||[]).filter(o=>o.id!==d.guild_id&&!roles.some(r=>r.id===o.id&&r.name.endsWith("購入者"))),{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:role.id,type:0,allow:"1024",deny:"0"}];
   await api("PATCH","/channels/"+ch.id,{permission_overwrites:overwrites}); n++;
@@ -3324,7 +3324,7 @@ async function handleVendingPayModal(d) {
     productName: entries.map((e) => e.p.name + "×" + e.qty).join("、") + (permanentIds.length ? "、永久更新：" + permanentIds.map((id) => vending.products[id].name).join("、") : ""),
     permanentIds, permanentFee,
     quantities: entries.map((e) => e.qty),
-    price: total, paymentType: sel.payType || "money", paypayLink, status: "waiting", createdAt: Date.now(),
+    isTest, price: total, paymentType: sel.payType || "money", paypayLink, status: "waiting", createdAt: Date.now(),
     itemSnapshots: entries.map((e) => ({ id: e.p.id, name: e.p.name, price: e.price, qty: e.qty, deliveryText: e.p.deliveryText, roleId: e.p.roleId })),
   };
   saveVending();
@@ -3491,7 +3491,7 @@ async function handleVendingConfirm(d) {
   o.paidAt = Date.now();
   for (const it of items) {
     const p = vending.products[it.id];
-    if (p && p.stock > 0) p.stock = Math.max(0, p.stock - (it.qty || 1));
+    if (!o.isTest && p && p.stock > 0) p.stock = Math.max(0, p.stock - (it.qty || 1));
   }
   saveVending();
   const allRoles = await api("GET", "/guilds/" + o.guildId + "/roles").catch(()=>[]);
@@ -3502,7 +3502,7 @@ async function handleVendingConfirm(d) {
     try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + roleId); }
     catch (e) { console.error("購入者ロール付与に失敗:", e.message); }
   }
-  try { await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
+  try { if(!o.isTest) await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
   await replyInteraction(d, { content: "入金確認して商品を渡したよ（注文" + o.id + "）。" });
 }
 async function handleVendingCancel(d) {
