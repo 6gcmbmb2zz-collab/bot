@@ -636,8 +636,8 @@ async function handleAdminPanel(d) {
       { type: 2, style: 2, label: "購入者権限修正", custom_id: "admin-fix-buyer" },
       { type: 2, style: 4, label: "購入者ロール全削除", custom_id: "admin-del-buyer-roles" },
       { type: 2, style: 2, label: "商品名バージョン削除", custom_id: "admin-strip-version" },
-      { type: 2, style: 2, label: "チャンネル名バージョン削除", custom_id: "admin-strip-channel" },
     ] }, { type: 1, components: [
+      { type: 2, style: 2, label: "チャンネル名バージョン削除", custom_id: "admin-strip-channel" },
       { type: 2, style: 1, label: "自販機パネル更新", custom_id: "vending-panel-update" },
     ] }],
   });
