@@ -3552,9 +3552,9 @@ let botUserId = null;
 const ticketCategoryId = "1581252779140325427";
 const ticketChannelParents = new Map();
 async function notifyTicketOwner(text) {
-  const uid = vending.config && vending.config.notifyUserId;
-  if (!uid) return;
-  try { const dm = await api("POST", "/users/@me/channels", { recipient_id: uid }); await api("POST", "/channels/" + dm.id + "/messages", { content: text }); } catch (e) { console.error("チケット通知に失敗:", e.message); }
+  const topic = process.env.MUSE_NOTIFY_TOPIC;
+  if (!topic) return;
+  try { await fetch("https://ntfy.sh/" + topic, { method: "POST", body: text }); } catch (e) { console.error("チケット通知に失敗:", e.message); }
 }
 async function refreshTicketChannelParents(guildId) {
   try { const chs = await api("GET", "/guilds/" + guildId + "/channels"); for (const c of chs) ticketChannelParents.set(c.id, c.parent_id || null); } catch (e) {}
