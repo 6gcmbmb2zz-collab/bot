@@ -113,6 +113,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "kousin",
+    description: "このチケットの最初のボタンに追加注文ボタンを追加する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -3426,6 +3432,22 @@ async function handleRankingDelSelect(d) {
 async function handleRankingUpdate(d) {
   await deferInteraction(d); await updateRanking(); await editDeferred(d, "ランキングを更新したよ。");
 }
+async function handleKousin(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  await deferInteraction(d);
+  const msgs = await api("GET", "/channels/" + d.channel_id + "/messages?limit=100");
+  const target = [...msgs].reverse().find((m) => m.author && m.author.bot && (m.components||[]).length);
+  if (!target) { await editDeferred(d, "ボタンのあるメッセージが見つからなかったよ。"); return; }
+  const comps = JSON.parse(JSON.stringify(target.components || []));
+  const has = comps.some((r)=>(r.components||[]).some((c)=>c.custom_id==="vending-open"));
+  if (!has) {
+    const row = comps.find((r)=>(r.components||[]).length < 5);
+    if (row) row.components.push({type:2,style:1,label:"追加注文",custom_id:"vending-open"});
+    else comps.push({type:1,components:[{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]});
+    await api("PATCH", "/channels/" + d.channel_id + "/messages/" + target.id, { components: comps });
+  }
+  await editDeferred(d, has ? "もう追加注文ボタンがあるよ。" : "追加注文ボタンを追加したよ。");
+}
 async function handleGuideFile(d, fileName) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
   const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html"];
@@ -3777,6 +3799,8 @@ function connect() {
         try { await withVendingLock(() => handleVendingConfirm(d)); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-cancel:")) {
         try { await withVendingLock(() => handleVendingCancel(d)); } catch (e) { console.error("注文キャンセルに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "kousin") {
+        try { await handleKousin(d); } catch (e) { console.error("kousinに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ticket-delete") {
         try {
           if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
