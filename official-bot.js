@@ -3420,7 +3420,7 @@ async function updateRanking() {
   if (!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
   const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"},{type:2,style:1,label:"更新",custom_id:"ranking-update"}]}]};
   if (vending.config && vending.config.rankingMessageId) {
-    try { await api("PATCH","/channels/1582491382780661850/messages/"+vending.config.rankingMessageId,body); return; } catch(e){}
+    try { await api("PATCH","/channels/1582491382780661850/messages/"+vending.config.rankingMessageId,body); console.log("ランキング更新OK", top.length); return; } catch(e){ console.error("ランキングPATCH失敗", e.message); }
   }
   const msg=await api("POST","/channels/1582491382780661850/messages",body);
   if (vending.config) { vending.config.rankingMessageId=msg.id; saveVending(); }
