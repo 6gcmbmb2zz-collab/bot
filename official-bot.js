@@ -622,104 +622,12 @@ async function handleCreateForum(d) {
 }
 
 
+function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:4,label:"購入者ロール全削除",custom_id:"admin-del-buyer-roles"}]},{type:1,components:[{type:2,style:1,label:"自販機パネル更新",custom_id:"vending-panel-update"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await api("PATCH","/channels/"+d.channel_id+"/messages/"+d.message.id,{content:"運営パネル",components:adminPanelComponents()}); await replyInteraction(d,{content:"運営パネルを更新したよ。"});}
 async function handleAdminPanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
-    content: "運営パネル",
-    components: [{ type: 1, components: [
-      { type: 2, style: 1, label: "チャンネル並べ替え", custom_id: "admin-sort-channels" },
-      { type: 2, style: 1, label: "チケット並べ替え", custom_id: "admin-sort-ticket" },
-      { type: 2, style: 4, label: "チャンネル削除", custom_id: "admin-delete-channels" },
-    ] }, { type: 1, components: [
-      { type: 2, style: 2, label: "商品説明投稿", custom_id: "admin-post-product" },
-      { type: 2, style: 3, label: "商品チャンネル作成", custom_id: "admin-create-product" },
-      { type: 2, style: 2, label: "購入者権限修正", custom_id: "admin-fix-buyer" },
-      { type: 2, style: 4, label: "購入者ロール全削除", custom_id: "admin-del-buyer-roles" },
-      { type: 2, style: 2, label: "商品名バージョン削除", custom_id: "admin-strip-version" },
-    ] }, { type: 1, components: [
-      { type: 2, style: 2, label: "チャンネル名バージョン削除", custom_id: "admin-strip-channel" },
-      { type: 2, style: 1, label: "自販機パネル更新", custom_id: "vending-panel-update" },
-    ] }],
-  });
-  await replyInteraction(d, { content: "運営パネルを投稿したよ。" });
-}
-async function handleSortChannels(d) {
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
-  const categoryIds = ["1581248619426750495", "1581637365594857503", "1581637402974490719", "1581570613988818984"];
-  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-  const results = [];
-  for (const catId of categoryIds) {
-    const cat = channels.find((c) => c.id === catId && c.type === 4);
-    if (!cat) { results.push(catId + "：カテゴリが見つからなかった"); continue; }
-    const children = channels.filter((c) => c.parent_id === catId && c.type !== 4)
-      .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
-    if (!children.length) { results.push(cat.name + "：チャンネルなし"); continue; }
-    try {
-      await api("PATCH", "/guilds/" + d.guild_id + "/channels",
-        children.map((c, i) => ({ id: c.id, position: i })));
-      results.push(cat.name + "：" + children.length + "個を並べ替えた");
-    } catch (e) {
-      results.push(cat.name + "：失敗（" + e.message + "）");
-    }
-  }
-  await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
-    { content: results.join("\n") });
-}
-
-
-async function handleSortTicketChannels(d) {
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
-  try {
-    const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-    const items = channels.filter((c) => c.parent_id === "1581252779140325427" && c.type !== 4);
-    if (!items.length) {
-      await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
-        { content: "そのカテゴリにチャンネルがないよ。" });
-      return;
-    }
-    const key = (name) => { const i = name.lastIndexOf("-"); return i >= 0 ? name.slice(i + 1) : name; };
-    const sorted = [...items].sort((a, b) =>
-      key(a.name).localeCompare(key(b.name), "ja", { numeric: true, sensitivity: "base" }) ||
-      a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
-    const base = Math.min(...items.map((c) => c.position || 0));
-    await api("PATCH", "/guilds/" + d.guild_id + "/channels",
-      sorted.map((c, i) => ({ id: c.id, position: base + i })));
-    const groups = [...new Set(sorted.map((c) => key(c.name)))];
-    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
-      { content: sorted.length + "個を名称ごとに並べ替えたよ。（" + groups.join("・") + "）" });
-  } catch (e) {
-    await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
-      { content: "並べ替えに失敗したよ：" + e.message });
-  }
-}
-const deleteChannelsSelections = new Map();
-async function handleDeleteChannelsForm(d, page) {
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  // スラッシュコマンドから開いた時は前回の選択をリセット（ページ送り・カテゴリ変更では保持）
-  if (page === undefined) {
-    const uid = d.member && d.member.user ? d.member.user.id : null;
-    if (uid) deleteChannelsSelections.delete(uid);
-  }
-  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-  const cats = channels.filter((c) => c.type === 4)
-    .sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
-  // カテゴリに入っていないチャンネルも選べるようにする
-  if (channels.some((c) => c.type !== 4 && !c.parent_id)) {
-    cats.unshift({ id: "__none__", name: "（カテゴリなし）", type: 4 });
-  }
-  const pages = Math.max(1, Math.ceil(cats.length / 25));
-  page = Math.min(Math.max(page || 0, 0), pages - 1);
-  const components = [{ type: 1, components: [{
-    type: 3, custom_id: "delete-channels-cat", placeholder: "カテゴリを選択",
-    options: cats.slice(page * 25, page * 25 + 25).map((c) => ({ label: c.name.slice(0, 100), value: c.id })),
-  }] }];
-  if (pages > 1) components.push({ type: 1, components: [
-    { type: 2, style: 2, label: "前へ", custom_id: "delete-channels-catpage:" + (page - 1), disabled: page === 0 },
-    { type: 2, style: 2, label: (page + 1) + " / " + pages, custom_id: "delete-channels-noop", disabled: true },
-    { type: 2, style: 2, label: "次へ", custom_id: "delete-channels-catpage:" + (page + 1), disabled: page >= pages - 1 },
-  ] });
+    content: "運営パネル", components: adminPanelComponents() });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: "消すチャンネルのカテゴリを選んでね。（全" + cats.length + "カテゴリ）", components },
@@ -3719,7 +3627,7 @@ function connect() {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-post-product") {
         try { await handlePostProductMessages(d); } catch (e) { console.error("post-product-messagesに失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-channel") { try{await handleStripChannel(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-version") { try{await handleStripVersion(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-del-buyer-roles") { try{await handleDelBuyerRoles(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-fix-buyer") { try{await handleFixBuyer(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
+      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-panel-update") { try{await handleAdminPanelUpdate(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-channel") { try{await handleStripChannel(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-version") { try{await handleStripVersion(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-del-buyer-roles") { try{await handleDelBuyerRoles(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-fix-buyer") { try{await handleFixBuyer(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-cat") {
         try { await handlePostProductCat(d); } catch (e) { console.error("post-product-catに失敗:", e.message); }
