@@ -3547,6 +3547,19 @@ let heartbeatPingMs = null;
 let reconnectDelay = 1000;
 let stopped = false;
 
+
+let botUserId = null;
+const ticketCategoryId = "1581252779140325427";
+const ticketChannelParents = new Map();
+async function notifyTicketOwner(text) {
+  const uid = vending.config && vending.config.notifyUserId;
+  if (!uid) return;
+  try { const dm = await api("POST", "/users/@me/channels", { recipient_id: uid }); await api("POST", "/channels/" + dm.id + "/messages", { content: text }); } catch (e) { console.error("チケット通知に失敗:", e.message); }
+}
+async function refreshTicketChannelParents(guildId) {
+  try { const chs = await api("GET", "/guilds/" + guildId + "/channels"); for (const c of chs) ticketChannelParents.set(c.id, c.parent_id || null); } catch (e) {}
+}
+
 function connect() {
   const ws = new WebSocket("wss://gateway.discord.gg/?v=10&encoding=json");
 
@@ -3571,15 +3584,29 @@ function connect() {
         op: 2, // Identify
         d: {
           token,
-          intents: 1, // Guilds のみ。スラッシュコマンドには特権インテント不要
+          intents: 1 | 512, // Guilds + GuildMessages（チケット通知用、MessageContent特権は使わない）
           properties: { os: "linux", browser: "official-bot-starter", device: "official-bot-starter" },
         },
       }));
     } else if (op === 11) { // Heartbeat ACK
       if (lastHeartbeatSent) heartbeatPingMs = Date.now() - lastHeartbeatSent;
     } else if (op === 0 && t === "READY") {
+      botUserId = d.user.id;
       reconnectDelay = 1000;
+      for (const g of d.guilds || []) refreshTicketChannelParents(g.id);
       console.log("ログインOK: " + d.user.username + "（/ping で試してね）");
+    } else if (op === 0 && t === "CHANNEL_CREATE") {
+      ticketChannelParents.set(d.id, d.parent_id || null);
+      if (d.parent_id === ticketCategoryId) await notifyTicketOwner("チケットが開かれたよ：<#" + d.id + ">（" + d.name + "）");
+    } else if (op === 0 && t === "CHANNEL_UPDATE") {
+      ticketChannelParents.set(d.id, d.parent_id || null);
+    } else if (op === 0 && t === "CHANNEL_DELETE") {
+      ticketChannelParents.delete(d.id);
+    } else if (op === 0 && t === "MESSAGE_CREATE") {
+      if (d.author && !d.author.bot && d.author.id !== botUserId && !(vending.config && String(d.author.id) === String(vending.config.notifyUserId))) {
+        if (!ticketChannelParents.has(d.channel_id) && d.guild_id) await refreshTicketChannelParents(d.guild_id);
+        if (ticketChannelParents.get(d.channel_id) === ticketCategoryId) await notifyTicketOwner("チケットでメッセージだよ：<#" + d.channel_id + "> " + (d.author.username || "") + " さん");
+      }
     } else if (op === 0 && t === "INTERACTION_CREATE") {
       if (d.type === 3 && d.data && d.data.custom_id === "verify") {
         try { await handleVerifyButton(d); } catch (e) { console.error("認証に失敗:", e.message); }
