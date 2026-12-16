@@ -3308,6 +3308,17 @@ async function handleVendingPayModal(d) {
   const permanentFee = permanentIds.reduce((sum, id) => sum + Math.round(entries.find((e) => e.p.id === id).price * 2.5), 0);
   const baseTotal = entries.reduce((sum, e) => sum + e.price * e.qty, 0) + permanentFee;
   const total = sel.payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
+  const existing = sel.fromChannelId ? Object.values(vending.orders).find((o)=>o.channelId===sel.fromChannelId && o.userId===userId && o.status!=="cancelled") : null;
+  if (existing) {
+    existing.price += total;
+    existing.productName += "、" + entries.map((e)=>e.p.name+"×"+e.qty).join("、");
+    existing.itemSnapshots = [...(existing.itemSnapshots||[]), ...entries.map((e)=>({id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId}))];
+    if (existing.status === "paid") existing.status = "waiting";
+    saveVending(); vendingSelections.delete(userId);
+    await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円").join("\n") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
+    await replyInteraction(d, { content: "追加注文を受け付けたよ。更新後の合計は" + existing.price + "円だよ。" });
+    return;
+  }
   vending.seq += 1;
   const orderId = String(vending.seq);
   const ch = await api("POST", "/guilds/" + d.guild_id + "/channels", {
@@ -3720,7 +3731,7 @@ function connect() {
         } catch (e) { console.error("パネル更新に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("vending-paytype:")) {
         const uid = d.member && d.member.user ? d.member.user.id : null;
-        if (uid) vendingSelections.set(uid, { productIds: [], payType: d.data.custom_id.split(":")[1], expires: Date.now() + 10 * 60 * 1000 });
+        if (uid) vendingSelections.set(uid, { productIds: [], payType: d.data.custom_id.split(":")[1], fromChannelId: d.channel_id, expires: Date.now() + 10 * 60 * 1000 });
         try { await handleVendingOpen(d); } catch (e) { console.error("支払い方法選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
