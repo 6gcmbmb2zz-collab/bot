@@ -659,6 +659,8 @@ async function handleDeleteChannelsCat(d, catId, page) {
   });
 }
 const deleteChannelsSelections=new Map();
+async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); let n=0; for(const cat of channels.filter(c=>c.type===4)){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++){await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); n++;}} await editDeferred(d,n+"個並べ替えたよ。");}
+async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id==="1581252779140325427").sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++) await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
 async function handleDeleteChannelsForm(d,page=0){
  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
  const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
