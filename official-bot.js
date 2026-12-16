@@ -3500,7 +3500,7 @@ async function handleVendingConfirm(d) {
     });
   }
   for (const it of items) {
-    const text = "### " + it.name + "\n" + it.deliveryText;
+    const text = "### " + it.name + "\n" + String(it.deliveryText||"").replace("ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。","運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。");
     for (let i = 0; i < text.length; i += 1900) {
       await api("POST", "/channels/" + o.channelId + "/messages", { content: text.slice(i, i + 1900) });
     }
