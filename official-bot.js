@@ -633,6 +633,7 @@ async function handleAdminPanel(d) {
     ] }, { type: 1, components: [
       { type: 2, style: 2, label: "商品説明投稿", custom_id: "admin-post-product" },
       { type: 2, style: 3, label: "商品チャンネル作成", custom_id: "admin-create-product" },
+      { type: 2, style: 2, label: "購入者権限修正", custom_id: "admin-fix-buyer" },
     ] }],
   });
   await replyInteraction(d, { content: "運営パネルを投稿したよ。" });
@@ -2341,6 +2342,21 @@ async function handlePostProductModal(d, ids) {
   await editDeferred(d, done.length + "個のチャンネルに投稿したよ。\n" + done.join(", "));
 }
 
+async function handleFixBuyer(d){
+ if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
+ await deferInteraction(d);
+ const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
+ const roles=await api("GET","/guilds/"+d.guild_id+"/roles");
+ let n=0;
+ for(const ch of channels.filter(c=>c.parent_id==="1581570613988818984"&&c.type===0)){
+  let role=roles.find(r=>r.name===ch.name+"購入者");
+  if(!role){role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者",color:0x8F8CC3});roles.push(role);}
+  const cat=channels.find(c=>c.id==="1581570613988818984");
+  const overwrites=[...(cat.permission_overwrites||[]).filter(o=>o.id!==d.guild_id&&!roles.some(r=>r.id===o.id&&r.name.endsWith("購入者"))),{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:role.id,type:0,allow:"1024",deny:"0"}];
+  await api("PATCH","/channels/"+ch.id,{permission_overwrites:overwrites}); n++;
+ }
+ await editDeferred(d,n+"個の購入者専用チャンネルを修正したよ。");
+}
 async function handleCreateProductChannel(d) {
   await productCategorySelect(d, "create-product-cat", "商品チャンネルを作るカテゴリを選んでね。");
 }
@@ -3667,7 +3683,7 @@ function connect() {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-post-product") {
         try { await handlePostProductMessages(d); } catch (e) { console.error("post-product-messagesに失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
+      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-fix-buyer") { try{await handleFixBuyer(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-cat") {
         try { await handlePostProductCat(d); } catch (e) { console.error("post-product-catに失敗:", e.message); }
