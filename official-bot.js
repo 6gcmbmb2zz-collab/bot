@@ -3360,6 +3360,7 @@ async function handleVendingPayModal(d) {
     { type: 2, style: 2, label: "導入②", custom_id: "guide-file:02_LiveContainer.html" },
     { type: 2, style: 2, label: "PC", custom_id: "guide-file:03_iLoader.html" },
     { type: 2, style: 2, label: "VPN", custom_id: "guide-file:04_VPN.html" },
+    { type: 2, style: 5, label: "リンク", url: "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr" },
   ] }];
   const fullOrderText = orderHead + itemLines.join("\n") + orderTail;
   if (fullOrderText.length <= 1900) {
