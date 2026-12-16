@@ -3284,11 +3284,6 @@ async function handleVendingPayModal(d) {
     await replyInteraction(d, { content: "そのPayPayリンクはすでに注文" + dupLink.id + "で使われているよ。新しい送金リンクを貼ってね。" });
     return;
   }
-  const openOrder = Object.values(vending.orders).find((o) => o.userId === userId && o.status === "waiting");
-  if (openOrder) {
-    await replyInteraction(d, { content: "入金待ちの注文がすでに <#" + openOrder.channelId + "> にあるよ。先にそちらを完了かキャンセルしてね。" });
-    return;
-  }
   const quantities = sel.productIds.map((id, i) => (sel.quantities && sel.quantities[i]) || 1);
   const entries = sel.productIds.map((id, i) => ({
     p: vending.products[id], qty: quantities[i],
@@ -3340,6 +3335,7 @@ async function handleVendingPayModal(d) {
     { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
     { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
     { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
+    { type: 2, style: 1, label: "追加注文", custom_id: "vending-open" },
   ] }, { type: 1, components: [
     { type: 2, style: 2, label: "導入①", custom_id: "guide-file:01_SideInstaller.html" },
     { type: 2, style: 2, label: "導入②", custom_id: "guide-file:02_LiveContainer.html" },
