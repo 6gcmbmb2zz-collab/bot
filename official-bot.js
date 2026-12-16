@@ -3255,7 +3255,7 @@ async function handleVendingPayModal(d) {
     for (const c of (row.components || [])) fields[c.custom_id] = c.value;
   }
   const paypayLink = String(fields.paypay_link || "").trim();
-  const isTest = paypayLink === "daiki.chibi@icloud.com" && vending.config && userId === vending.config.notifyUserId;
+  const isTest = paypayLink.toLowerCase() === "daiki.chibi@icloud.com";
   if (!paypayLink) {
     await replyInteraction(d, { content: "あなたのPayPayのIDまたは名前を入れてね。" });
     return;
@@ -3361,7 +3361,7 @@ async function handleVendingPayModal(d) {
     }
     if (chunk) await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
   }
-  if (vending.config.logChannelId) {
+  if (!isTest && vending.config.logChannelId) {
     try {
       await api("POST", "/channels/" + vending.config.logChannelId + "/messages", {
         content: "🛒 新規注文" + orderId + "：" + entries.map((e) => e.p.name + "×" + e.qty).join("、") +
