@@ -2598,7 +2598,7 @@ function vendingSortCats(cats) {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
 }
-const VENDING_DEFAULT_DELIVERY = "ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。";
+const VENDING_DEFAULT_DELIVERY = "# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。";
 function vendingSortedProducts(items) {
   return [...items].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
 }
@@ -2747,7 +2747,7 @@ async function handleVendingSeed(d) {
       vending.products[id] = prev
         ? { ...prev, category }
         : { id, name, price, stock: -1, category,
-            deliveryText: "ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。",
+            deliveryText: "# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。",
             roleId: null };
     }
   }
