@@ -3360,7 +3360,7 @@ async function handleVendingPayModal(d) {
     { type: 2, style: 2, label: "導入②", custom_id: "guide-file:02_LiveContainer.html" },
     { type: 2, style: 2, label: "PC", custom_id: "guide-file:03_iLoader.html" },
     { type: 2, style: 2, label: "VPN", custom_id: "guide-file:04_VPN.html" },
-    { type: 2, style: 5, label: "リンク", url: "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr" },
+    { type: 2, style: 2, label: "リンク", custom_id: "paypay-link-post" },
   ] }];
   const fullOrderText = orderHead + itemLines.join("\n") + orderTail;
   if (fullOrderText.length <= 1900) {
@@ -3812,6 +3812,8 @@ function connect() {
         try { await handleRankingDelSelect(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-update") {
         try { await handleRankingUpdate(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "paypay-link-post") {
+        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); await api("POST", "/channels/" + d.channel_id + "/messages", { content: "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr" }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
