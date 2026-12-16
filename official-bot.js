@@ -628,10 +628,7 @@ async function handleAdminPanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
     content: "運営パネル", components: adminPanelComponents() });
-  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
-    type: 4,
-    data: { flags: 64, content: "消すチャンネルのカテゴリを選んでね。（全" + cats.length + "カテゴリ）", components },
-  });
+  await replyInteraction(d, { content: "運営パネルを投稿したよ。" });
 }
 async function handleDeleteChannelsCat(d, catId, page) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
@@ -722,8 +719,8 @@ async function handleDeleteChannelsConfirm(d) {
   const allRoles = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]);
   for (const id of ids) {
     try { const ch=allCh.find(c=>c.id===id); await api("DELETE", "/channels/" + id); ok++;
-      if(ch){ const buyer=allCh.find(c=>c.parent_id==="1581570613988818984"&&c.name===ch.name&&c.id!==id); if(buyer) await api("DELETE","/channels/"+buyer.id).catch(()=>{});
-        const role=allRoles.find(r=>r.name===ch.name+"購入者"); if(role) await api("DELETE","/guilds/"+d.guild_id+"/roles/"+role.id).catch(()=>{}); }
+      if(ch){ const buyer=allCh.find(c=>c.parent_id==="1581570613988818984"&&(c.name===ch.name||c.name===ch.name+"-購入者専用")&&c.id!==id); if(buyer) await api("DELETE","/channels/"+buyer.id).catch(()=>{});
+        const role=allRoles.find(r=>r.name===ch.name+"-購入者専用購入者"||r.name===ch.name+"購入者専用購入者"||r.name===ch.name+"購入者"); if(role) await api("DELETE","/guilds/"+d.guild_id+"/roles/"+role.id).catch(()=>{}); }
     } catch (e) { failed.push(id); }
   }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
@@ -2289,7 +2286,7 @@ async function handleFixBuyer(d){
  const roles=await api("GET","/guilds/"+d.guild_id+"/roles");
  let n=0;
  for(const ch of channels.filter(c=>c.parent_id==="1581570613988818984"&&c.type===0)){
-  let role=roles.find(r=>r.name===ch.name+"購入者");
+  let role=roles.find(r=>r.name===ch.name+"-購入者専用購入者"||r.name===ch.name+"購入者専用購入者"||r.name===ch.name+"購入者");
   if(!role){role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者",color:0x8F8CC3});roles.push(role);}
   const cat=channels.find(c=>c.id==="1581570613988818984");
   const overwrites=[...(cat.permission_overwrites||[]).filter(o=>o.id!==d.guild_id&&!roles.some(r=>r.id===o.id&&r.name.endsWith("購入者"))),{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:role.id,type:0,allow:"1024",deny:"0"}];
