@@ -636,6 +636,7 @@ async function handleAdminPanel(d) {
       { type: 2, style: 2, label: "購入者権限修正", custom_id: "admin-fix-buyer" },
       { type: 2, style: 4, label: "購入者ロール全削除", custom_id: "admin-del-buyer-roles" },
       { type: 2, style: 2, label: "商品名バージョン削除", custom_id: "admin-strip-version" },
+      { type: 2, style: 2, label: "チャンネル名バージョン削除", custom_id: "admin-strip-channel" },
     ] }, { type: 1, components: [
       { type: 2, style: 1, label: "自販機パネル更新", custom_id: "vending-panel-update" },
     ] }],
@@ -2379,6 +2380,16 @@ async function handleStripVersion(d){
  for(const p of Object.values(vending.products)){const old=p.name; p.name=p.name.replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"").replace(/\s+\d+(\.\d+)*\s+iOS$/i,"").trim(); if(p.name!==old)n++;}
  saveVending(); await replyInteraction(d,{content:n+"個の商品名からバージョンを消したよ。パネルを更新してね。"});
 }
+async function handleStripChannel(d){
+ if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
+ await deferInteraction(d);
+ const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); let n=0;
+ for(const ch of channels.filter(c=>c.type===0)){
+  const name=ch.name.replace(/-\d+(-\d+)*(-beta\d+)?(-ig-\d+(-\d+)*)?(-ios)?$/i,"").replace(/-\d+(-\d+)*$/,"");
+  if(name&&name!==ch.name){await api("PATCH","/channels/"+ch.id,{name}).catch(()=>{});n++;}
+ }
+ await editDeferred(d,n+"個のチャンネル名からバージョンを消したよ。");
+}
 async function handleCreateProductChannel(d) {
   await productCategorySelect(d, "create-product-cat", "商品チャンネルを作るカテゴリを選んでね。");
 }
@@ -3708,7 +3719,7 @@ function connect() {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-post-product") {
         try { await handlePostProductMessages(d); } catch (e) { console.error("post-product-messagesに失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-version") { try{await handleStripVersion(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-del-buyer-roles") { try{await handleDelBuyerRoles(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-fix-buyer") { try{await handleFixBuyer(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
+      } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-channel") { try{await handleStripChannel(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-version") { try{await handleStripVersion(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-del-buyer-roles") { try{await handleDelBuyerRoles(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-fix-buyer") { try{await handleFixBuyer(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-cat") {
         try { await handlePostProductCat(d); } catch (e) { console.error("post-product-catに失敗:", e.message); }
