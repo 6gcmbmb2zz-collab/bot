@@ -782,9 +782,13 @@ async function handleDeleteChannelsConfirm(d) {
   if (userId) deleteChannelsSelections.delete(userId);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   let ok = 0; const failed = [];
+  const allCh = await api("GET", "/guilds/" + d.guild_id + "/channels").catch(()=>[]);
+  const allRoles = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]);
   for (const id of ids) {
-    try { await api("DELETE", "/channels/" + id); ok++; }
-    catch (e) { failed.push(id); }
+    try { const ch=allCh.find(c=>c.id===id); await api("DELETE", "/channels/" + id); ok++;
+      if(ch){ const buyer=allCh.find(c=>c.parent_id==="1581570613988818984"&&c.name===ch.name&&c.id!==id); if(buyer) await api("DELETE","/channels/"+buyer.id).catch(()=>{});
+        const role=allRoles.find(r=>r.name===ch.name+"購入者"); if(role) await api("DELETE","/guilds/"+d.guild_id+"/roles/"+role.id).catch(()=>{}); }
+    } catch (e) { failed.push(id); }
   }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
     { content: ok + "個消したよ。" + (failed.length ? "\n失敗：" + failed.length + "個" : "") });
