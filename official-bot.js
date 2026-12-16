@@ -2942,7 +2942,7 @@ async function handleVendingAddModal(d) {
   vending.products[id] = { id, name: fullName, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || VENDING_DEFAULT_DELIVERY, roleId: null };
-  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=f.name.toLowerCase().replace(/[\s\/]+/g,"-"); if(chs.some(c=>c.name===norm)){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===norm+"-購入者専用購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:norm+"-購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id;}}catch(e){}
+  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=f.name.toLowerCase().replace(/[\s\/]+/g,"-"); if(chs.some(c=>c.name===norm)){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===norm+"購入者専用購入者"||r.name===norm+"-購入者専用購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:norm+"-購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id;}}catch(e){}
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
