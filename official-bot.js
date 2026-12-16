@@ -658,6 +658,26 @@ async function handleDeleteChannelsCat(d, catId, page) {
     data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）" + (() => { const uid = d.member && d.member.user ? d.member.user.id : null; const cur = uid ? deleteChannelsSelections.get(uid) : null; return cur && cur.length ? "\n選択中: " + cur.length + "個（ページやカテゴリを変えても保持されるよ）" : ""; })(), components },
   });
 }
+async function handleDeleteChannelsForm(d,page=0){
+ if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
+ const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
+ const cats=channels.filter(c=>c.type===4).sort((a,b)=>a.position-b.position);
+ const opts=cats.slice(page*25,page*25+25).map(c=>({label:c.name.slice(0,100),value:c.id}));
+ const rows=[{type:1,components:[{type:3,custom_id:"delete-channels-cat",placeholder:"カテゴリを選んでね",options:opts}]}];
+ if(cats.length>25) rows.push({type:1,components:[{type:2,style:2,label:"次へ",custom_id:"delete-channels-catpage:"+(page+1)}]});
+ await replyInteraction(d,{content:"消したいチャンネルのカテゴリを選んでね。",components:rows});
+}
+async function handleDeleteChannelsCat(d,catId,page=0){
+ if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
+ catId=catId||(d.data.values||[])[0];
+ const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
+ const targets=channels.filter(c=>c.parent_id===catId&&c.type!==4).sort((a,b)=>a.position-b.position);
+ const opts=targets.slice(page*25,page*25+25).map(c=>({label:c.name.slice(0,100),value:c.id}));
+ if(!opts.length){await replyInteraction(d,{content:"チャンネルはないよ。"});return;}
+ const rows=[{type:1,components:[{type:3,custom_id:"delete-channels-select:"+catId,placeholder:"消すチャンネルを選んでね",min_values:1,max_values:opts.length,options:opts}]}];
+ if(targets.length>(page+1)*25) rows.push({type:1,components:[{type:2,style:2,label:"次へ",custom_id:"delete-channels-page:"+catId+":"+(page+1)}]});
+ await replyInteraction(d,{content:"消すチャンネルを選んでね。",components:rows});
+}
 async function handleDeleteChannelsSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
