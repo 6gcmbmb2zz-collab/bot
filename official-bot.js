@@ -2339,7 +2339,7 @@ async function handleCreateProductModal(d, catId) {
   const buyerCat = channels.find((c) => c.id === "1581570613988818984" && c.type === 4);
   if (!cat || !buyerCat) { await editDeferred(d, "カテゴリが見つからなかったよ。"); return; }
   const product = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: catId, permission_overwrites: cat.permission_overwrites || [] });
-  const role = await api("POST", "/guilds/" + d.guild_id + "/roles", { name: name + "購入者専用購入者", color: 0x8F8CC3 });
+  const role = await api("POST", "/guilds/" + d.guild_id + "/roles", { name: name + "購入者専用購入者", color: 0x8F8CC3, permissions: "1024" });
   const rolesAll = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]); const overwrites = [...(buyerCat.permission_overwrites || []).filter((o)=>o.id!==d.guild_id && !rolesAll.some((r)=>r.id===o.id && r.name.endsWith("購入者"))), { id: d.guild_id, type: 0, allow: "0", deny: "1024" }, { id: role.id, type: 0, allow: "1024", deny: "0" }];
   const buyer = await api("POST", "/guilds/" + d.guild_id + "/channels", { name: name + "-購入者専用", type: 0, parent_id: buyerCat.id, permission_overwrites: overwrites });
   await editDeferred(d, "作ったよ。商品: <#" + product.id + "> / 購入者専用: <#" + buyer.id + "> / ロール: <@&" + role.id + ">");
@@ -2942,7 +2942,7 @@ async function handleVendingAddModal(d) {
   vending.products[id] = { id, name: fullName, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || VENDING_DEFAULT_DELIVERY, roleId: null };
-  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=f.name.toLowerCase().replace(/[\s\/]+/g,"-"); if(chs.some(c=>c.name===norm)){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===norm+"購入者専用購入者"||r.name===norm+"-購入者専用購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:norm+"-購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id;}}catch(e){}
+  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=f.name.replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"").toLowerCase().replace(/[\s\/]+/g,"-").replace(/\+/g,"-"); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>c.name===norm||c.name===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===ch.name+"購入者専用購入者"||r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id;}}catch(e){}
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
@@ -3132,6 +3132,15 @@ async function handleVendingCheckout(d) {
   });
 }
 
+function alreadyPermanentIds(userId, fromChannelId) {
+  const ids = new Set();
+  for (const o of Object.values(vending.orders || {})) {
+    if (o.userId !== userId || o.isTest) continue;
+    if (o.status === "paid" || (fromChannelId && o.channelId === fromChannelId && o.status !== "cancelled"))
+      for (const id of o.permanentIds || []) ids.add(id);
+  }
+  return ids;
+}
 function vendingPermanentFee(sel) {
   return (sel.permanentIds || []).reduce((sum, id) => {
     const i = sel.productIds.indexOf(id);
@@ -3165,7 +3174,8 @@ async function handleVendingPermanentSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now()) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
-  sel.permanentIds = (d.data.values || []).filter((id) => sel.productIds.includes(id));
+  const alreadyPerm = alreadyPermanentIds(userId, sel.fromChannelId);
+  sel.permanentIds = (d.data.values || []).filter((id) => sel.productIds.includes(id) && !alreadyPerm.has(id));
   sel.expires = Date.now() + 10 * 60 * 1000;
   await vendingFinalConfirm(d, sel);
 }
@@ -3202,7 +3212,9 @@ async function handleVendingQtyModal(d) {
   sel.permanentIds = [];
   sel.expires = Date.now() + 10 * 60 * 1000;
   const excludedIds = vending.config && vending.config.permanentExcludedIds;
+  const alreadyPerm = alreadyPermanentIds(userId, sel.fromChannelId);
   const eligible = sel.productIds.filter((id) => {
+    if (alreadyPerm.has(id)) return false;
     if (excludedIds) return !excludedIds.includes(id);
     const n = vending.products[id].name;
     return !n.includes("脱獄プロンプト") && !n.includes("IPA作成");
@@ -3256,7 +3268,7 @@ async function handleVendingPayModal(d) {
     for (const c of (row.components || [])) fields[c.custom_id] = c.value;
   }
   const paypayLink = String(fields.paypay_link || "").trim();
-  const isTest = paypayLink.toLowerCase() === "daiki.chibi@icloud.com";
+  const isTest = paypayLink.toLowerCase() === "daiki.chibi@icloud.com" && !!vending.config && String(vending.config.notifyUserId||"") === String(userId);
   if (!paypayLink) {
     await replyInteraction(d, { content: "あなたのPayPayのIDまたは名前を入れてね。" });
     return;
@@ -3290,17 +3302,20 @@ async function handleVendingPayModal(d) {
   const total = sel.payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
   const existing = sel.fromChannelId ? Object.values(vending.orders).find((o)=>o.channelId===sel.fromChannelId && o.userId===userId && o.status!=="cancelled") : null;
   if (existing) {
+    if (existing.status === "paid" && existing.stockCountedCount == null) existing.stockCountedCount = (existing.itemSnapshots || []).length;
+    existing.isTest = !!existing.isTest && isTest;
     existing.price += total;
-    existing.productName += "、" + entries.map((e)=>e.p.name+"×"+e.qty).join("、");
+    existing.productName += "、" + entries.map((e)=>e.p.name+"×"+e.qty).join("、") + (permanentIds.length ? "、永久更新：" + permanentIds.map((id) => vending.products[id].name).join("、") : "");
     existing.permanentIds=[...new Set([...(existing.permanentIds||[]),...permanentIds])]; existing.itemSnapshots = [...(existing.itemSnapshots||[]), ...entries.map((e)=>({id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId}))];
     if (existing.status === "paid") existing.status = "waiting";
     saveVending(); vendingSelections.delete(userId);
     try { const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100"); const first=[...msgs].reverse().find((m)=>m.author&&m.author.bot&&String(m.content||"").includes("合計")); if(first) await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円")}); } catch(e){}
-    await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円").join("\n") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
-    if (!isTest) { try { await api("POST", "/channels/1581248595582124046/messages", { embeds: [{ title: "自販機ログ（追加注文）", color: 0x8F8CC3, fields: [
+    const addLines = [...entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円"), ...permanentIds.map((id)=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find((e)=>e.p.id===id).price*2.5)+"円（商品価格の250%）")];
+    await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + addLines.join("\n") + (sel.payType === "lite" ? "\n（PayPayマネーライト＋20%込み）" : "") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
+    if (!existing.isTest) { try { await api("POST", "/channels/1581248595582124046/messages", { embeds: [{ title: "自販機ログ（追加注文）", color: 0x8F8CC3, fields: [
       { name: "注文番号", value: String(existing.id), inline: true },
       { name: "購入者", value: "<@" + userId + ">", inline: true },
-      { name: "追加商品", value: entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円").join("\n").slice(0,1024) },
+      { name: "追加商品", value: addLines.join("\n").slice(0,1024) },
       { name: "更新後の合計", value: existing.price + "円", inline: true },
     ], timestamp: new Date().toISOString() }] }); } catch(e){} }
     await replyInteraction(d, { content: "追加注文を受け付けたよ。更新後の合計は" + existing.price + "円だよ。" });
@@ -3389,7 +3404,7 @@ async function handleVendingPayModal(d) {
 }
 
 async function updateRanking() {
-  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
+  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && !o.isTest && String(o.paypayLink||"").toLowerCase() !== "daiki.chibi@icloud.com" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
     .sort((a,b) => (b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,5);
   const embeds = [];
   for (let i=0;i<top.length;i++) {
@@ -3415,7 +3430,7 @@ async function handleRankingReset(d) {
 }
 async function handleRankingDelOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
-  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
+  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && !o.isTest && String(o.paypayLink||"").toLowerCase() !== "daiki.chibi@icloud.com" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
     .sort((a,b)=>(b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,25);
   if (!top.length) { await replyInteraction(d, { content: "ランキングに何もないよ。" }); return; }
   await replyInteraction(d, { content: "ランキングから消すものを選んでね。", components: [{ type:1, components:[{ type:3, custom_id:"ranking-del-select", min_values:1, max_values:top.length, options: top.map((o,i)=>({label:((i+1)+"位 "+o.price+"円 注文"+o.id).slice(0,100), value:String(o.userId), description:String(o.productName||"").slice(0,100)})) }]}] });
@@ -3490,21 +3505,23 @@ async function handleVendingConfirm(d) {
   });
   o.status = "paid";
   o.paidAt = Date.now();
-  for (const it of items) {
+  for (const it of items.slice(o.stockCountedCount || 0)) {
     const p = vending.products[it.id];
     if (!o.isTest && p && p.stock > 0) p.stock = Math.max(0, p.stock - (it.qty || 1));
   }
+  o.stockCountedCount = items.length;
   saveVending();
   const allRoles = await api("GET", "/guilds/" + o.guildId + "/roles").catch(()=>[]);
+  const roleFailures = [];
   for (const p of items.filter(x=>(o.permanentIds||[]).includes(x.id))) {
     const norm = String(p.name||"").replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"").toLowerCase().replace(/[\s\/]+/g,"-").replace(/\+/g,"-");
-    const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const roleId = p.roleId || (allRoles.find((r)=>(r.name===alias+"-購入者専用購入者"||r.name===norm+"-購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"))||{}).id;
-    if (!roleId) continue;
+    const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const roleId = (allRoles.find((r)=>(r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"))||{}).id || p.roleId;
+    if (!roleId) { roleFailures.push(p.name); continue; }
     try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + roleId); }
-    catch (e) { console.error("購入者ロール付与に失敗:", e.message); }
+    catch (e) { console.error("購入者ロール付与に失敗:", e.message); roleFailures.push(p.name); }
   }
   try { if(!o.isTest) await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
-  await replyInteraction(d, { content: "入金確認して商品を渡したよ（注文" + o.id + "）。" });
+  await replyInteraction(d, { content: "入金確認して商品を渡したよ（注文" + o.id + "）。" + (roleFailures.length ? "\n⚠️ 購入者ロールを付けられなかった：" + roleFailures.join("、") + "。手動で付けてね。" : "") });
 }
 async function handleVendingCancel(d) {
   const orderId = String(d.data.custom_id || "").split(":")[1];
