@@ -3292,7 +3292,7 @@ async function handleVendingPayModal(d) {
   if (existing) {
     existing.price += total;
     existing.productName += "、" + entries.map((e)=>e.p.name+"×"+e.qty).join("、");
-    existing.itemSnapshots = [...(existing.itemSnapshots||[]), ...entries.map((e)=>({id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId}))];
+    existing.permanentIds=[...new Set([...(existing.permanentIds||[]),...permanentIds])]; existing.itemSnapshots = [...(existing.itemSnapshots||[]), ...entries.map((e)=>({id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId}))];
     if (existing.status === "paid") existing.status = "waiting";
     saveVending(); vendingSelections.delete(userId);
     try { const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100"); const first=[...msgs].reverse().find((m)=>m.author&&m.author.bot&&String(m.content||"").includes("合計")); if(first) await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円")}); } catch(e){}
