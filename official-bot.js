@@ -658,6 +658,7 @@ async function handleDeleteChannelsCat(d, catId, page) {
     data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）" + (() => { const uid = d.member && d.member.user ? d.member.user.id : null; const cur = uid ? deleteChannelsSelections.get(uid) : null; return cur && cur.length ? "\n選択中: " + cur.length + "個（ページやカテゴリを変えても保持されるよ）" : ""; })(), components },
   });
 }
+const deleteChannelsSelections=new Map();
 async function handleDeleteChannelsForm(d,page=0){
  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
  const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
