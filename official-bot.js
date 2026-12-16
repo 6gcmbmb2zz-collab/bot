@@ -3114,7 +3114,7 @@ async function handleVendingSelect(d) {
   const productIds = [...new Set([...(prev && prev.expires > Date.now()
     ? prev.productIds.filter((id) => vending.products[id]) : []), ...picked])];
   const payType = prev && prev.payType ? prev.payType : "money";
-  vendingSelections.set(userId, { productIds, payType, expires: Date.now() + 10 * 60 * 1000 });
+  vendingSelections.set(userId, { productIds, payType, fromChannelId: prev && prev.fromChannelId, expires: Date.now() + 10 * 60 * 1000 });
   const baseTotal = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
   const total = payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
