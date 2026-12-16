@@ -3537,9 +3537,12 @@ async function handleVendingConfirm(d) {
     if (p && p.stock > 0) p.stock = Math.max(0, p.stock - (it.qty || 1));
   }
   saveVending();
+  const allRoles = await api("GET", "/guilds/" + o.guildId + "/roles").catch(()=>[]);
   for (const p of items) {
-    if (!p.roleId) continue;
-    try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + p.roleId); }
+    const norm = String(p.name||"").toLowerCase().replace(/\s+/g,"-");
+    const roleId = p.roleId || (allRoles.find((r)=>r.name===norm+"購入者")||{}).id;
+    if (!roleId) continue;
+    try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + roleId); }
     catch (e) { console.error("購入者ロール付与に失敗:", e.message); }
   }
   try { await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
