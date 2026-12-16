@@ -3315,6 +3315,7 @@ async function handleVendingPayModal(d) {
     existing.itemSnapshots = [...(existing.itemSnapshots||[]), ...entries.map((e)=>({id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId}))];
     if (existing.status === "paid") existing.status = "waiting";
     saveVending(); vendingSelections.delete(userId);
+    try { const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100"); const first=[...msgs].reverse().find((m)=>m.author&&m.author.bot&&String(m.content||"").includes("合計")); if(first) await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円")}); } catch(e){}
     await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円").join("\n") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
     if (!isTest) { try { await api("POST", "/channels/1581248595582124046/messages", { embeds: [{ title: "自販機ログ（追加注文）", color: 0x8F8CC3, fields: [
       { name: "注文番号", value: String(existing.id), inline: true },
