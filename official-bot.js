@@ -3497,7 +3497,7 @@ async function handleVendingConfirm(d) {
   saveVending();
   const allRoles = await api("GET", "/guilds/" + o.guildId + "/roles").catch(()=>[]);
   for (const p of items.filter(x=>(o.permanentIds||[]).includes(x.id))) {
-    const norm = String(p.name||"").toLowerCase().replace(/[\s\/]+/g,"-").replace(/\+/g,"-");
+    const norm = String(p.name||"").replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"").toLowerCase().replace(/[\s\/]+/g,"-").replace(/\+/g,"-");
     const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const roleId = p.roleId || (allRoles.find((r)=>(r.name===alias+"-購入者専用購入者"||r.name===norm+"-購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"))||{}).id;
     if (!roleId) continue;
     try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + roleId); }
