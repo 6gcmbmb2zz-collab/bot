@@ -622,7 +622,7 @@ async function handleCreateForum(d) {
 }
 
 
-function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:4,label:"購入者ロール全削除",custom_id:"admin-del-buyer-roles"}]},{type:1,components:[{type:2,style:1,label:"自販機パネル更新",custom_id:"vending-panel-update"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"}]},{type:1,components:[{type:2,style:1,label:"自販機パネル更新",custom_id:"vending-panel-update"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await api("PATCH","/channels/"+d.channel_id+"/messages/"+d.message.id,{content:"運営パネル",components:adminPanelComponents()}); await replyInteraction(d,{content:"運営パネルを更新したよ。"});}
 async function handleAdminPanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
