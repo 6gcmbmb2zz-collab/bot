@@ -2362,8 +2362,10 @@ async function handleCreateProductModal(d, catId) {
   const buyerCat = channels.find((c) => c.id === "1581570613988818984" && c.type === 4);
   if (!cat || !buyerCat) { await editDeferred(d, "カテゴリが見つからなかったよ。"); return; }
   const product = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: catId, permission_overwrites: cat.permission_overwrites || [] });
-  const buyer = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: buyerCat.id, permission_overwrites: buyerCat.permission_overwrites || [] });
-  await editDeferred(d, "作ったよ。商品: <#" + product.id + "> / 購入者専用: <#" + buyer.id + ">（どちらもカテゴリに権限同期）");
+  const role = await api("POST", "/guilds/" + d.guild_id + "/roles", { name: name + "購入者", color: 0x8F8CC3 });
+  const overwrites = [...(buyerCat.permission_overwrites || []).filter((o)=>o.id!==d.guild_id), { id: d.guild_id, type: 0, allow: "0", deny: "1024" }, { id: role.id, type: 0, allow: "1024", deny: "0" }];
+  const buyer = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: buyerCat.id, permission_overwrites: overwrites });
+  await editDeferred(d, "作ったよ。商品: <#" + product.id + "> / 購入者専用: <#" + buyer.id + "> / ロール: <@&" + role.id + ">");
 }
 
 const PRODUCT_CATEGORY_ID = "1581248619426750495";
