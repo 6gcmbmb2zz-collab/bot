@@ -234,7 +234,7 @@ async function executeLogin() {
   }
 
   // yay-login.jsの出力には画面情報が含まれる場合があるため、Discordへは出さない。
-  const result = await run("xvfb-run", ["-a", "node", path.join(__dirname, "yay-login.js")], 420000);
+  const result = await run("xvfb-run", ["-a", "-s", "-screen 0 800x600x24", "node", "--max-old-space-size=64", path.join(__dirname, "yay-login.js")], 420000);
   if (!result.timedOut && result.code === 0) {
     const text = "Yayへログインできたよ。次に「2 起動」を押してルームへ入ってね。";
     lastLoginResult = { ok: true, text, completedAt: Date.now() };

@@ -21,7 +21,7 @@ pkill -f chromium 2>/dev/null
 sleep 2
 rm -f /home/iphone/yay-profile/SingletonLock /home/iphone/yay-profile/SingletonCookie /home/iphone/yay-profile/SingletonSocket 2>/dev/null
 if [ -f yay-join.log ] && [ "$(wc -c < yay-join.log)" -gt 5242880 ]; then mv yay-join.log yay-join.log.old; fi
-nohup xvfb-run -a node yay-join.js "$YAY_ROOM" --music /home/iphone/silent.wav > yay-join.log 2>&1 &
+nohup xvfb-run -a -s "-screen 0 800x600x24" node --max-old-space-size=64 yay-join.js "$YAY_ROOM" --music /home/iphone/silent.wav > yay-join.log 2>&1 &
 echo "Yay bot起動: $YAY_ROOM"
 sleep 6
 if pgrep -f yay-join.js >/dev/null; then

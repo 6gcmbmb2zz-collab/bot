@@ -8,7 +8,7 @@ iPhone（Swipterm）で動かすbot置き場。端末側は `~/bot` に置く前
 | ファイル | 役割 |
 |---|---|
 | `official-bot.js` | ショップ鯖の公式bot。スラッシュコマンド全19個 |
-| `yay-join.js` / `yay-login.js` | Yay無音入室botと自動再ログイン |
+| `yay-join.js` / `yay-login.js` / `yay-light.js` | Yay無音入室botと自動再ログイン。映像・画像・フォント・通知・計測系を止め、通話維持に必要な通信と無音マイクだけ残す軽量設定 |
 | `yay-agent.js` | Discordの `/yay` からYay botを制御するiPhone側agent |
 | `update-yay-password.sh` | Yayパスワードだけを非表示入力で更新する |
 | `lol-presence.js` | LoLプレイ中表示トラッカー |

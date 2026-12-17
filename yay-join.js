@@ -12,6 +12,7 @@ const puppeteer = require("puppeteer-core");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
+const { lightChromiumArgs, prepareBrowser, preparePage, closeBlankPages, closeOtherPages } = require("./yay-light");
 
 const PROFILE_DIR = "/home/iphone/yay-profile";
 
@@ -28,7 +29,7 @@ function autoRelogin() {
     catch (e) { log("プロファイル削除エラー:", e.message); }
     const loginScript = path.join(__dirname, "yay-login.js");
     log("自動再ログイン: yay-login.js を実行します");
-    const child = spawn(process.execPath, [loginScript], { stdio: "inherit", env: process.env });
+    const child = spawn(process.execPath, ["--max-old-space-size=64", loginScript], { stdio: "inherit", env: process.env });
     child.on("error", function (e) { log("自動再ログイン: 起動エラー:", e.message); resolve(false); });
     child.on("close", function (code) {
       log("自動再ログイン: yay-login.js 終了コード =", code);
@@ -61,7 +62,7 @@ async function snapshot(page) {
     return await page.evaluate(function () {
       const texts = [];
       const els = document.querySelectorAll("button, [role=button], a, [aria-label]");
-      for (let i = 0; i < els.length; i++) {
+      for (let i = 0; i < els.length && i < 400 && texts.length < 50; i++) {
         const t = (els[i].innerText || els[i].textContent || "").trim();
         const al = els[i].getAttribute("aria-label") || "";
         const v = t || al;
@@ -128,6 +129,7 @@ async function followCallTab(state) {
       if (u.indexOf("call.yay.space") >= 0 && pages[i] !== state.page) {
         log("通話タブを検知。切り替えます:", u);
         state.page = pages[i];
+        await preparePage(state.page);
         return true;
       }
     }
@@ -147,8 +149,8 @@ function isInCall(snap) {
 }
 
 // ミュート強制（通常モード）: 「Mute」が見える=未ミュート → クリック
-async function enforceMute(page) {
-  const snap = await snapshot(page);
+async function enforceMute(page, knownSnap) {
+  const snap = knownSnap || await snapshot(page);
   if (hasBtn(snap, "Unmute")) return "muted";
   if (hasBtn(snap, "Mute")) {
     await clickByText(page, "Mute");
@@ -159,8 +161,8 @@ async function enforceMute(page) {
 }
 
 // ミュート解除の維持（音楽モード）: 「Unmute」が見える=ミュート中 → クリックして解除
-async function enforceUnmute(page) {
-  const snap = await snapshot(page);
+async function enforceUnmute(page, knownSnap) {
+  const snap = knownSnap || await snapshot(page);
   if (hasBtn(snap, "Mute")) return "unmuted";
   if (hasBtn(snap, "Unmute")) {
     await clickByText(page, "Unmute");
@@ -275,26 +277,19 @@ async function runSession() {
   cleanProfileLocks();
   const headless = !process.env.DISPLAY;
   log("Chromium 起動中... headless =", headless, "/ 音楽モード =", !!MUSIC_FILE);
-  const launchArgs = [
-    "--no-sandbox",
-    "--disable-gpu",
-    "--window-size=1280,900",
-    "--lang=ja-JP",
-    "--disable-blink-features=AutomationControlled",
-    "--use-fake-device-for-media-stream",
-    "--use-fake-ui-for-media-stream",
-    "--autoplay-policy=no-user-gesture-required"
-  ];
-  if (MUSIC_FILE) launchArgs.push("--use-file-for-fake-audio-capture=" + MUSIC_FILE);
   const browser = await puppeteer.launch({
     executablePath: "/usr/bin/chromium",
     headless: headless,
     userDataDir: PROFILE_DIR,
     ignoreDefaultArgs: ["--enable-automation"],
-    args: launchArgs
+    defaultViewport: { width: 800, height: 600, deviceScaleFactor: 0.5 },
+    args: lightChromiumArgs(MUSIC_FILE)
   });
+  await prepareBrowser(browser);
   const state = { page: await browser.newPage() };
   const page = state.page;
+  await preparePage(page);
+  await closeBlankPages(browser, page);
   await page.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
   await page.emulateTimezone("Asia/Tokyo");
   page.setDefaultTimeout(120000);
@@ -315,16 +310,17 @@ async function runSession() {
     return "restart";
   }
   if (joined) {
+    await closeOtherPages(browser, state.page);
     for (let i = 0; i < 3; i++) {
       const r = MUSIC_FILE ? await enforceUnmute(state.page) : await enforceMute(state.page);
       if (r !== "unknown") break;
       await sleep(5000);
     }
   }
-  log("常駐を開始します（30秒ごとに状態を点検します）");
+  log("常駐を開始します（45秒ごとに状態を点検します）");
   let n = 0;
   while (true) {
-    await sleep(30000);
+    await sleep(45000);
     n++;
     try {
       await followCallTab(state);
@@ -339,6 +335,7 @@ async function runSession() {
         log("退出状態を検知。再入室します");
         const ok = await joinStateMachine(state, 600);
         log("再入室結果:", ok);
+        if (ok === true) await closeOtherPages(browser, state.page);
         if (ok === "auth") {
           try { await browser.close(); } catch (e) {}
           return "auth";
@@ -349,8 +346,8 @@ async function runSession() {
           return "restart";
         }
       } else {
-        if (MUSIC_FILE) await enforceUnmute(state.page); else await enforceMute(state.page);
-        if (n % 24 === 0) log("生存確認 OK / URL:", snap.url);
+        if (MUSIC_FILE) await enforceUnmute(state.page, snap); else await enforceMute(state.page, snap);
+        if (n % 16 === 0) log("生存確認 OK / URL:", snap.url);
       }
     } catch (e) {
       log("監視エラー（継続します）:", e.message.slice(0, 80));

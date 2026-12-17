@@ -5,6 +5,7 @@
 // 使い方: xvfb-run -a node yay-login.js
 const fs = require("fs");
 const puppeteer = require("puppeteer-core");
+const { lightChromiumArgs, prepareBrowser, preparePage, closeBlankPages } = require("./yay-light");
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function log() {
@@ -33,18 +34,13 @@ function log() {
     headless: headless,
     userDataDir: "/home/iphone/yay-profile",
     ignoreDefaultArgs: ["--enable-automation"],
-    args: [
-      "--no-sandbox",
-      "--disable-gpu",
-      "--window-size=1280,900",
-      "--lang=ja-JP",
-      "--disable-blink-features=AutomationControlled",
-      "--use-fake-device-for-media-stream",
-      "--use-fake-ui-for-media-stream",
-      "--autoplay-policy=no-user-gesture-required"
-    ]
+    defaultViewport: { width: 800, height: 600, deviceScaleFactor: 0.5 },
+    args: lightChromiumArgs(null)
   });
+  await prepareBrowser(browser);
   const page = await browser.newPage();
+  await preparePage(page);
+  await closeBlankPages(browser, page);
   await page.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
   await page.emulateTimezone("Asia/Tokyo");
   page.setDefaultTimeout(120000);
@@ -161,9 +157,9 @@ function log() {
     await page.waitForSelector('input[name="password"]', { visible: true, timeout: 60000 });
     await sleep(1000);
   }
-  await page.type('input[name="email"]', email, { delay: 60 });
+  await page.type('input[name="email"]', email, { delay: 15 });
   await sleep(500);
-  await page.type('input[name="password"]', password, { delay: 60 });
+  await page.type('input[name="password"]', password, { delay: 15 });
   const diag = await page.evaluate(function () {
     const em = document.querySelector('input[name="email"]');
     const pw = document.querySelector('input[name="password"]');
@@ -193,8 +189,11 @@ function log() {
     log("有効な送信ボタンが無いため Enter で送信します");
     await page.keyboard.press("Enter");
   }
-  await sleep(12000);
-  const state = await page.evaluate(function () {
+  let state = null;
+  for (let wait = 0; wait < 12; wait++) {
+    await sleep(1000);
+    try {
+      state = await page.evaluate(function () {
     let loginBtn = false;
     const els = document.querySelectorAll("button, [role=button], a");
     for (let i = 0; i < els.length; i++) {
@@ -204,9 +203,18 @@ function log() {
       url: location.href,
       hasEmailInput: !!document.querySelector('input[name="email"]'),
       hasLoginButton: loginBtn,
-      bodyText: (document.body.innerText || "").trim().replace(/\s+/g, " ").slice(0, 400)
-    };
-  });
+        bodyText: (document.body.innerText || "").trim().replace(/\s+/g, " ").slice(0, 400)
+        };
+      });
+    } catch (e) {
+      continue; // 遷移中は次回ポーリングで確認する
+    }
+    if (!state.hasEmailInput && !state.hasLoginButton) {
+      await sleep(1000); // セッション保存が終わるまで少し待つ
+      break;
+    }
+  }
+  if (!state) state = { url: page.url(), hasEmailInput: true, hasLoginButton: true, bodyText: "(遷移中のため確認できませんでした)" };
   log("URL:", state.url);
   log("STATE: メール入力欄 =", state.hasEmailInput, "/ Loginボタン =", state.hasLoginButton, "（両方 false ならログイン成功の可能性大）");
   log("BODYTEXT:", state.bodyText);
