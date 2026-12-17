@@ -3652,14 +3652,20 @@ async function handleGuideFile(d, fileName) {
   const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html"];
   if (!allowed.includes(fileName)) { await replyInteraction(d, { content: "そのファイルはないよ。" }); return; }
   await deferInteraction(d);
-  const form = new FormData();
-  form.append("files[0]", new Blob([fs.readFileSync(path.join(__dirname, "guides", fileName))], { type: "text/html" }), fileName);
-  form.append("payload_json", JSON.stringify({ content: "ガイドを送ります。ファイルを開いて手順を確認してください。\n分からないことがあったらなんでも聞いてください。" }));
-  const res = await fetch("https://discord.com/api/v10/channels/" + d.channel_id + "/messages", {
-    method: "POST", headers: { Authorization: "Bot " + token }, body: form,
-  });
-  if (!res.ok) throw new Error("guide upload " + res.status);
-  await editDeferred(d, fileName + "を投稿したよ。");
+  try {
+    const form = new FormData();
+    form.append("files[0]", new Blob([fs.readFileSync(path.join(__dirname, "guides", fileName))], { type: "text/html" }), fileName);
+    form.append("payload_json", JSON.stringify({ content: "ガイドを送ります。ファイルを開いて手順を確認してください。\n分からないことがあったらなんでも聞いてください。" }));
+    const res = await fetch("https://discord.com/api/v10/channels/" + d.channel_id + "/messages", {
+      method: "POST", headers: { Authorization: "Bot " + token }, body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error("guide upload " + res.status);
+    await editDeferred(d, fileName + "を投稿したよ。");
+  } catch (e) {
+    console.error("ガイド投稿に失敗:", e.message);
+    await editDeferred(d, "ガイドの投稿に失敗したよ（" + e.message + "）。もう一度押してね。").catch(() => {});
+  }
 }
 async function handleVendingConfirm(d) {
   const orderId = String(d.data.custom_id || "").split(":")[1];
