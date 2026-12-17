@@ -3489,7 +3489,7 @@ async function handleVendingPayModal(d) {
     try { const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100"); const first=[...msgs].reverse().find((m)=>m.author&&m.author.bot&&String(m.content||"").includes("合計")); if(first) await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円")}); } catch(e){}
     const addLines = [...entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円"), ...permanentIds.map((id)=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find((e)=>e.p.id===id).price*2.5)+"円（商品価格の250%）")];
     await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + addLines.join("\n") + (sel.payType === "lite" ? "\n（PayPayマネーライト＋20%込み）" : "") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
-    if (!existing.isTest && cfg.logChannelId) { try { await api("POST", "/channels/" + cfg.logChannelId + "/messages", { embeds: [{ title: "自販機ログ（追加注文）", color: 0x8F8CC3, fields: [
+    if (!existing.isTest) { try { await postVendingLogAll({ embeds: [{ title: "自販機ログ（追加注文）", color: 0x8F8CC3, fields: [
       { name: "注文番号", value: String(existing.id), inline: true },
       { name: "購入者", value: "<@" + userId + ">", inline: true },
       { name: "追加商品", value: addLines.join("\n").slice(0,1024) },
@@ -3555,9 +3555,9 @@ async function handleVendingPayModal(d) {
     }
     if (chunk) await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
   }
-  if (!isTest && cfg.logChannelId) {
+  if (!isTest) {
     try {
-      await api("POST", "/channels/" + cfg.logChannelId + "/messages", {
+      await postVendingLogAll({
         content: "🛒 新規注文" + orderId + "：" + entries.map((e) => e.p.name + "×" + e.qty).join("、") +
           " / 合計" + total + "円 / <@" + userId + "> / <#" + ch.id + ">" +
           (cfg.notifyUserId ? " <@" + cfg.notifyUserId + ">" : ""),
@@ -3565,8 +3565,8 @@ async function handleVendingPayModal(d) {
     } catch (e) { console.error("注文ログ投稿に失敗:", e.message); }
   }
   try {
-    if (!isTest && cfg.logChannelId) {
-    await api("POST", "/channels/" + cfg.logChannelId + "/messages", {
+    if (!isTest) {
+    await postVendingLogAll({
       embeds: [{ title: "自販機ログ", color: 0x8F8CC3, fields: [
         { name: "注文番号", value: String(orderId), inline: true },
         { name: "購入者", value: "<@" + userId + ">", inline: true },
@@ -3579,6 +3579,7 @@ async function handleVendingPayModal(d) {
   await replyInteraction(d, { content: "注文を受け付けたよ → <#" + ch.id + "> でお待ちください。" });
 }
 
+async function postVendingLogAll(body){ normalizeVending(); const ids=[...new Set(Object.values(vending.guilds).map(c=>c.logChannelId).filter(Boolean))]; for(const id of ids){ try{ await api("POST","/channels/"+id+"/messages",body); }catch(e){ console.error("ログ投稿失敗",id,e.message); } } }
 async function updateRanking() {
   const top = Object.values(vending.orders).filter((o) => o.status === "paid" && !o.isTest && String(o.paypayLink||"").toLowerCase() !== "daiki.chibi@icloud.com" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
     .sort((a,b) => (b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,5);
