@@ -240,6 +240,7 @@ if (process.argv.includes("--self-test")) {
   if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")) throw new Error("対応状況の文面が不正");
   if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
+  if(!buyerRoleNameCandidates("Messenger Plus").includes("messenger-plus-購入者専用購入者")||!buyerRoleNameCandidates("ReGram").includes("regram-購入者専用購入者")||!buyerRoleNameCandidates("Spotify").includes("spotify-購入者専用購入者")||!buyerRoleNameCandidates("Discord Phoenix").includes("discordphoenix-購入者専用購入者")) throw new Error("購入者ロール名の候補が不正");
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
@@ -4375,14 +4376,21 @@ async function handleKousin(d) {
   const target = [...msgs].reverse().find((m) => m.author && m.author.bot && (m.components||[]).length);
   if (!target) { await editDeferred(d, "ボタンのあるメッセージが見つからなかったよ。"); return; }
   const comps = JSON.parse(JSON.stringify(target.components || []));
-  const has = comps.some((r)=>(r.components||[]).some((c)=>c.custom_id==="vending-open"));
-  if (!has) {
+  const order = Object.values(vending.orders).find(o=>o.channelId===d.channel_id&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
+  const wanted = [{type:2,style:1,label:"追加注文",custom_id:"vending-open"}];
+  if (order && (order.status==="paid"||order.everPaid) && (order.paidPermanentIds||order.permanentIds||[]).length)
+    wanted.push({type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id});
+  let added = false;
+  for (const btn of wanted) {
+    if (comps.some((r)=>(r.components||[]).some((c)=>c.custom_id===btn.custom_id))) continue;
     const row = comps.find((r)=>(r.components||[]).length < 5);
-    if (row) row.components.push({type:2,style:1,label:"追加注文",custom_id:"vending-open"});
-    else comps.push({type:1,components:[{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]});
-    await api("PATCH", "/channels/" + d.channel_id + "/messages/" + target.id, { components: comps });
+    if (row) row.components.push(btn);
+    else if (comps.length < 5) comps.push({type:1,components:[btn]});
+    else continue;
+    added = true;
   }
-  await editDeferred(d, has ? "もう追加注文ボタンがあるよ。" : "追加注文ボタンを追加したよ。");
+  if (added) await api("PATCH", "/channels/" + d.channel_id + "/messages/" + target.id, { components: comps });
+  await editDeferred(d, added ? "ボタンを追加したよ。" : "もうボタンがあるよ。");
 }
 const guideRunning=new Set();
 async function handleGuideFile(d, fileName) {
@@ -4458,20 +4466,30 @@ function roleFailureText(failures){
   return failures.map(f=>f.name+(f.reason?"（"+f.reason+"）":"")).join("、");
 }
 async function grantPermanentRoles(o, items, allowedIds){
-  const allRoles=await api("GET","/guilds/"+o.guildId+"/roles").catch(()=>[]);
+  // 購入者専用チャンネルは本店にあり、2号店購入でも本店ロールが必要。
+  // 逆に本店購入でも2号店で使えるよう、本店・2号店の両方へ付ける。
+  const guildIds=[...new Set([String(o.guildId||MAIN_GUILD_ID),...SHOP_GUILD_IDS])];
+  const failures=[];
+  for(const guildId of guildIds) failures.push(...await grantPermanentRolesInGuild(o,items,allowedIds,guildId));
+  o.roleFailures=failures; saveVending();
+  return failures;
+}
+async function grantPermanentRolesInGuild(o, items, allowedIds, guildId){
+  const allRoles=await api("GET","/guilds/"+guildId+"/roles").catch(()=>[]);
   let memberRoleIds=null;
   const refreshMemberRoles=async()=>{
     try{
-      const member=await api("GET","/guilds/"+o.guildId+"/members/"+o.userId);
+      const member=await api("GET","/guilds/"+guildId+"/members/"+o.userId);
       memberRoleIds=Array.isArray(member.roles)?member.roles.map(String):[];
     }catch(e){ console.error("購入者のロール確認に失敗:",e.message); }
     return memberRoleIds;
   };
   await refreshMemberRoles();
+  if(memberRoleIds===null && guildId!==String(o.guildId||MAIN_GUILD_ID)) return [];
   let botHighestPosition=null;
   try{
     const meId=botUserId||(await api("GET","/users/@me")).id;
-    const botMember=await api("GET","/guilds/"+o.guildId+"/members/"+meId);
+    const botMember=await api("GET","/guilds/"+guildId+"/members/"+meId);
     const positions=allRoles.filter(r=>(botMember.roles||[]).includes(r.id)).map(r=>r.position||0);
     if(positions.length) botHighestPosition=Math.max(...positions);
   }catch(e){ console.error("botロール位置の確認に失敗:",e.message); }
@@ -4482,36 +4500,35 @@ async function grantPermanentRoles(o, items, allowedIds){
   const markAlreadyGranted=(it,candidates,savedId,role)=>{
     if(!memberHasBuyerRole(memberRoleIds,allRoles,candidates,[savedId,it.roleId,role&&role.id])) return false;
     const existingRole=allRoles.find(r=>memberRoleIds.includes(String(r.id))&&(candidates.includes(r.name)||String(r.id)===String(savedId)||String(r.id)===String(it.roleId)));
-    if(existingRole&&vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[o.guildId]=existingRole.id; }
+    if(existingRole&&vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[guildId]=existingRole.id; }
     return true;
   };
   for(const it of targets){
     const candidates=buyerRoleNameCandidates(it.name);
-    const savedId=(it.roleIdsByGuild&&it.roleIdsByGuild[o.guildId])||(vending.products[it.id]&&vending.products[it.id].roleIdsByGuild&&vending.products[it.id].roleIdsByGuild[o.guildId]);
+    const savedId=(it.roleIdsByGuild&&it.roleIdsByGuild[guildId])||(vending.products[it.id]&&vending.products[it.id].roleIdsByGuild&&vending.products[it.id].roleIdsByGuild[guildId]);
     let role=allRoles.find(r=>r.id===savedId)||candidates.map(name=>allRoles.find(r=>r.name===name)).find(Boolean);
     if(!role && it.roleId && allRoles.some(r=>r.id===it.roleId)) role=allRoles.find(r=>r.id===it.roleId);
     // 永久更新を買っていて既に購入者ロールが付いている人は成功扱い（再付与も失敗表示もしない）
     if(markAlreadyGranted(it,candidates,savedId,role)) continue;
     if(memberRoleIds===null){ await refreshMemberRoles(); if(markAlreadyGranted(it,candidates,savedId,role)) continue; }
-    if(!role){ failures.push({id:it.id,name:it.name,reason:"ロール「"+candidates[0]+"」が見つかりません"}); continue; }
-    if(roleHasDangerousPerms(role)){ failures.push({id:it.id,name:it.name,reason:"ロール「"+role.name+"」の権限が強すぎるため付与を止めました。運営がロールの権限を確認してください"}); continue; }
+    if(!role){ failures.push({id:it.id,name:it.name+"（"+storeNameFor(guildId)+"）",reason:"ロール「"+candidates[0]+"」が見つかりません"}); continue; }
+    if(roleHasDangerousPerms(role)){ failures.push({id:it.id,name:it.name+"（"+storeNameFor(guildId)+"）",reason:"ロール「"+role.name+"」の権限が強すぎるため付与を止めました。運営がロールの権限を確認してください"}); continue; }
     if(botHighestPosition!==null&&(role.position||0)>=botHighestPosition){
-      failures.push({id:it.id,name:it.name,reason:"botロールが「"+role.name+"」より下です。サーバー設定→ロールで公式botロールを一番上へ上げてください"});
+      failures.push({id:it.id,name:it.name+"（"+storeNameFor(guildId)+"）",reason:"botロールが「"+role.name+"」より下です。サーバー設定→ロールで公式botロールを一番上へ上げてください"});
       continue;
     }
     try{
-      await api("PUT","/guilds/"+o.guildId+"/members/"+o.userId+"/roles/"+role.id);
+      await api("PUT","/guilds/"+guildId+"/members/"+o.userId+"/roles/"+role.id);
       if(Array.isArray(memberRoleIds)&&!memberRoleIds.includes(String(role.id))) memberRoleIds.push(String(role.id));
-      if(vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[o.guildId]=role.id; }
+      if(vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[guildId]=role.id; }
     }catch(e){
       await refreshMemberRoles();
       if(markAlreadyGranted(it,candidates,savedId,role)) continue;
       console.error("購入者ロール付与に失敗:",e.message);
       const reason=/403|Missing Permissions/i.test(e.message)?"botロールが「"+role.name+"」より下か、ロール管理権限がありません。サーバー設定→ロールで公式botロールを一番上へ上げてください":e.message;
-      failures.push({id:it.id,name:it.name,reason});
+      failures.push({id:it.id,name:it.name+"（"+storeNameFor(guildId)+"）",reason});
     }
   }
-  o.roleFailures=failures; saveVending();
   return failures;
 }
 async function handleRoleRetry(d){
