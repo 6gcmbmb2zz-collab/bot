@@ -3526,7 +3526,7 @@ function vendingOrderTotal(sel) {
 async function vendingFinalConfirm(d, sel) {
   const total = vendingOrderTotal(sel);
   const cfg=guildVendingConfig(d.guild_id)||{};
-  const paymentText=cfg.paymentText || "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr";
+  const payLink="https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr"; const paymentText=cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : payLink;
   const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
   for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
   const tail="\n\n**合計："+total+"円**"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
@@ -4365,7 +4365,7 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-update") {
         try { await handleRankingUpdate(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "paypay-link-post") {
-        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; await api("POST", "/channels/" + d.channel_id + "/messages", { content: pcfg2.paymentText||"https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr", allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
+        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; await api("POST", "/channels/" + d.channel_id + "/messages", { content: (pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr", allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
