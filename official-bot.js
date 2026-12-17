@@ -150,6 +150,7 @@ const COMMANDS = [
         required: false,
         choices: [
           { name: "panel（パネル設置）", value: "panel" },
+          { name: "login（ログイン）", value: "login" },
           { name: "start（起動）", value: "start" },
           { name: "stop（停止）", value: "stop" },
           { name: "status（状態確認）", value: "status" },
@@ -324,10 +325,11 @@ function yayPanelData() {
   return {
     embeds: [{
       title: "Yay bot 制御",
-      description: "iPhone側で動いているYay botを操作できます。\n起動ボタンを押すと、ルームURLの入力画面が開きます。URLを空にすると前回のルームで起動します。",
+      description: "iPhone側で動いているYay botを操作できます。\nまず「1 ログイン」を押し、完了したら「2 起動」からルームへ入ってください。起動時はルームURLの入力画面が開き、URLを空にすると前回のルームで起動します。",
       color: 0x8F8CC3,
       fields: [
-        { name: "起動", value: "URL指定・前回ルームのどちらでも起動", inline: true },
+        { name: "1. ログイン", value: "Yayアカウントへログイン", inline: true },
+        { name: "2. 起動", value: "URL指定・前回ルームで入室", inline: true },
         { name: "停止 / 状態確認", value: "ボタンからすぐ実行", inline: true },
       ],
       footer: { text: "管理者専用・本店のみ / iPhone側で yayagent の起動が必要です" },
@@ -335,9 +337,10 @@ function yayPanelData() {
     components: [{
       type: 1,
       components: [
-        { type: 2, style: 3, label: "起動", custom_id: "yay-ui-start" },
+        { type: 2, style: 1, label: "1 ログイン", custom_id: "yay-ui-login" },
+        { type: 2, style: 3, label: "2 起動", custom_id: "yay-ui-start" },
         { type: 2, style: 4, label: "停止", custom_id: "yay-ui-stop" },
-        { type: 2, style: 1, label: "状態確認", custom_id: "yay-ui-status" },
+        { type: 2, style: 2, label: "状態確認", custom_id: "yay-ui-status" },
       ],
     }],
   };
@@ -358,8 +361,10 @@ async function dispatchYayControl(d, action, roomUrl) {
   }
 
   // iPhone側agentの結果を少し待って、このコマンドの返信にも出す。
+  // ログインはブラウザ操作で長引くことがあるため、起動より長く待つ。
   // 返事が遅い場合でも結果は制御チャンネルに残る。
-  const deadline = Date.now() + 90 * 1000;
+  const waitMs = action === "login" ? 8 * 60 * 1000 : action === "start" ? 210 * 1000 : 90 * 1000;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await sleep(3000);
     let messages;
@@ -376,7 +381,7 @@ async function dispatchYayControl(d, action, roomUrl) {
       return;
     }
   }
-  await editDeferred(d, "Yay制御メッセージは送ったよ。iPhone側agentから90秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
+  await editDeferred(d, "Yay制御メッセージは送ったよ。iPhone側agentから" + Math.round(waitMs / 1000) + "秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
 }
 
 async function installYayPanel(d) {
@@ -406,8 +411,8 @@ async function handleYay(d) {
     await installYayPanel(d);
     return;
   }
-  if (!["start", "stop", "status"].includes(action)) {
-    await replyInteraction(d, { content: "actionは panel / start / stop / status のどれかにしてね。省略するとこのチャンネルにボタン付きパネルを設置するよ。" });
+  if (!["login", "start", "stop", "status"].includes(action)) {
+    await replyInteraction(d, { content: "actionは panel / login / start / stop / status のどれかにしてね。省略するとこのチャンネルにボタン付きパネルを設置するよ。" });
     return;
   }
   let roomUrl = "-";
@@ -450,6 +455,7 @@ async function handleYayButton(d) {
     });
     return;
   }
+  if (customId === "yay-ui-login") { await dispatchYayControl(d, "login", "-"); return; }
   if (customId === "yay-ui-stop") { await dispatchYayControl(d, "stop", "-"); return; }
   if (customId === "yay-ui-status") { await dispatchYayControl(d, "status", "-"); return; }
 }
@@ -4654,7 +4660,7 @@ function connect() {
             await api("DELETE", "/channels/" + d.channel_id);
           }
         } catch (e) { console.error("チケット削除に失敗:", e.message); }
-      } else if (d.type === 3 && d.data && ["yay-ui-start", "yay-ui-stop", "yay-ui-status"].includes(d.data.custom_id)) {
+      } else if (d.type === 3 && d.data && ["yay-ui-login", "yay-ui-start", "yay-ui-stop", "yay-ui-status"].includes(d.data.custom_id)) {
         try { await handleYayButton(d); } catch (e) { console.error("yayボタンに失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "yay-start-modal") {
         try { await handleYayStartModal(d); } catch (e) { console.error("yayモーダルに失敗:", e.message); }

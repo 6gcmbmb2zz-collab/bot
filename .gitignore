@@ -15,6 +15,7 @@ yay-login.txt
 .discord-call2.pid
 .yay-room
 .yay-agent-state.json
+.yay-agent.lock
 giveaways.json
 board.json
 server-backup*.json

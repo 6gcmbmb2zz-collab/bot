@@ -10,6 +10,7 @@ const CONTROL_CHANNEL_ID = "1583179472301985864";
 const OFFICIAL_BOT_ID = "1581236853061980183";
 const TOKEN_FILE = path.join(__dirname, "token-official.txt");
 const STATE_FILE = path.join(__dirname, ".yay-agent-state.json");
+const LOCK_FILE = path.join(__dirname, ".yay-agent.lock");
 const API = "https://discord.com/api/v10";
 const POLL_MS = 3000;
 
@@ -26,7 +27,7 @@ function normalizeYayRoomUrl(raw) {
 
 function parseControlMessage(message) {
   if (!message || !message.author || message.author.id !== OFFICIAL_BOT_ID || message.author.bot !== true) return null;
-  const m = /^YAY_CONTROL_V1 ([A-Za-z0-9_-]{8,64}) (start|stop|status) (\S+)$/.exec(String(message.content || ""));
+  const m = /^YAY_CONTROL_V1 ([A-Za-z0-9_-]{8,64}) (login|start|stop|status) (\S+)$/.exec(String(message.content || ""));
   if (!m) return null;
   const requestId = m[1];
   const action = m[2];
@@ -44,12 +45,15 @@ if (process.argv.includes("--self-test")) {
   const cases = [
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 start https://yay.space/room/test" }) !== null, "valid start"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 start -" }) !== null, "start previous room"],
+    [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 login -" }) !== null, "valid login"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 stop -" }) !== null, "valid stop"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 status -" }) !== null, "valid status"],
     [parseControlMessage({ author: { id: "123", bot: true }, content: "YAY_CONTROL_V1 abcdef12 stop -" }) === null, "wrong author rejected"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 start https://example.com/" }) === null, "non-Yay URL rejected"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 start http://yay.space/room/test" }) === null, "http rejected"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 stop https://yay.space/room/test" }) === null, "stop URL rejected"],
+    [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 login https://yay.space/room/test" }) === null, "login URL rejected"],
+    [parseControlMessage({ author: { id: "123", bot: true }, content: "YAY_CONTROL_V1 abcdef12 login -" }) === null, "wrong author login rejected"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 start https://yay.space/room/test extra" }) === null, "extra token rejected"],
   ];
   const failed = cases.filter(([ok]) => !ok).map(([, name]) => name);
@@ -172,41 +176,146 @@ function run(command, args, timeoutMs) {
   });
 }
 
-async function yayPids() {
-  const result = await run("pgrep", ["-f", "yay-join.js"], 10000);
+const pendingMutations = new Map();
+let activeMutation = null;
+let mutationQueue = Promise.resolve();
+let lastLoginResult = null;
+let lastStartResult = null;
+
+async function processPids(pattern) {
+  const result = await run("pgrep", ["-f", pattern], 10000);
   if (result.code !== 0) return [];
   return result.output.split(/\s+/).filter((pid) => /^\d+$/.test(pid) && Number(pid) !== process.pid);
 }
 
-async function execute(control) {
-  if (control.action === "start") {
-    const args = [path.join(__dirname, "start-yay.sh")];
-    if (control.url) args.push(control.url);
-    const result = await run("bash", args, 180000);
-    const pids = await yayPids();
-    if (!result.timedOut && result.code === 0 && pids.length) {
-      return "Yay botを起動したよ" + (control.url ? "（指定ルーム）" : "（前回のルーム）") + "。";
-    }
-    const detail = sanitize(result.error || result.output, 700);
-    return "Yay botの起動に失敗したよ。" + (result.timedOut ? "（タイムアウト）" : "") + (detail ? " " + detail : "");
+async function yayPids() {
+  return processPids("yay-join.js");
+}
+
+async function loginPids() {
+  return processPids("yay-login.js");
+}
+
+function recentResult(record, maxAgeMs) {
+  return record && Date.now() - record.completedAt < maxAgeMs ? record : null;
+}
+
+async function executeLogin() {
+  const recentSuccess = recentResult(lastLoginResult, 120000);
+  if (recentSuccess && recentSuccess.ok) {
+    return "Yayへログイン済みだよ。次に「2 起動」を押してルームへ入ってね。";
+  }
+  const recentFailure = recentResult(lastLoginResult, 30000);
+  if (recentFailure && !recentFailure.ok) return recentFailure.text;
+
+  if ((await loginPids()).length) return "Yayへログイン処理中だよ。終わるまで待ってね。";
+  if ((await yayPids()).length) {
+    return "Yay botが起動中だからログインしなかったよ。先に「停止」を押してからログインしてね。";
+  }
+  if ((await processPids("/home/iphone/yay-profile")).length) {
+    return "Yay用Chromiumが残っているからログインしなかったよ。先に「停止」を押してね。";
   }
 
+  const loginFile = "/home/iphone/yay-login.txt";
+  try {
+    fs.accessSync(loginFile, fs.constants.R_OK);
+    fs.accessSync("/usr/bin/chromium", fs.constants.X_OK);
+    fs.accessSync(path.join(__dirname, "node_modules", "puppeteer-core"), fs.constants.R_OK);
+    fs.chmodSync(loginFile, 0o600);
+  } catch (e) {
+    const text = "Yayへのログインに失敗したよ。iPhone側のログイン設定を確認してね。";
+    lastLoginResult = { ok: false, text, completedAt: Date.now() };
+    return text;
+  }
+
+  // 停止直後に残ることがあるChromiumのロックだけを掃除する。
+  for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+    try { fs.rmSync(path.join("/home/iphone/yay-profile", name), { force: true }); } catch (e) { /* ignore */ }
+  }
+
+  // yay-login.jsの出力には画面情報が含まれる場合があるため、Discordへは出さない。
+  const result = await run("xvfb-run", ["-a", "node", path.join(__dirname, "yay-login.js")], 420000);
+  if (!result.timedOut && result.code === 0) {
+    const text = "Yayへログインできたよ。次に「2 起動」を押してルームへ入ってね。";
+    lastLoginResult = { ok: true, text, completedAt: Date.now() };
+    return text;
+  }
+  const text = "Yayへのログインに失敗したよ。" +
+    (result.timedOut ? "（タイムアウト）" : result.code !== null ? "（終了コード" + result.code + "）" : "") +
+    " iPhone側のログイン設定を確認してね。";
+  lastLoginResult = { ok: false, text, completedAt: Date.now() };
+  return text;
+}
+
+async function executeStart(control) {
+  const key = control.url || "-";
+  const pidsBefore = await yayPids();
+  const recentSuccess = recentResult(lastStartResult, 120000);
+  if (recentSuccess && recentSuccess.ok && recentSuccess.key === key && pidsBefore.length) {
+    return "Yay botはすでに起動中だよ。";
+  }
+  const recentFailure = recentResult(lastStartResult, 30000);
+  if (recentFailure && !recentFailure.ok && recentFailure.key === key) return recentFailure.text;
+  if ((await loginPids()).length) {
+    return "Yayへログイン処理中だよ。ログインが終わってから「2 起動」を押してね。";
+  }
+
+  const args = [path.join(__dirname, "start-yay.sh")];
+  if (control.url) args.push(control.url);
+  const result = await run("bash", args, 180000);
+  const pids = await yayPids();
+  if (!result.timedOut && result.code === 0 && pids.length) {
+    const text = "Yay botを起動したよ" + (control.url ? "（指定ルーム）" : "（前回のルーム）") + "。";
+    lastStartResult = { ok: true, key, text, completedAt: Date.now() };
+    return text;
+  }
+  const text = "Yay botの起動に失敗したよ。" + (result.timedOut ? "（タイムアウト）" : "") +
+    " 先に「1 ログイン」が完了しているか確認してね。";
+  lastStartResult = { ok: false, key, text, completedAt: Date.now() };
+  // 起動失敗時はセッション切れの可能性があるため、すぐ再ログインできるようにする。
+  lastLoginResult = null;
+  return text;
+}
+
+async function execute(control) {
+  if (control.action === "login") return executeLogin();
+  if (control.action === "start") return executeStart(control);
+
   if (control.action === "stop") {
+    await run("pkill", ["-f", "yay-login.js"], 10000);
     await run("pkill", ["-f", "yay-join.js"], 10000);
     await run("pkill", ["-f", "/home/iphone/yay-profile"], 10000);
     await sleep(1000);
     const pids = await yayPids();
-    return pids.length ? "Yay botを止めきれなかったよ。iPhone側で確認してね。" : "Yay botを停止したよ。";
+    const login = await loginPids();
+    lastStartResult = null;
+    return pids.length || login.length
+      ? "Yay botを止めきれなかったよ。iPhone側で確認してね。"
+      : "Yay botを停止したよ。";
   }
 
+  const pendingNotes = [];
+  if (pendingMutations.has("login")) pendingNotes.push("ログイン処理中");
+  if (pendingMutations.has("start")) pendingNotes.push("起動処理中");
+  if (pendingMutations.has("stop")) pendingNotes.push("停止処理中");
+  if ((await loginPids()).length) {
+    return "Yayへログイン処理中だよ。完了したら「2 起動」を押してね。";
+  }
   const pids = await yayPids();
-  if (!pids.length) return "Yay botは停止中だよ。";
+  if (!pids.length) {
+    return "Yay botは停止中だよ。" +
+      (pendingNotes.length ? "（" + pendingNotes.join("・") + "）" : " まず「1 ログイン」を押してね。");
+  }
   let roomNote = "";
   try {
     const room = normalizeYayRoomUrl(fs.readFileSync(path.join(__dirname, ".yay-room"), "utf8"));
     if (room) roomNote = " ルーム: " + room;
   } catch (e) { /* ignore */ }
-  return sanitize("Yay botは起動中だよ（PID " + pids.join(", ") + "）。" + roomNote, 1000);
+  return sanitize(
+    "Yay botは起動中だよ（PID " + pids.join(", ") + "）。" + roomNote +
+      (pendingNotes.length ? "（" + pendingNotes.join("・") + "）" : ""),
+    1000
+  );
 }
 
 async function postResult(requestId, text) {
@@ -216,7 +325,87 @@ async function postResult(requestId, text) {
   });
 }
 
+async function safePostResult(requestId, text) {
+  try {
+    await postResult(requestId, text);
+  } catch (e) {
+    log("Yay結果投稿失敗: " + sanitize(e.message, 300));
+  }
+}
+
+async function runControlAndPost(control) {
+  let result;
+  try {
+    result = await execute(control);
+  } catch (e) {
+    result = "Yay botの" + control.action + "に失敗したよ。iPhone側で確認してね。";
+    log("Yay制御実行失敗: " + control.action + " " + sanitize(e.message, 300));
+  }
+  await safePostResult(control.requestId, result);
+}
+
+function handleControl(control) {
+  if (control.action === "status") {
+    void runControlAndPost(control);
+    return;
+  }
+  if (pendingMutations.has(control.action)) {
+    const label = control.action === "login" ? "ログイン" : control.action === "start" ? "起動" : "停止";
+    void safePostResult(control.requestId, "Yay botの" + label + "処理中だよ。二重には実行しないね。");
+    return;
+  }
+  if (control.action === "login" && pendingMutations.has("start")) {
+    void safePostResult(control.requestId, "Yay botの起動処理中だからログインしなかったよ。起動が終わるまで待ってね。");
+    return;
+  }
+
+  // ログイン→起動の順に押された場合は、このキューで順番に実行する。
+  pendingMutations.set(control.action, control);
+  mutationQueue = mutationQueue.then(async () => {
+    activeMutation = control;
+    try {
+      await runControlAndPost(control);
+    } finally {
+      pendingMutations.delete(control.action);
+      activeMutation = null;
+    }
+  });
+}
+
+function acquireAgentLock() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(LOCK_FILE, String(process.pid), { flag: "wx", mode: 0o600 });
+      return true;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let ownerPid = NaN;
+      try { ownerPid = Number(fs.readFileSync(LOCK_FILE, "utf8").trim()); } catch (readError) { /* stale lock */ }
+      if (Number.isInteger(ownerPid) && ownerPid > 0 && ownerPid !== process.pid) {
+        try {
+          const cmdline = fs.readFileSync("/proc/" + ownerPid + "/cmdline", "utf8");
+          if (cmdline.includes("yay-agent.js")) return false;
+        } catch (procError) { /* owner is gone or PID was reused */ }
+      }
+      try { fs.rmSync(LOCK_FILE, { force: true }); } catch (removeError) { return false; }
+    }
+  }
+  return false;
+}
+
+function releaseAgentLock() {
+  try {
+    if (Number(fs.readFileSync(LOCK_FILE, "utf8").trim()) === process.pid) {
+      fs.rmSync(LOCK_FILE, { force: true });
+    }
+  } catch (e) { /* already released */ }
+}
+
 async function main() {
+  if (!acquireAgentLock()) {
+    log("Yay agentはすでに起動中だよ。二重には起動しないね。");
+    return;
+  }
   const state = loadState();
   if (!state.lastMessageId) {
     // 初回は既存メッセージを実行せず、最新位置から待ち受ける。
@@ -244,17 +433,7 @@ async function main() {
         const control = parseControlMessage(message);
         if (!control) continue;
         log("Yay制御受信: " + control.action + " (" + control.requestId + ")");
-        let result;
-        try {
-          result = await execute(control);
-        } catch (e) {
-          result = "Yay botの" + control.action + "に失敗したよ: " + e.message;
-        }
-        try {
-          await postResult(control.requestId, result);
-        } catch (e) {
-          log("Yay結果投稿失敗: " + sanitize(e.message, 300));
-        }
+        handleControl(control);
       }
     } catch (e) {
       failures++;
@@ -266,6 +445,7 @@ async function main() {
   }
 }
 
+process.on("exit", releaseAgentLock);
 process.on("SIGTERM", () => process.exit(0));
 process.on("SIGINT", () => process.exit(0));
 
