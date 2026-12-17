@@ -181,15 +181,17 @@ if (!token || /\s/.test(token)) {
 
 const API = "https://discord.com/api/v10";
 async function api(method, route, body) {
+  const headers = body === undefined
+    ? { Authorization: "Bot " + token }
+    : { Authorization: "Bot " + token, "Content-Type": "application/json" };
+  const payload = body === undefined ? undefined : JSON.stringify(body);
   for (let attempt = 0; attempt < 4; attempt++) {
     let res;
     try {
       res = await fetch(API + route, {
         method,
-        headers: body === undefined
-          ? { Authorization: "Bot " + token }
-          : { Authorization: "Bot " + token, "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers,
+        body: payload,
         signal: AbortSignal.timeout(15000),
       });
     } catch (e) {
@@ -251,10 +253,10 @@ async function registerCommands() {
   if (guildArg && process.env.DATA_DIR && !process.argv.some((a) => a.startsWith("--register-guild="))) {
     // 2号店など、botが入っている全サーバーにコマンド登録する
     const guilds = await api("GET", "/users/@me/guilds");
-    for (const g of guilds) {
+    await Promise.all(guilds.map(async (g) => {
       try { await registerGuildCommands(g.id); }
       catch (e) { console.error("コマンド登録失敗 " + g.id + ": " + e.message); }
-    }
+    }));
     console.log("コマンド登録OK（" + guilds.length + "サーバー）");
     return;
   }
@@ -748,8 +750,8 @@ async function handleDeleteChannelsCat(d, catId, page) {
   });
 }
 const deleteChannelsSelections=new Map();
-async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++){await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); n++;}} await editDeferred(d,n+"個並べ替えたよ。");}
-async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++) await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
+async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>a.name.localeCompare(b.name,"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); n+=targets.length;} await editDeferred(d,n+"個並べ替えたよ。");}
+async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>a.name.localeCompare(b.name,"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
 async function handleDeleteChannelsForm(d,page=0){
  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
  const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
@@ -2670,6 +2672,7 @@ async function handleGiveawayReroll(d) {
 // PayPay個人アカウントの入金自動検知は規約違反・凍結リスクのため行わない。
 const VENDING_FILE = path.join(DATA_DIR, "vending.json");
 let vending = { config: null, guilds: {}, products: {}, orders: {}, seq: 0 };
+let vendingNormalized = false; // 正規化済みなら全注文走査を繰り返さない（import/load時は下で戻す）
 // config は共有設定（永久更新対象外・ランキング初期化/除外）＋既存鯖の旧形式ミラー。
 // guilds[guildId] が鯖ごとの設定（チケット/ログ/ランキング/購入者専用/パネル/notify）。
 const SECOND_GUILD_ID = "1582929983246967015";
@@ -2692,6 +2695,7 @@ function validateVendingData(v){
   return null;
 }
 function normalizeVending() {
+  if (vendingNormalized) { mirrorMainGuildConfig(); return; }
   if (!isPlainObject(vending.guilds)) vending.guilds = {};
   if (!isPlainObject(vending.products)) vending.products = {};
   if (!isPlainObject(vending.orders)) vending.orders = {};
@@ -2740,6 +2744,7 @@ function normalizeVending() {
   }
   vending.seq = maxSeq;
   mirrorMainGuildConfig();
+  vendingNormalized = true;
 }
 function mirrorMainGuildConfig() {
   const main = vending.guilds && vending.guilds[MAIN_GUILD_ID];
@@ -2760,13 +2765,17 @@ function saveVending() {
   try {
     normalizeVending();
     const tmp = VENDING_FILE + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify(vending, null, 2));
+    fs.writeFileSync(tmp, JSON.stringify(vending));
     const fd = fs.openSync(tmp, "r"); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     // 世代バックアップ（直前を .bak、さらに .bak2/.bak3）
     try {
-      if (fs.existsSync(VENDING_FILE+".bak2")) fs.copyFileSync(VENDING_FILE+".bak2", VENDING_FILE+".bak3");
-      if (fs.existsSync(VENDING_FILE+".bak")) fs.copyFileSync(VENDING_FILE+".bak", VENDING_FILE+".bak2");
-      if (fs.existsSync(VENDING_FILE)) fs.copyFileSync(VENDING_FILE, VENDING_FILE+".bak");
+      // コピーの代わりに rename / hardlink で世代を回す（内容は同じ、I/Oだけ削減）
+      if (fs.existsSync(VENDING_FILE+".bak2")) fs.renameSync(VENDING_FILE+".bak2", VENDING_FILE+".bak3");
+      if (fs.existsSync(VENDING_FILE+".bak")) fs.renameSync(VENDING_FILE+".bak", VENDING_FILE+".bak2");
+      if (fs.existsSync(VENDING_FILE)) {
+        try { fs.linkSync(VENDING_FILE, VENDING_FILE+".bak"); }
+        catch(e){ fs.copyFileSync(VENDING_FILE, VENDING_FILE+".bak"); }
+      }
     } catch(e){ console.error("vendingバックアップ失敗:",e.message); }
     fs.renameSync(tmp, VENDING_FILE);
     return true;
@@ -2783,7 +2792,7 @@ function loadVending() {
         const b = JSON.parse(fs.readFileSync(VENDING_FILE+suffix,"utf8"));
         if (!validateVendingData(b)) {
           console.error("vending.json破損（"+err+"）。"+suffix+" から復旧するよ。");
-          vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, b);
+          vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, b); vendingNormalized = false;
           try{fs.renameSync(VENDING_FILE,VENDING_FILE+".corrupt-"+Date.now());}catch(e){}
           normalizeVending(); saveVending(); return;
         }
@@ -2791,7 +2800,7 @@ function loadVending() {
     }
     throw new Error("vending.jsonが破損していてバックアップからも復旧できない: "+err);
   }
-  vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, v);
+  vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, v); vendingNormalized = false;
   normalizeVending();
 }
 function vendingOpts(d) {
@@ -2874,12 +2883,16 @@ function orderPendingItems(o){
   const ids=o.productIds||[o.productId];
   return ids.map((id,i)=>({id,qty:(o.quantities&&o.quantities[i])||1})).filter(x=>x.id);
 }
-function vendingWaitingCount(productId) {
-  return Object.values(vending.orders).filter((o) => o.status === "waiting" || o.status === "confirming")
-    .reduce((sum,o)=>sum+orderPendingItems(o).filter(x=>x.id===productId).reduce((a,x)=>a+(x.qty||1),0),0);
+function vendingWaitingCounts() {
+  const counts = new Map();
+  for (const o of Object.values(vending.orders)) {
+    if (o.status !== "waiting" && o.status !== "confirming") continue;
+    for (const x of orderPendingItems(o)) counts.set(x.id, (counts.get(x.id) || 0) + (x.qty || 1));
+  }
+  return counts;
 }
-function vendingAvailable(p) {
-  return p.stock < 0 ? Infinity : p.stock - vendingWaitingCount(p.id);
+function vendingAvailable(p, counts) {
+  return p.stock < 0 ? Infinity : p.stock - ((counts || vendingWaitingCounts()).get(p.id) || 0);
 }
 function revertPendingOrder(o){
   // 入金済み分は残し、追加注文の未確定分だけ取り消す
@@ -2966,10 +2979,18 @@ function vendingPanelComponents() {
 async function vendingRefreshPanel() {
   normalizeVending();
   const messages=vendingPanelMessages();
-  for (const cfg of Object.values(vending.guilds)) {
-    if (!cfg.panelChannelId) continue;
+  // 同じパネルチャンネルを指す設定が重複していても競合しないよう1つに絞り、鯖同士は並行更新する
+  const primaryByChannel=new Map(), duplicateCfgs=[];
+  const cfgs=[];
+  for(const cfg of Object.values(vending.guilds)){
+    if(!cfg.panelChannelId) continue;
+    if(primaryByChannel.has(cfg.panelChannelId)){ duplicateCfgs.push(cfg); continue; }
+    primaryByChannel.set(cfg.panelChannelId,cfg); cfgs.push(cfg);
+  }
+  let changed=false;
+  await Promise.all(cfgs.map(async (cfg) => {
     const ids=[...(cfg.panelMessageIds||[])]; if(cfg.panelMessageId && !ids.includes(cfg.panelMessageId)) ids.unshift(cfg.panelMessageId);
-    if(!ids.length) continue;
+    if(!ids.length) return;
     const newIds=[];
     for(let i=0;i<messages.length;i++){
       const body={content:"",embeds:messages[i].embeds,components:messages[i].components||[]};
@@ -2980,9 +3001,17 @@ async function vendingRefreshPanel() {
       try{ const m=await api("POST","/channels/"+cfg.panelChannelId+"/messages",body); newIds.push(m.id); }catch(e){ console.error("パネル追加投稿に失敗:",e.message); }
     }
     for(const extra of ids.slice(messages.length)) await api("DELETE","/channels/"+cfg.panelChannelId+"/messages/"+extra).catch(()=>{});
-    if(newIds.length){ cfg.panelMessageIds=newIds; cfg.panelMessageId=newIds[0]; }
+    if(newIds.length && (newIds.length!==ids.length || newIds.some((id,i)=>id!==ids[i]))){
+      cfg.panelMessageIds=newIds; cfg.panelMessageId=newIds[0]; changed=true;
+    }
+  }));
+  for(const cfg of duplicateCfgs){
+    const primary=primaryByChannel.get(cfg.panelChannelId);
+    if(primary.panelMessageIds && JSON.stringify(cfg.panelMessageIds||[])!==JSON.stringify(primary.panelMessageIds)){
+      cfg.panelMessageIds=[...primary.panelMessageIds]; cfg.panelMessageId=primary.panelMessageId; changed=true;
+    }
   }
-  mirrorMainGuildConfig(); saveVending();
+  if(changed){ mirrorMainGuildConfig(); saveVending(); }
 }
 async function handleVendingSetup(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -3008,7 +3037,7 @@ async function handleVendingSetup(d) {
     (vending.guilds[MAIN_GUILD_ID] || {}).paymentText || "";
   if (!paymentText || paymentText.length>500) { await replyInteraction(d, { content: "payment_text（支払い案内、500文字以内）が未設定だよ。" }); return; }
   let channels, guild;
-  try { channels=await api("GET","/guilds/"+d.guild_id+"/channels"); guild=await api("GET","/guilds/"+d.guild_id); }
+  try { [channels, guild] = await Promise.all([api("GET","/guilds/"+d.guild_id+"/channels"), api("GET","/guilds/"+d.guild_id)]); }
   catch(e){ await replyInteraction(d,{content:"サーバー情報の取得に失敗: "+e.message}); return; }
   const byId=new Map(channels.map(c=>[c.id,c]));
   const checks=[["category_id",next.categoryId,[4]],["buyer_category_id",next.buyerCategoryId,[4]],["product_category_id",next.productCategoryId,[4]],["log_channel_id",next.logChannelId,[0,5]],["ranking_channel_id",next.rankingChannelId,[0,5]]];
@@ -3068,7 +3097,7 @@ async function handleVendingImportConfirm(d){
   const data=pending.data;
   try{ if(fs.existsSync(VENDING_FILE)) fs.copyFileSync(VENDING_FILE,VENDING_FILE+".before-import-"+Date.now()); }catch(e){}
   const oldSeq=vending.seq||0;
-  vending={config:data.config||{},guilds:data.guilds||{},products:data.products||{},orders:data.orders||{},seq:Math.max(Number(data.seq)||0,oldSeq)};
+  vending={config:data.config||{},guilds:data.guilds||{},products:data.products||{},orders:data.orders||{},seq:Math.max(Number(data.seq)||0,oldSeq)}; vendingNormalized=false;
   normalizeVending();
   if(!saveVending()){ await replyInteraction(d,{content:"保存に失敗したよ。"}); return; }
   await vendingRefreshPanel();
@@ -3426,7 +3455,8 @@ async function handleVendingOpen(d) {
     });
     return;
   }
-  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => vendingAvailable(p) > 0);
+  const waitingCounts = vendingWaitingCounts();
+  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => vendingAvailable(p, waitingCounts) > 0);
   if (!all.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   const cats = vendingSortCats([...new Set(all.map((p) => p.category).filter(Boolean))]);
   if (cats.length > 1) {
@@ -3440,13 +3470,14 @@ async function handleVendingOpen(d) {
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: "買いたい商品を選んでください。複数選択できます。",
-      components: selectRows("vending-select",all.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円"+(p.stock<0?"":" / 残り"+Math.max(0,vendingAvailable(p)))).slice(0,100)})),"商品を選択") },
+      components: selectRows("vending-select",all.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円"+(p.stock<0?"":" / 残り"+Math.max(0,vendingAvailable(p, waitingCounts)))).slice(0,100)})),"商品を選択") },
   });
 }
 
 async function handleVendingCat(d, catArg, page=0) {
   const cat = catArg || (d.data.values || [])[0];
-  const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && vendingAvailable(p) > 0);
+  const waitingCounts = vendingWaitingCounts();
+  const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && vendingAvailable(p, waitingCounts) > 0);
   if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -3631,7 +3662,7 @@ async function postVendingLogAll(body, sourceGuildId){
   const sync=syncGuildIds();
   const targets = sourceGuildId && sync.includes(String(sourceGuildId)) ? sync : (sourceGuildId?[String(sourceGuildId)]:sync);
   const ids=[...new Set(targets.map(id=>vending.guilds[id]&&vending.guilds[id].logChannelId).filter(Boolean))];
-  for(const id of ids){ try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }catch(e){ console.error("ログ投稿失敗",id,e.message); } }
+  await Promise.all(ids.map(async (id) => { try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }catch(e){ console.error("ログ投稿失敗",id,e.message); } }));
 }
 function snapshotEntry(e){return{id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId,roleIdsByGuild:e.p.roleIdsByGuild||{}};}
 async function handleVendingPayModal(d) {
@@ -3659,7 +3690,8 @@ async function handleVendingPayModal(d) {
     vendingSelections.delete(userId); await replyInteraction(d,{content:"追加注文はすでに受け付け済みだよ。更新後の合計は"+existing.price+"円だよ。"}); return;
   }
   // 既存注文への追加分は、その注文自身の予約を二重に数えないよう available 判定は通常通り（追加分は未予約）
-  if(entries.some(e=>vendingAvailable(e.p)<e.qty)){await replyInteraction(d,{content:"売り切れた商品が含まれているよ。もう一度選び直してね。"});return;}
+  const waitingCounts = vendingWaitingCounts();
+  if(entries.some(e=>vendingAvailable(e.p, waitingCounts)<e.qty)){await replyInteraction(d,{content:"売り切れた商品が含まれているよ。もう一度選び直してね。"});return;}
   const eligibleAtPay=new Set(permanentEligibleIds(sel,userId));
   if((sel.permanentIds||[]).some(id=>!eligibleAtPay.has(id))){await replyInteraction(d,{content:"永久更新の対象が変わったよ。金額が変わるので、もう一度「購入」からやり直してね。"});return;}
   const permanentIds=(sel.permanentIds||[]).filter(id=>entries.some(e=>e.p.id===id));
@@ -3813,6 +3845,16 @@ function rankingEntries(){
   return entries.sort((a,b)=>(b.amount||0)-(a.amount||0)).filter((e,i,arr)=>arr.findIndex(x=>String(x.userId)===String(e.userId))===i);
 }
 let rankingLock=Promise.resolve();
+const rankingAvatarCache=new Map(); // userId -> {url, expires}（ランキング更新ごとのGET削減）
+async function rankingAvatar(userId){
+  const hit=rankingAvatarCache.get(String(userId));
+  if(hit && hit.expires>Date.now()) return hit.url;
+  const u=await api("GET","/users/"+userId);
+  const url=u.avatar?"https://cdn.discordapp.com/avatars/"+userId+"/"+u.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(userId)>>22n)%6)+".png";
+  if(rankingAvatarCache.size>=100) rankingAvatarCache.delete(rankingAvatarCache.keys().next().value);
+  rankingAvatarCache.set(String(userId),{url,expires:Date.now()+60*60*1000});
+  return url;
+}
 async function updateRanking(onlyGuildId){
   const run=rankingLock.then(()=>updateRankingInner(onlyGuildId),()=>updateRankingInner(onlyGuildId));
   rankingLock=run.then(()=>{},()=>{});
@@ -3821,26 +3863,25 @@ async function updateRanking(onlyGuildId){
 async function updateRankingInner(onlyGuildId) {
   normalizeVending();
   const top=rankingEntries().slice(0,5);
-  const embeds=[];
-  for(let i=0;i<top.length;i++){
-    const o=top[i]; let avatar=null;
-    try{const u=await api("GET","/users/"+o.userId);avatar=u.avatar?"https://cdn.discordapp.com/avatars/"+o.userId+"/"+u.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(o.userId)>>22n)%6)+".png";}catch(e){}
-    embeds.push({title:(i+1)+"位　"+o.amount+"円",description:"<@"+o.userId+">\n"+String(o.productName||"").slice(0,500),color:0x8F8CC3,thumbnail:avatar?{url:avatar}:undefined});
-  }
+  const embeds=await Promise.all(top.map(async (o,i)=>{
+    let avatar=null;
+    try{ avatar=await rankingAvatar(o.userId); }catch(e){}
+    return {title:(i+1)+"位　"+o.amount+"円",description:"<@"+o.userId+">\n"+String(o.productName||"").slice(0,500),color:0x8F8CC3,thumbnail:avatar?{url:avatar}:undefined};
+  }));
   if(!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
   const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,allowed_mentions:{parse:[]},components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"},{type:2,style:1,label:"更新",custom_id:"ranking-update"}]}]};
   const targets=onlyGuildId?[String(onlyGuildId)]:syncGuildIds();
-  let posted=0;
-  for(const gid of targets){
-    const cfg=vending.guilds[gid]; if(!cfg||!cfg.rankingChannelId) continue;
+  let posted=0, assigned=false;
+  await Promise.all(targets.map(async (gid)=>{
+    const cfg=vending.guilds[gid]; if(!cfg||!cfg.rankingChannelId) return;
     if(cfg.rankingMessageId){
-      try{await api("PATCH","/channels/"+cfg.rankingChannelId+"/messages/"+cfg.rankingMessageId,body);posted++;continue;}
+      try{await api("PATCH","/channels/"+cfg.rankingChannelId+"/messages/"+cfg.rankingMessageId,body);posted++;return;}
       catch(e){console.error("ランキングPATCH失敗",e.message);}
     }
-    try{const msg=await api("POST","/channels/"+cfg.rankingChannelId+"/messages",body);cfg.rankingMessageId=msg.id;posted++;}
+    try{const msg=await api("POST","/channels/"+cfg.rankingChannelId+"/messages",body);cfg.rankingMessageId=msg.id;assigned=true;posted++;}
     catch(e){console.error("ランキング投稿失敗",e.message);}
-  }
-  mirrorMainGuildConfig(); saveVending();
+  }));
+  if(assigned){ mirrorMainGuildConfig(); saveVending(); }
   console.log("ランキング更新OK",top.length,posted+"サーバー");
 }
 async function handleRankingReset(d) {
