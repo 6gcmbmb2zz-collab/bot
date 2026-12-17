@@ -138,6 +138,26 @@ const COMMANDS = [
     ],
   },
   {
+    name: "yay",
+    description: "iPhone側Yay botの制御パネルを開く（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      {
+        name: "action",
+        description: "省略するとボタン付きパネルを開く",
+        type: 3,
+        required: false,
+        choices: [
+          { name: "start（起動）", value: "start" },
+          { name: "stop（停止）", value: "stop" },
+          { name: "status（状態確認）", value: "status" },
+        ],
+      },
+      { name: "url", description: "YayルームURL（startの時だけ・省略で前回のルーム）", type: 3, required: false, max_length: 500 },
+    ],
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -149,6 +169,7 @@ const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expir
 
 // 複数鯖対応: 既存鯖の固定IDはデフォルト値としてだけ残し、他guildでは使わない
 const MAIN_GUILD_ID = "1543966492549320707";
+const YAY_CONTROL_CHANNEL_ID = "1583179472301985864";
 const MAIN_GUILD_DEFAULTS = {
   categoryId: "1581252779140325427",
   logChannelId: "1581248595582124046",
@@ -276,6 +297,161 @@ async function replyInteraction(d, data) {
     type: 4,
     data: Object.assign({ flags: 64 }, data), // ephemeral
   });
+}
+
+function normalizeYayRoomUrl(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  let u;
+  try { u = new URL(value); } catch (e) { return null; }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== "https:" || u.username || u.password || (u.port && u.port !== "443")) return null;
+  if (host !== "yay.space" && !host.endsWith(".yay.space")) return null;
+  return u.href;
+}
+
+async function requireYayAdmin(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return false; }
+  if (String(d.guild_id || "") !== MAIN_GUILD_ID) {
+    await replyInteraction(d, { content: "Yay botの制御は本店でだけできるよ。" });
+    return false;
+  }
+  return true;
+}
+
+function yayPanelData() {
+  return {
+    embeds: [{
+      title: "Yay bot 制御",
+      description: "iPhone側で動いているYay botを操作できます。\n起動ボタンを押すと、ルームURLの入力画面が開きます。URLを空にすると前回のルームで起動します。",
+      color: 0x8F8CC3,
+      fields: [
+        { name: "起動", value: "URL指定・前回ルームのどちらでも起動", inline: true },
+        { name: "停止 / 状態確認", value: "ボタンからすぐ実行", inline: true },
+      ],
+      footer: { text: "管理者専用・本店のみ / iPhone側で yayagent の起動が必要です" },
+    }],
+    components: [{
+      type: 1,
+      components: [
+        { type: 2, style: 3, label: "起動", custom_id: "yay-ui-start" },
+        { type: 2, style: 4, label: "停止", custom_id: "yay-ui-stop" },
+        { type: 2, style: 1, label: "状態確認", custom_id: "yay-ui-status" },
+      ],
+    }],
+  };
+}
+
+async function dispatchYayControl(d, action, roomUrl) {
+  await deferInteraction(d);
+  const requestId = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  let control;
+  try {
+    control = await api("POST", "/channels/" + YAY_CONTROL_CHANNEL_ID + "/messages", {
+      content: "YAY_CONTROL_V1 " + requestId + " " + action + " " + roomUrl,
+      allowed_mentions: { parse: [] },
+    });
+  } catch (e) {
+    await editDeferred(d, "Yay制御メッセージの送信に失敗したよ: " + e.message);
+    return;
+  }
+
+  // iPhone側agentの結果を少し待って、このコマンドの返信にも出す。
+  // 返事が遅い場合でも結果は制御チャンネルに残る。
+  const deadline = Date.now() + 90 * 1000;
+  while (Date.now() < deadline) {
+    await sleep(3000);
+    let messages;
+    try {
+      messages = await api("GET", "/channels/" + YAY_CONTROL_CHANNEL_ID + "/messages?limit=50&after=" + control.id);
+    } catch (e) {
+      continue;
+    }
+    const prefix = "YAY_RESULT_V1 " + requestId + " ";
+    const result = (messages || []).find((m) => m.author && m.author.bot && String(m.content || "").startsWith(prefix));
+    if (result) {
+      const text = String(result.content).slice(prefix.length).trim() || "結果が空だったよ。";
+      await editDeferred(d, text.slice(0, 1900));
+      return;
+    }
+  }
+  await editDeferred(d, "Yay制御メッセージは送ったよ。iPhone側agentから90秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
+}
+
+async function handleYay(d) {
+  if (!(await requireYayAdmin(d))) return;
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  const action = String(opts.action || "");
+  if (!action && !opts.url) {
+    await replyInteraction(d, yayPanelData());
+    return;
+  }
+  if (!["start", "stop", "status"].includes(action)) {
+    await replyInteraction(d, { content: "actionは start / stop / status のどれかにしてね。省略するとボタン付きパネルが開くよ。" });
+    return;
+  }
+  let roomUrl = "-";
+  if (opts.url) {
+    if (action !== "start") {
+      await replyInteraction(d, { content: "urlはstartの時だけ入れてね。" });
+      return;
+    }
+    roomUrl = normalizeYayRoomUrl(opts.url);
+    if (!roomUrl) {
+      await replyInteraction(d, { content: "YayのルームURL（https://yay.space系）だけ受け付けるよ。" });
+      return;
+    }
+  }
+  await dispatchYayControl(d, action, roomUrl);
+}
+
+async function handleYayButton(d) {
+  if (!(await requireYayAdmin(d))) return;
+  const customId = String(d.data.custom_id || "");
+  if (customId === "yay-ui-start") {
+    await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+      type: 9,
+      data: {
+        custom_id: "yay-start-modal",
+        title: "Yay botを起動",
+        components: [{
+          type: 1,
+          components: [{
+            type: 4,
+            custom_id: "yay_url",
+            label: "ルームURL（空なら前回のルーム）",
+            style: 1,
+            required: false,
+            placeholder: "https://yay.space/...",
+            max_length: 500,
+          }],
+        }],
+      },
+    });
+    return;
+  }
+  if (customId === "yay-ui-stop") { await dispatchYayControl(d, "stop", "-"); return; }
+  if (customId === "yay-ui-status") { await dispatchYayControl(d, "status", "-"); return; }
+}
+
+async function handleYayStartModal(d) {
+  if (!(await requireYayAdmin(d))) return;
+  const values = {};
+  for (const row of (d.data.components || [])) {
+    if (row.component) values[row.component.custom_id] = row.component.value;
+    for (const c of (row.components || [])) values[c.custom_id] = c.value;
+  }
+  const rawUrl = String(values.yay_url || "").trim();
+  let roomUrl = "-";
+  if (rawUrl) {
+    roomUrl = normalizeYayRoomUrl(rawUrl);
+    if (!roomUrl) {
+      await replyInteraction(d, { content: "YayのルームURL（https://yay.space系）だけ受け付けるよ。" });
+      return;
+    }
+  }
+  await dispatchYayControl(d, "start", roomUrl);
 }
 
 async function handleDeleteAllChannels(d) {
@@ -4459,6 +4635,12 @@ function connect() {
             await api("DELETE", "/channels/" + d.channel_id);
           }
         } catch (e) { console.error("チケット削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && ["yay-ui-start", "yay-ui-stop", "yay-ui-status"].includes(d.data.custom_id)) {
+        try { await handleYayButton(d); } catch (e) { console.error("yayボタンに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "yay-start-modal") {
+        try { await handleYayStartModal(d); } catch (e) { console.error("yayモーダルに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "yay") {
+        try { await handleYay(d); } catch (e) { console.error("yayに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {

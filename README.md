@@ -7,8 +7,9 @@ iPhone（Swipterm）で動かすbot置き場。端末側は `~/bot` に置く前
 
 | ファイル | 役割 |
 |---|---|
-| `official-bot.js` | ショップ鯖の公式bot。スラッシュコマンド全28個 |
+| `official-bot.js` | ショップ鯖の公式bot。スラッシュコマンド全19個 |
 | `yay-join.js` / `yay-login.js` | Yay無音入室botと自動再ログイン |
+| `yay-agent.js` | Discordの `/yay` からYay botを制御するiPhone側agent |
 | `lol-presence.js` | LoLプレイ中表示トラッカー |
 | `discord-call.js` | Discord通話居座りbot（1垢目・2垢目共通） |
 | `start-*.sh` | 各botの個別起動（git pull と caffeinate 込み） |
@@ -22,8 +23,9 @@ iPhone（Swipterm）で動かすbot置き場。端末側は `~/bot` に置く前
     source ~/.bashrc
 
 あとは個別に起動・停止する。一括起動はしない。
-`tracker` / `yay` / `call` / `call2` で起動、止める時は後ろに `stop`。
+`tracker` / `yay` / `yayagent` / `call` / `call2` で起動、止める時は後ろに `stop`。
 新しいYayルームは `yay` の後ろにルームURL、新しい通話相手は `call` / `call2` の後ろにユーザーIDを付ける。
+Discordから制御する時は、先にiPhoneで `yayagent` を起動しておき、本店で管理者が `/yay` を使うとボタン付きパネルが開く（起動はURL入力モーダル付き、空なら前回のルーム）。直接実行する `/yay action:start`・`/yay action:stop`・`/yay action:status` も使える。
 
 ## 公式botの再起動
 

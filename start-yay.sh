@@ -24,5 +24,11 @@ if [ -f yay-join.log ] && [ "$(wc -c < yay-join.log)" -gt 5242880 ]; then mv yay
 nohup xvfb-run -a node yay-join.js "$YAY_ROOM" --music /home/iphone/silent.wav > yay-join.log 2>&1 &
 echo "Yay bot起動: $YAY_ROOM"
 sleep 6
-if pgrep -f yay-join.js >/dev/null; then echo "起動確認 OK"; else echo "起動直後に落ちました。ログ:"; fi
-tail -n 5 yay-join.log
+if pgrep -f yay-join.js >/dev/null; then
+  echo "起動確認 OK"
+  tail -n 5 yay-join.log
+else
+  echo "起動直後に落ちました。ログ:"
+  tail -n 5 yay-join.log
+  exit 1
+fi
