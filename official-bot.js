@@ -2799,7 +2799,7 @@ async function handleVendingSetup(d) {
     logChannelId: idOpt(opts.log_channel_id) || prev.logChannelId || (isMain ? MAIN_GUILD_DEFAULTS.logChannelId : null),
     notifyUserId: idOpt(opts.notify_user_id) || prev.notifyUserId || null,
     rankingChannelId: idOpt(opts.ranking_channel_id) || prev.rankingChannelId || (isMain ? MAIN_GUILD_DEFAULTS.rankingChannelId : null),
-    rankingMessageId: prev.rankingMessageId || null,
+    rankingMessageId: (idOpt(opts.ranking_channel_id) && idOpt(opts.ranking_channel_id) !== prev.rankingChannelId) ? null : (prev.rankingMessageId || null),
     buyerCategoryId: idOpt(opts.buyer_category_id) || prev.buyerCategoryId || (isMain ? MAIN_GUILD_DEFAULTS.buyerCategoryId : null),
     productCategoryId: idOpt(opts.product_category_id) || prev.productCategoryId || (isMain ? MAIN_GUILD_DEFAULTS.productCategoryId : null),
     panelChannelId: prev.panelChannelId || null,
@@ -2808,7 +2808,8 @@ async function handleVendingSetup(d) {
   if (!vending.config) vending.config = {};
   mirrorMainGuildConfig();
   saveVending();
-  await replyInteraction(d, { content: "このサーバーの自販機を設定したよ。次に /vending-panel でパネルを出してね。" });
+  try { await updateRanking(); } catch(e){ console.error("setup時ランキング投稿失敗", e.message); }
+  await replyInteraction(d, { content: "このサーバーの自販機を設定したよ。ランキングも投稿したよ。次に /vending-panel でパネルを出してね。" });
 }
 async function handleVendingImport(d) {
   if (!(await vendingAdminOnly(d))) return;
