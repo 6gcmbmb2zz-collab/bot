@@ -139,16 +139,17 @@ const COMMANDS = [
   },
   {
     name: "yay",
-    description: "iPhone側Yay botの制御パネルを開く（管理者のみ）",
+    description: "iPhone側Yay botの制御パネルを設置する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
     options: [
       {
         name: "action",
-        description: "省略するとボタン付きパネルを開く",
+        description: "省略するとこのチャンネルにボタン付きパネルを設置",
         type: 3,
         required: false,
         choices: [
+          { name: "panel（パネル設置）", value: "panel" },
           { name: "start（起動）", value: "start" },
           { name: "stop（停止）", value: "stop" },
           { name: "status（状態確認）", value: "status" },
@@ -378,17 +379,35 @@ async function dispatchYayControl(d, action, roomUrl) {
   await editDeferred(d, "Yay制御メッセージは送ったよ。iPhone側agentから90秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
 }
 
+async function installYayPanel(d) {
+  const channelId = String(d.channel_id || "");
+  if (!/^\d+$/.test(channelId)) {
+    await replyInteraction(d, { content: "パネルを設置するチャンネルが分からなかったよ。サーバー内のチャンネルで実行してね。" });
+    return;
+  }
+  await deferInteraction(d);
+  try {
+    await api("POST", "/channels/" + channelId + "/messages", Object.assign({}, yayPanelData(), {
+      allowed_mentions: { parse: [] },
+    }));
+  } catch (e) {
+    await editDeferred(d, "Yay bot制御パネルの設置に失敗したよ: " + e.message);
+    return;
+  }
+  await editDeferred(d, "Yay bot制御パネルをこのチャンネルに設置したよ。");
+}
+
 async function handleYay(d) {
   if (!(await requireYayAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const action = String(opts.action || "");
-  if (!action && !opts.url) {
-    await replyInteraction(d, yayPanelData());
+  if ((!action || action === "panel") && !opts.url) {
+    await installYayPanel(d);
     return;
   }
   if (!["start", "stop", "status"].includes(action)) {
-    await replyInteraction(d, { content: "actionは start / stop / status のどれかにしてね。省略するとボタン付きパネルが開くよ。" });
+    await replyInteraction(d, { content: "actionは panel / start / stop / status のどれかにしてね。省略するとこのチャンネルにボタン付きパネルを設置するよ。" });
     return;
   }
   let roomUrl = "-";
