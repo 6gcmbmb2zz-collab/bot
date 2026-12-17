@@ -240,6 +240,7 @@ if (process.argv.includes("--self-test")) {
   if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")) throw new Error("対応状況の文面が不正");
   if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
+  if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
@@ -4445,11 +4446,28 @@ function buyerRoleNameCandidates(productName){
   for(const b of bases) names.push(b+"-購入者専用購入者",b+"購入者専用購入者",b+"-購入者",b+"購入者");
   return [...new Set(names)];
 }
+function memberHasBuyerRole(memberRoleIds, allRoles, candidates, savedIds){
+  if(!Array.isArray(memberRoleIds)) return false;
+  const memberSet=new Set(memberRoleIds.map(String));
+  const savedSet=new Set((savedIds||[]).filter(Boolean).map(String));
+  if([...savedSet].some(id=>memberSet.has(id))) return true;
+  const candidateSet=new Set(candidates||[]);
+  return (allRoles||[]).some(role=>memberSet.has(String(role.id))&&candidateSet.has(role.name));
+}
 function roleFailureText(failures){
   return failures.map(f=>f.name+(f.reason?"（"+f.reason+"）":"")).join("、");
 }
 async function grantPermanentRoles(o, items, allowedIds){
   const allRoles=await api("GET","/guilds/"+o.guildId+"/roles").catch(()=>[]);
+  let memberRoleIds=null;
+  const refreshMemberRoles=async()=>{
+    try{
+      const member=await api("GET","/guilds/"+o.guildId+"/members/"+o.userId);
+      memberRoleIds=Array.isArray(member.roles)?member.roles.map(String):[];
+    }catch(e){ console.error("購入者のロール確認に失敗:",e.message); }
+    return memberRoleIds;
+  };
+  await refreshMemberRoles();
   let botHighestPosition=null;
   try{
     const meId=botUserId||(await api("GET","/users/@me")).id;
@@ -4461,11 +4479,20 @@ async function grantPermanentRoles(o, items, allowedIds){
   const targets=[]; const seen=new Set();
   const allowedSet=allowedIds?new Set(allowedIds):null;
   for(const it of items.filter(x=>(o.permanentIds||[]).includes(x.id)&&(!allowedSet||allowedSet.has(x.id)))){ if(!seen.has(it.id)){seen.add(it.id);targets.push(it);} }
+  const markAlreadyGranted=(it,candidates,savedId,role)=>{
+    if(!memberHasBuyerRole(memberRoleIds,allRoles,candidates,[savedId,it.roleId,role&&role.id])) return false;
+    const existingRole=allRoles.find(r=>memberRoleIds.includes(String(r.id))&&(candidates.includes(r.name)||String(r.id)===String(savedId)||String(r.id)===String(it.roleId)));
+    if(existingRole&&vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[o.guildId]=existingRole.id; }
+    return true;
+  };
   for(const it of targets){
     const candidates=buyerRoleNameCandidates(it.name);
     const savedId=(it.roleIdsByGuild&&it.roleIdsByGuild[o.guildId])||(vending.products[it.id]&&vending.products[it.id].roleIdsByGuild&&vending.products[it.id].roleIdsByGuild[o.guildId]);
     let role=allRoles.find(r=>r.id===savedId)||candidates.map(name=>allRoles.find(r=>r.name===name)).find(Boolean);
     if(!role && it.roleId && allRoles.some(r=>r.id===it.roleId)) role=allRoles.find(r=>r.id===it.roleId);
+    // 永久更新を買っていて既に購入者ロールが付いている人は成功扱い（再付与も失敗表示もしない）
+    if(markAlreadyGranted(it,candidates,savedId,role)) continue;
+    if(memberRoleIds===null){ await refreshMemberRoles(); if(markAlreadyGranted(it,candidates,savedId,role)) continue; }
     if(!role){ failures.push({id:it.id,name:it.name,reason:"ロール「"+candidates[0]+"」が見つかりません"}); continue; }
     if(roleHasDangerousPerms(role)){ failures.push({id:it.id,name:it.name,reason:"ロール「"+role.name+"」の権限が強すぎるため付与を止めました。運営がロールの権限を確認してください"}); continue; }
     if(botHighestPosition!==null&&(role.position||0)>=botHighestPosition){
@@ -4474,8 +4501,11 @@ async function grantPermanentRoles(o, items, allowedIds){
     }
     try{
       await api("PUT","/guilds/"+o.guildId+"/members/"+o.userId+"/roles/"+role.id);
+      if(Array.isArray(memberRoleIds)&&!memberRoleIds.includes(String(role.id))) memberRoleIds.push(String(role.id));
       if(vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[o.guildId]=role.id; }
     }catch(e){
+      await refreshMemberRoles();
+      if(markAlreadyGranted(it,candidates,savedId,role)) continue;
       console.error("購入者ロール付与に失敗:",e.message);
       const reason=/403|Missing Permissions/i.test(e.message)?"botロールが「"+role.name+"」より下か、ロール管理権限がありません。サーバー設定→ロールで公式botロールを一番上へ上げてください":e.message;
       failures.push({id:it.id,name:it.name,reason});
@@ -4562,7 +4592,6 @@ async function handleVendingConfirm(d) {
       components:[{type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+o.id}]}]}).catch(()=>{});
   }
   try{if(!o.isTest)await updateRanking();}catch(e){console.error("ランキング更新に失敗:",e.message);}
-  if(!o.isTest) await postVendingLogAll({embeds:[{title:"入金確認（"+storeNameFor(o.guildId)+"）",color:0x57F287,fields:[{name:"注文番号",value:String(o.id),inline:true},{name:"購入者",value:"<@"+o.userId+">",inline:true},{name:"今回の金額",value:pendingAmount+"円",inline:true},{name:"合計",value:o.price+"円",inline:true}],timestamp:new Date().toISOString()}]},o.guildId);
   await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+(confirmSaveOk?"":"\n⚠️ 保存に失敗したよ。再起動で戻る可能性があるから運営で確認してね。")+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+roleFailureText(failures)+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
 }
 async function handleVendingCancel(d) {
