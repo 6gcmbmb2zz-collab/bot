@@ -181,23 +181,59 @@ if (!token || /\s/.test(token)) {
 
 const API = "https://discord.com/api/v10";
 async function api(method, route, body) {
-  const res = await fetch(API + route, {
-    method,
-    headers: body === undefined
-      ? { Authorization: "Bot " + token }
-      : { Authorization: "Bot " + token, "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch (e) { /* ignore */ }
-  if (!res.ok) {
-    const msg = data && data.message ? data.message : text.slice(0, 200);
-    const detail = data && data.errors ? " " + JSON.stringify(data.errors).slice(0, 500) : "";
-    throw new Error(method + " " + route + " -> " + res.status + " " + msg + detail);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let res;
+    try {
+      res = await fetch(API + route, {
+        method,
+        headers: body === undefined
+          ? { Authorization: "Bot " + token }
+          : { Authorization: "Bot " + token, "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (e) {
+      if (attempt < 2 && method === "GET") { await sleep(500 * (attempt + 1)); continue; }
+      throw new Error(method + " " + route + " -> 通信失敗 " + e.message);
+    }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { /* ignore */ }
+    if (res.status === 429 && attempt < 3) {
+      const wait = Math.min(10000, Math.max(250, Math.ceil(((data && data.retry_after) || 1) * 1000)));
+      await sleep(wait); continue;
+    }
+    if (!res.ok) {
+      const msg = data && data.message ? data.message : text.slice(0, 200);
+      const detail = data && data.errors ? " " + JSON.stringify(data.errors).slice(0, 500) : "";
+      throw new Error(method + " " + route + " -> " + res.status + " " + msg + detail);
+    }
+    return data;
   }
-  return data;
+  throw new Error(method + " " + route + " -> 429 rate limited");
 }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function chunkArray(a,n){const o=[];for(let i=0;i<a.length;i+=n)o.push(a.slice(i,i+n));return o;}
+function selectRows(customId, options, placeholder, min=1){
+  return chunkArray(options,25).slice(0,5).map((opts,i)=>({type:1,components:[{type:3,custom_id:customId,placeholder:(placeholder+(options.length>25?"（"+(i+1)+"/"+Math.ceil(options.length/25)+"）":"")).slice(0,150),min_values:min,max_values:opts.length,options:opts}]}));
+}
+function selectRowsPaged(customId, options, placeholder, page, pagePrefix){
+  const perPage=100, pages=Math.max(1,Math.ceil(options.length/perPage));
+  page=Math.min(Math.max(page||0,0),pages-1);
+  const rows=selectRows(customId,options.slice(page*perPage,page*perPage+perPage),placeholder);
+  if(pages>1) rows.push({type:1,components:[
+    {type:2,style:2,label:"前へ",custom_id:pagePrefix+(page-1),disabled:page===0},
+    {type:2,style:2,label:(page+1)+" / "+pages,custom_id:"noop-page",disabled:true},
+    {type:2,style:2,label:"次へ",custom_id:pagePrefix+(page+1),disabled:page>=pages-1}]});
+  return rows;
+}
+function isStaffRoleName(name){return /^(admin|administrator|staff|運営|スタッフ|管理者)$/i.test(String(name||"").trim()) || /(運営|スタッフ)/.test(String(name||""));}
+function explicitBuyerOverwrites(guildId, roleId, roles){
+  const ow=[{id:guildId,type:0,allow:"0",deny:"1024"},{id:roleId,type:0,allow:"1024",deny:"0"}];
+  for(const r of roles||[]) if(r.id!==guildId && r.id!==roleId && isStaffRoleName(r.name)) ow.push({id:r.id,type:0,allow:"1024",deny:"0"});
+  return ow;
+}
+async function requireAdmin(d){ if(isAdmin(d)) return true; await replyInteraction(d,{content:"管理者だけができるよ。"}); return false; }
 
 const registeredGuildIds = new Set();
 let cachedAppId = null;
@@ -233,8 +269,6 @@ async function registerCommands() {
   );
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 async function replyInteraction(d, data) {
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
@@ -243,6 +277,7 @@ async function replyInteraction(d, data) {
 }
 
 async function handleDeleteAllChannels(d) {
+  if (!(await requireAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const exclude = new Set(
@@ -292,6 +327,7 @@ async function handleDeleteAllChannels(d) {
 }
 
 async function handleDeleteConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("delch-cancel:");
   const key = customId.split(":")[1];
@@ -398,6 +434,7 @@ async function handleBoardModal(d) {
 
 const pendingNukes = new Map();
 async function handleNuke(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   const key = Math.random().toString(36).slice(2, 10);
   pendingNukes.set(key, { channelId: d.channel_id, userId: d.member && d.member.user ? d.member.user.id : null, expires: Date.now() + 5 * 60 * 1000 });
@@ -410,6 +447,7 @@ async function handleNuke(d) {
   });
 }
 async function handleNukeConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("nuke-cancel:");
   const key = customId.split(":")[1];
@@ -447,6 +485,7 @@ async function handleNukeConfirm(d) {
 
 const pendingReplace = new Map();
 async function handleReplaceOwnerPosts(d) {
+  if (!(await requireAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -465,6 +504,7 @@ async function handleReplaceOwnerPosts(d) {
   });
 }
 async function handleReplaceConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("replace-cancel:");
   const key = customId.split(":")[1];
@@ -505,6 +545,7 @@ async function handleReplaceConfirm(d) {
 
 
 async function handleBackupServer(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   try {
@@ -544,6 +585,7 @@ async function handleBackupServer(d) {
 
 const pendingRestores = new Map();
 async function handleRestoreServer(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   const file = path.join(DATA_DIR, "backup-" + d.guild_id + ".json");
   if (!fs.existsSync(file)) { await replyInteraction(d, { content: "バックアップファイルがないよ。先に /backup-server を実行してね。" }); return; }
@@ -558,6 +600,7 @@ async function handleRestoreServer(d) {
   });
 }
 async function handleRestoreConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("restore-cancel:");
   const key = customId.split(":")[1];
@@ -624,6 +667,7 @@ async function handleRestoreConfirm(d) {
 
 
 async function handleJoinLog(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   try {
@@ -655,6 +699,7 @@ async function handleJoinLog(d) {
 }
 
 async function handleCreateForum(d) {
+  if (!(await requireAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -699,11 +744,11 @@ async function handleDeleteChannelsCat(d, catId, page) {
   ] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）" + (() => { const uid = d.member && d.member.user ? d.member.user.id : null; const cur = uid ? deleteChannelsSelections.get(uid) : null; return cur && cur.length ? "\n選択中: " + cur.length + "個（ページやカテゴリを変えても保持されるよ）" : ""; })(), components },
+    data: { flags: 64, content: "消すチャンネルを選んでね。複数選択できるよ。（全" + items.length + "個）" + (() => { const uid = d.member && d.member.user ? d.member.user.id : null; const cur = uid ? deleteChannelsSelections.get(uid) : null; return cur && cur.guildId===d.guild_id && cur.expires>Date.now() && cur.ids.length ? "\n選択中: " + cur.ids.length + "個（ページやカテゴリを変えても保持されるよ）" : ""; })(), components },
   });
 }
 const deleteChannelsSelections=new Map();
-async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); let n=0; for(const cat of channels.filter(c=>c.type===4)){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++){await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); n++;}} await editDeferred(d,n+"個並べ替えたよ。");}
+async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++){await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); n++;}} await editDeferred(d,n+"個並べ替えたよ。");}
 async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>a.name.localeCompare(b.name,"ja")); for(let i=0;i<targets.length;i++) await api("PATCH","/guilds/"+d.guild_id+"/channels",[{id:targets[i].id,position:i}]).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
 async function handleDeleteChannelsForm(d,page=0){
  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
@@ -730,10 +775,13 @@ async function handleDeleteChannelsSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const catId = String(d.data.custom_id || "").split(":")[1] || "";
   // ページ・カテゴリをまたいで選択をためられるようにする
-  const prev = (userId && deleteChannelsSelections.get(userId)) || [];
-  const ids = [...new Set([...prev, ...(d.data.values || [])])];
-  if (userId) deleteChannelsSelections.set(userId, ids);
-  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  const prevSel = userId ? deleteChannelsSelections.get(userId) : null;
+  const prev = prevSel && prevSel.guildId === d.guild_id && prevSel.expires > Date.now() ? prevSel.ids : [];
+  const channels0 = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  const valid = new Set(channels0.map(c=>c.id));
+  const ids = [...new Set([...prev, ...(d.data.values || [])])].filter(id=>valid.has(id));
+  if (userId) deleteChannelsSelections.set(userId, { guildId: d.guild_id, ids, expires: Date.now() + 10*60*1000 });
+  const channels = channels0;
   const names = ids.map((id) => {
     const c = channels.find((x) => x.id === id);
     if (!c) return id;
@@ -758,13 +806,15 @@ async function handleDeleteChannelsSelect(d) {
 async function handleDeleteChannelsConfirm(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  const ids = (userId && deleteChannelsSelections.get(userId)) || [];
+  const sel = userId ? deleteChannelsSelections.get(userId) : null;
+  if (!sel || sel.guildId !== d.guild_id || sel.expires < Date.now()) { await replyInteraction(d,{content:"選択の期限が切れたよ。もう一度選んでね。"}); return; }
+  const ids = sel.ids;
   if (userId) deleteChannelsSelections.delete(userId);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 5, data: { flags: 64 } });
   let ok = 0; const failed = [];
   const allCh = await api("GET", "/guilds/" + d.guild_id + "/channels").catch(()=>[]);
   const allRoles = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]);
-  for (const id of ids) {
+  for (const id of ids.filter(id=>allCh.some(c=>c.id===id))) {
     try { const ch=allCh.find(c=>c.id===id); await api("DELETE", "/channels/" + id); ok++;
       if(ch){ const bcfg=guildVendingConfig(d.guild_id); const buyerCatId=bcfg&&bcfg.buyerCategoryId; const buyer=allCh.find(c=>(buyerCatId?c.parent_id===buyerCatId:c.name===ch.name+"-購入者専用")&&(c.name===ch.name||c.name===ch.name+"-購入者専用")&&c.id!==id); if(buyer) await api("DELETE","/channels/"+buyer.id).catch(()=>{});
         const role=allRoles.find(r=>r.name===ch.name+"-購入者専用購入者"||r.name===ch.name+"購入者専用購入者"||r.name===ch.name+"購入者"); if(role) await api("DELETE","/guilds/"+d.guild_id+"/roles/"+role.id).catch(()=>{}); }
@@ -788,6 +838,7 @@ async function handleListChannels(d) {
 
 const pendingEmojiDeletes = new Map();
 async function handleDeleteAllEmojis(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   let emojis;
   try { emojis = await api("GET", "/guilds/" + d.guild_id + "/emojis"); }
@@ -806,6 +857,7 @@ async function handleDeleteAllEmojis(d) {
   });
 }
 async function handleDeleteEmojiConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("delemoji-cancel:");
   const key = customId.split(":")[1];
@@ -849,6 +901,7 @@ async function editDeferred(d, content) {
 }
 
 async function handleSetupShop(d) {
+  if (!(await requireAdmin(d))) return;
   const guildId = d.guild_id;
   if (!guildId) {
     await replyInteraction(d, { content: "サーバー内で実行してね。" });
@@ -902,6 +955,7 @@ async function handleSetupShop(d) {
 }
 
 async function handleDeleteChannels(d) {
+  if (!(await requireAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const names = new Set(String(opts.names || "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -974,6 +1028,7 @@ function wasPrivateBefore(ch, guildId, roleId) {
 }
 
 async function handleSetupVerify(d) {
+  if (!(await requireAdmin(d))) return;
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await deferInteraction(d);
@@ -1020,6 +1075,7 @@ async function handleSetupVerify(d) {
 }
 
 async function handleVerifyPanel(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
     embeds: [{ title: "認証", description: "下のボタンを押すと認証が完了して、チャンネルが見えるようになります。", color: 0x7B6DC5 }],
@@ -1047,6 +1103,7 @@ const TALK_ALLOWED_CHANNEL_IDS = new Set(["1581248585197158549", "15812485159658
 const PERM_CREATE_THREADS = PERM_CREATE_PUBLIC_THREADS | PERM_CREATE_PRIVATE_THREADS;
 
 async function handleSetupTalk(d) {
+  if (!(await requireAdmin(d))) return;
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await deferInteraction(d);
@@ -1172,21 +1229,15 @@ function stripViewAllow(overwrites, roleId) {
 // チャンネル個別の上書きがカテゴリより優先される（カテゴリ権限は同期チャンネルにしか
 // 伝播しない）ので、この形なら他のIPAの購入者にはこのチャンネルが見えない。
 function buildBuyerChannelOverwrites(base, guildId, role, meId, staffRole, roles) {
-  let ow = base;
+  // カテゴリ/既存チャンネルの上書きは継承しない（認証済み等の閲覧許可残りを防ぐ）
+  let ow = [];
   ow = mergeOverwrite(ow, guildId, 0n, PERM_VIEW | PERM_TALK);
-  for (const r of roles) {
-    // 固定30組以外の「◯◯購入者」ロール（フォームで作った分）も対象にする
-    if (r.id !== role.id && r.name.endsWith("購入者")) {
-      ow = stripViewAllow(ow, r.id);
-    }
-  }
-  for (const r of buyerCustomerRoles(roles)) ow = stripViewAllow(ow, r.id);
   ow = mergeOverwrite(ow, role.id, PERM_VIEW | PERM_READ_HISTORY, PERM_TALK);
-  ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
-  if (staffRole) ow = mergeOverwrite(ow, staffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
-  // 雇ったスタッフ用ロール「スタッフ」も運営と同じく閲覧・発言可
-  const hiredStaffRole = roles.find((r) => r.name === "スタッフ");
-  if (hiredStaffRole) ow = mergeOverwrite(ow, hiredStaffRole.id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  if (meId) ow = mergeOverwriteTyped(ow, meId, 1, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
+  const staffIds = new Set();
+  if (staffRole) staffIds.add(staffRole.id);
+  for (const r of roles || []) if (r.id !== guildId && r.id !== role.id && isStaffRoleName(r.name)) staffIds.add(r.id);
+  for (const id of staffIds) ow = mergeOverwrite(ow, id, PERM_VIEW | PERM_READ_HISTORY | PERM_SEND, 0n);
   return ow;
 }
 
@@ -1236,6 +1287,7 @@ async function fixBuyerCategory(guildId, cat, channels, roles, meId, staffRole) 
 }
 
 async function handleSetupBuyerChannels(d) {
+  if (!(await requireAdmin(d))) return;
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   let channels, roles;
@@ -1274,6 +1326,7 @@ async function handleSetupBuyerChannels(d) {
 }
 
 async function handleSetupBuyerConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("buyerch-cancel:");
   const key = customId.split(":")[1];
@@ -1385,6 +1438,7 @@ async function handleSetupBuyerConfirm(d) {
 //               ②最後にカテゴリへ全購入者ロールの閲覧許可
 // 逆順だとカテゴリ変更が同期中チャンネルへ伝播し、全購入者ロールに見えてしまう。
 async function handleFixBuyerPermissions(d) {
+  if (!(await requireAdmin(d))) return;
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await deferInteraction(d);
@@ -1519,6 +1573,7 @@ function isAdminInteraction(d) {
 }
 
 async function handleBuyerChannelForm(d) {
+  if (!(await requireAdmin(d))) return;
   if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
   if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
@@ -1682,6 +1737,7 @@ function staffTargets(channels) {
 }
 
 async function handleSetupStaffRole(d) {
+  if (!(await requireAdmin(d))) return;
   if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -1724,6 +1780,7 @@ async function handleSetupStaffRole(d) {
 }
 
 async function handleSetupStaffConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("staffrole-cancel:");
   const key = customId.split(":")[1];
@@ -2098,6 +2155,7 @@ function formatScanResult(guildId, channels, roles) {
 }
 
 async function handleScanPermissions(d) {
+  if (!(await requireAdmin(d))) return;
   if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -2120,6 +2178,7 @@ async function handleScanPermissions(d) {
 const pendingCloneCategories = new Map(); // key -> { guildId, userId, sourceId, name, expires }
 
 async function handleCloneCategory(d) {
+  if (!(await requireAdmin(d))) return;
   if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
@@ -2177,6 +2236,7 @@ async function handleCloneCategory(d) {
 }
 
 async function handleCloneCategoryConfirm(d) {
+  if (!(await requireAdmin(d))) return;
   const customId = d.data.custom_id || "";
   const isCancel = customId.startsWith("clonecat-cancel:");
   const key = customId.split(":")[1];
@@ -2245,6 +2305,7 @@ const PRODUCT_CHANNELS = [
   { name: "署名・導入サポート", topic: "IPAを自分のiPhoneに入れるお手伝い｜Feather / SideStore導入案内｜価格：要相談" },
 ];
 async function handleAddProductChannels(d) {
+  if (!(await requireAdmin(d))) return;
   const guildId = d.guild_id;
   if (!guildId) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   const catId = ((d.data.options || []).find((o) => o.name === "category_id") || {}).value;
@@ -2287,9 +2348,10 @@ const PRODUCT_MESSAGES = {
 async function productCategorySelect(d, customId, label) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-  const cats = channels.filter((c) => c.type === 4).sort((a,b)=>a.name.localeCompare(b.name,"ja",{numeric:true,sensitivity:"base"})).slice(0,25);
-  await replyInteraction(d, { content: label, components: [{ type: 1, components: [{ type: 3, custom_id: customId, placeholder: "カテゴリを選んでね", options: cats.map((c)=>({ label: c.name.slice(0,100), value: c.id })) }] }] });
+  const cats = channels.filter((c) => c.type === 4).sort((a,b)=>a.name.localeCompare(b.name,"ja",{numeric:true,sensitivity:"base"}));
+  await replyInteraction(d, { content: label, components: selectRows(customId,cats.map((c)=>({label:c.name.slice(0,100),value:c.id})),"カテゴリを選んでね") });
 }
+const postProductSelections=new Map();
 async function handlePostProductMessages(d) {
   await productCategorySelect(d, "post-product-cat", "投稿先のカテゴリを選んでね。");
 }
@@ -2297,22 +2359,37 @@ async function handlePostProductCat(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const catId = d.data.values[0];
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
-  const targets = channels.filter((c) => c.parent_id === catId && c.type !== 4).sort((a,b)=>a.name.localeCompare(b.name,"ja",{numeric:true,sensitivity:"base"})).slice(0,25);
+  const targets = channels.filter((c) => c.parent_id === catId && c.type !== 4).sort((a,b)=>a.name.localeCompare(b.name,"ja",{numeric:true,sensitivity:"base"}));
   if (!targets.length) { await replyInteraction(d, { content: "そのカテゴリにチャンネルがないよ。" }); return; }
-  await replyInteraction(d, { content: "投稿するチャンネルを選んでね（複数可）。", components: [{ type: 1, components: [{ type: 3, custom_id: "post-product-channels", placeholder: "チャンネルを選んでね", min_values: 1, max_values: targets.length, options: targets.map((c)=>({ label: c.name.slice(0,100), value: c.id })) }] }] });
+  await replyInteraction(d, { content: "投稿するチャンネルを選んでね（複数可・分けて選んでもためられるよ）。", components: selectRows("post-product-channels",targets.map((c)=>({label:c.name.slice(0,100),value:c.id})),"チャンネルを選んでね") });
 }
 async function handlePostProductChannels(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  const ids = d.data.values.join(",");
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  const prev=uid?postProductSelections.get(uid):null;
+  const ids=[...new Set([...(prev&&prev.guildId===d.guild_id&&prev.expires>Date.now()?prev.ids:[]),...(d.data.values||[])])];
+  if(uid) postProductSelections.set(uid,{guildId:d.guild_id,ids,expires:Date.now()+10*60*1000});
+  await replyInteraction(d,{content:ids.length+"個選んだよ。続けて選ぶか、文を入力してね。",components:[{type:1,components:[{type:2,style:1,label:"文を入力",custom_id:"post-product-input"},{type:2,style:2,label:"選択を空にする",custom_id:"post-product-clear"}]}]}); return;
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 9, data: {
-    custom_id: "post-product-modal:" + ids, title: "商品説明投稿",
+    custom_id: "post-product-modal", title: "商品説明投稿",
     components: [{ type: 1, components: [{ type: 4, custom_id: "text", label: "投稿する文", style: 2, required: true, placeholder: "ここに説明文を入力" }] }],
   } });
+}
+async function handlePostProductInput(d){
+  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  const sel=uid?postProductSelections.get(uid):null;
+  if(!sel||sel.guildId!==d.guild_id||sel.expires<Date.now()||!sel.ids.length){await replyInteraction(d,{content:"期限切れだよ。もう一度選んでね。"});return;}
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"post-product-modal",title:"商品説明投稿",components:[{type:1,components:[{type:4,custom_id:"text",label:"投稿する文",style:2,required:true,placeholder:"ここに説明文を入力"}]}]}});
 }
 async function handlePostProductModal(d, ids) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   const text = String((((d.data.components||[])[0]||{}).components||[])[0]?.value || "").trim();
   if (!text) { await replyInteraction(d, { content: "文を入れてね。" }); return; }
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  const sel=uid?postProductSelections.get(uid):null;
+  if(!ids){ if(!sel||sel.guildId!==d.guild_id||sel.expires<Date.now()){await replyInteraction(d,{content:"期限切れだよ。もう一度選んでね。"});return;} ids=sel.ids.join(","); }
+  if(uid) postProductSelections.delete(uid);
   await deferInteraction(d);
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const done = [];
@@ -2338,7 +2415,7 @@ async function handleFixBuyer(d){
   const base=ch.name.replace(/-購入者専用$/,""); let role=roles.find(r=>r.name===base+"-購入者専用購入者"||r.name===base+"購入者専用購入者"||r.name===base+"購入者"||r.name===ch.name+"-購入者専用購入者");
   if(!role){role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:base+"-購入者専用購入者",color:0x8F8CC3,permissions:"1024"});roles.push(role);}
   const cat=channels.find(c=>c.id===buyerCatId);
-  const overwrites=[...(cat.permission_overwrites||[]).filter(o=>o.id!==d.guild_id&&!roles.some(r=>r.id===o.id&&r.name.endsWith("購入者"))),{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:role.id,type:0,allow:"1024",deny:"0"}];
+  const overwrites=explicitBuyerOverwrites(d.guild_id,role.id,roles);
   await api("PATCH","/channels/"+ch.id,{permission_overwrites:overwrites}); n++;
  }
  await editDeferred(d,n+"個の購入者専用チャンネルを修正したよ。");
@@ -2391,13 +2468,14 @@ async function handleCreateProductModal(d, catId) {
   if (!buyerCat) { await editDeferred(d, "購入者専用カテゴリが見つからなかったよ。先にカテゴリを作って /vending-setup の buyer_category_id で設定してね。"); return; }
   const product = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: catId, permission_overwrites: cat.permission_overwrites || [] });
   const role = await api("POST", "/guilds/" + d.guild_id + "/roles", { name: name + "購入者専用購入者", color: 0x8F8CC3, permissions: "1024" });
-  const rolesAll = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]); const overwrites = [...(buyerCat.permission_overwrites || []).filter((o)=>o.id!==d.guild_id && !rolesAll.some((r)=>r.id===o.id && r.name.endsWith("購入者"))), { id: d.guild_id, type: 0, allow: "0", deny: "1024" }, { id: role.id, type: 0, allow: "1024", deny: "0" }];
+  const rolesAll = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]); const overwrites = explicitBuyerOverwrites(d.guild_id, role.id, rolesAll);
   const buyer = await api("POST", "/guilds/" + d.guild_id + "/channels", { name: name + "-購入者専用", type: 0, parent_id: buyerCat.id, permission_overwrites: overwrites });
   await editDeferred(d, "作ったよ。商品: <#" + product.id + "> / 購入者専用: <#" + buyer.id + "> / ロール: <@&" + role.id + ">");
 }
 
 // 商品カテゴリは guildVendingConfig().productCategoryId（既存鯖はデフォルト値）
 async function handleProductTemplate(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   await api("POST", "/channels/" + d.channel_id + "/messages", {
     embeds: [{ title: "🛒 商品チャンネル作成", description: "下のボタンを押して、フォームに入力すると商品チャンネルが自動で作られます。", color: 0x7B6DC5 }],
@@ -2406,6 +2484,7 @@ async function handleProductTemplate(d) {
   await replyInteraction(d, { content: "テンプレートを投稿したよ。" });
 }
 async function handleProductCreateButton(d) {
+  if (!(await requireAdmin(d))) return;
   const field = (id, label, style, required, placeholder) => ({ type: 1, components: [{ type: 4, custom_id: id, label, style, required, placeholder }] });
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
@@ -2423,6 +2502,7 @@ async function handleProductCreateButton(d) {
   });
 }
 async function handleProductModal(d) {
+  if (!(await requireAdmin(d))) return;
   const values = {};
   for (const row of (d.data.components || [])) for (const c of (row.components || [])) values[c.custom_id] = c.value;
   let name = String(values.channel_name || "").trim().toLowerCase().replace(/[^a-z0-9\-_]/g, "-").replace(/-+$/g, "");
@@ -2517,6 +2597,7 @@ async function finishGiveaway(messageId) {
   await api("POST", "/channels/" + g.channelId + "/messages", { content: text });
 }
 async function handleGiveaway(d) {
+  if (!(await requireAdmin(d))) return;
   if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
@@ -2554,6 +2635,7 @@ async function handleGiveawayJoin(d) {
   try { await refreshGiveawayMessage(messageId); } catch (e) { console.error("抽選メッセージ更新に失敗:", e.message); }
 }
 async function handleGiveawayEnd(d) {
+  if (!(await requireAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const messageId = String(opts.message_id || "").trim();
@@ -2564,6 +2646,7 @@ async function handleGiveawayEnd(d) {
   await finishGiveaway(messageId);
 }
 async function handleGiveawayReroll(d) {
+  if (!(await requireAdmin(d))) return;
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const messageId = String(opts.message_id || "").trim();
@@ -2589,16 +2672,40 @@ const VENDING_FILE = path.join(DATA_DIR, "vending.json");
 let vending = { config: null, guilds: {}, products: {}, orders: {}, seq: 0 };
 // config は共有設定（永久更新対象外・ランキング初期化/除外）＋既存鯖の旧形式ミラー。
 // guilds[guildId] が鯖ごとの設定（チケット/ログ/ランキング/購入者専用/パネル/notify）。
+const SECOND_GUILD_ID = "1582929983246967015";
+const ORDER_RESERVATION_MS = 7 * 24 * 60 * 60 * 1000;
+function isPlainObject(x){return !!x && typeof x==="object" && !Array.isArray(x);}
+function validateVendingData(v){
+  if(!isPlainObject(v)) return "全体がオブジェクトじゃない";
+  if(v.config!=null && !isPlainObject(v.config)) return "configが不正";
+  if(v.guilds!=null && !isPlainObject(v.guilds)) return "guildsが不正";
+  if(!isPlainObject(v.products)) return "productsが不正";
+  if(v.orders!=null && !isPlainObject(v.orders)) return "ordersが不正";
+  if(v.seq!=null && (!Number.isFinite(Number(v.seq)) || Number(v.seq)<0)) return "seqが不正";
+  for(const [id,p] of Object.entries(v.products)){
+    if(!isPlainObject(p) || typeof p.name!=="string" || !p.name || !Number.isFinite(Number(p.price)) || Number(p.price)<0 || !Number.isFinite(Number(p.stock))) return "商品 "+id+" が不正";
+  }
+  for(const [id,o] of Object.entries(v.orders||{})){
+    if(!isPlainObject(o) || !o.userId || !["waiting","confirming","paid","cancelled"].includes(o.status)) return "注文 "+id+" が不正";
+  }
+  for(const [gid,c] of Object.entries(v.guilds||{})) if(!isPlainObject(c)) return "guild設定 "+gid+" が不正";
+  return null;
+}
 function normalizeVending() {
-  if (!vending.guilds || typeof vending.guilds !== "object") vending.guilds = {};
-  if (!vending.products) vending.products = {};
-  if (!vending.orders) vending.orders = {};
+  if (!isPlainObject(vending.guilds)) vending.guilds = {};
+  if (!isPlainObject(vending.products)) vending.products = {};
+  if (!isPlainObject(vending.orders)) vending.orders = {};
+  if (!isPlainObject(vending.config)) vending.config = {};
+  if (!Array.isArray(vending.config.syncGuildIds) || !vending.config.syncGuildIds.length)
+    vending.config.syncGuildIds = [MAIN_GUILD_ID, SECOND_GUILD_ID];
+  vending.config.syncGuildIds = [...new Set(vending.config.syncGuildIds.map(String))];
   const legacy = vending.config || null;
-  if (legacy) {
+  if (legacy && (legacy.categoryId || legacy.logChannelId || legacy.guildId)) {
     const gid = String(legacy.guildId || MAIN_GUILD_ID);
     const prev = vending.guilds[gid] || {};
     const isMain = gid === MAIN_GUILD_ID;
     vending.guilds[gid] = {
+      ...prev,
       categoryId: prev.categoryId || legacy.categoryId || (isMain ? MAIN_GUILD_DEFAULTS.categoryId : null),
       logChannelId: prev.logChannelId || legacy.logChannelId || (isMain ? MAIN_GUILD_DEFAULTS.logChannelId : null),
       rankingChannelId: prev.rankingChannelId || legacy.rankingChannelId || (isMain ? MAIN_GUILD_DEFAULTS.rankingChannelId : null),
@@ -2607,33 +2714,84 @@ function normalizeVending() {
       productCategoryId: prev.productCategoryId || legacy.productCategoryId || (isMain ? MAIN_GUILD_DEFAULTS.productCategoryId : null),
       panelChannelId: prev.panelChannelId || legacy.panelChannelId || null,
       panelMessageId: prev.panelMessageId || legacy.panelMessageId || null,
+      panelMessageIds: prev.panelMessageIds || legacy.panelMessageIds || (prev.panelMessageId||legacy.panelMessageId ? [prev.panelMessageId||legacy.panelMessageId] : []),
       notifyUserId: prev.notifyUserId || legacy.notifyUserId || null,
       paymentText: prev.paymentText || legacy.paymentText || "",
+      storeName: prev.storeName || legacy.storeName || (isMain ? "本店" : gid===SECOND_GUILD_ID ? "2号店" : "店舗"),
     };
   }
-  for (const o of Object.values(vending.orders)) if (!o.guildId) o.guildId = MAIN_GUILD_ID;
+  for (const [gid,cfg] of Object.entries(vending.guilds)) {
+    if (!cfg.storeName) cfg.storeName = gid===MAIN_GUILD_ID ? "本店" : gid===SECOND_GUILD_ID ? "2号店" : "店舗";
+    if (!Array.isArray(cfg.panelMessageIds)) cfg.panelMessageIds = cfg.panelMessageId ? [cfg.panelMessageId] : [];
+  }
+  let maxSeq = Math.floor(Number(vending.seq)||0);
+  for (const [id,o] of Object.entries(vending.orders)) {
+    if (!o.guildId) o.guildId = MAIN_GUILD_ID;
+    if (!o.id) o.id = id;
+    maxSeq = Math.max(maxSeq, Math.floor(Number(id)||0));
+    if (o.status === "paid") { o.everPaid = true; if (o.paidAmount==null) o.paidAmount = o.price||0; if (o.pendingAmount==null) o.pendingAmount = 0; }
+    else if (o.status === "waiting" || o.status === "confirming") {
+      if (o.everPaid && o.paidAmount==null) o.paidAmount = 0;
+      if (o.pendingAmount==null) o.pendingAmount = Math.max(0,(o.price||0)-(o.paidAmount||0));
+      if (!o.pendingSince) o.pendingSince = o.createdAt || Date.now();
+    }
+    if (!Array.isArray(o.itemSnapshots)) o.itemSnapshots = [];
+    if (!Array.isArray(o.permanentIds)) o.permanentIds = [];
+  }
+  vending.seq = maxSeq;
   mirrorMainGuildConfig();
 }
 function mirrorMainGuildConfig() {
   const main = vending.guilds && vending.guilds[MAIN_GUILD_ID];
   if (!main) return;
   if (!vending.config) vending.config = {};
-  Object.assign(vending.config, { guildId: MAIN_GUILD_ID }, main);
+  const shared = {};
+  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
   if (!guildId) return null;
   normalizeVending();
   return vending.guilds[String(guildId)] || null;
 }
+function syncGuildIds(){ normalizeVending(); return vending.config.syncGuildIds.filter(id=>vending.guilds[id]); }
+function storeNameFor(guildId){ const c=vending.guilds[String(guildId)]; return (c&&c.storeName)||(String(guildId)===MAIN_GUILD_ID?"本店":String(guildId)===SECOND_GUILD_ID?"2号店":"店舗"); }
 function saveVending() {
-  try { fs.writeFileSync(VENDING_FILE, JSON.stringify(vending, null, 2)); }
-  catch (e) { console.error("vending.json の保存に失敗:", e.message); }
+  try {
+    normalizeVending();
+    const tmp = VENDING_FILE + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(vending, null, 2));
+    const fd = fs.openSync(tmp, "r"); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    // 世代バックアップ（直前を .bak、さらに .bak2/.bak3）
+    try {
+      if (fs.existsSync(VENDING_FILE+".bak2")) fs.copyFileSync(VENDING_FILE+".bak2", VENDING_FILE+".bak3");
+      if (fs.existsSync(VENDING_FILE+".bak")) fs.copyFileSync(VENDING_FILE+".bak", VENDING_FILE+".bak2");
+      if (fs.existsSync(VENDING_FILE)) fs.copyFileSync(VENDING_FILE, VENDING_FILE+".bak");
+    } catch(e){ console.error("vendingバックアップ失敗:",e.message); }
+    fs.renameSync(tmp, VENDING_FILE);
+    return true;
+  } catch (e) { console.error("vending.json の保存に失敗:", e.message); return false; }
 }
 function loadVending() {
-  try {
-    const v = JSON.parse(fs.readFileSync(VENDING_FILE, "utf8"));
-    if (v && typeof v === "object") vending = Object.assign(vending, v);
-  } catch (e) { /* 初回はファイルなし */ }
+  if (!fs.existsSync(VENDING_FILE)) { normalizeVending(); return; }
+  const raw = fs.readFileSync(VENDING_FILE, "utf8");
+  let v=null, err=null;
+  try { v = JSON.parse(raw); err = validateVendingData(v); } catch(e){ err=e.message; }
+  if (err) {
+    for (const suffix of [".bak",".bak2",".bak3"]) {
+      try {
+        const b = JSON.parse(fs.readFileSync(VENDING_FILE+suffix,"utf8"));
+        if (!validateVendingData(b)) {
+          console.error("vending.json破損（"+err+"）。"+suffix+" から復旧するよ。");
+          vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, b);
+          try{fs.renameSync(VENDING_FILE,VENDING_FILE+".corrupt-"+Date.now());}catch(e){}
+          normalizeVending(); saveVending(); return;
+        }
+      } catch(e){}
+    }
+    throw new Error("vending.jsonが破損していてバックアップからも復旧できない: "+err);
+  }
+  vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, v);
   normalizeVending();
 }
 function vendingOpts(d) {
@@ -2709,17 +2867,42 @@ async function vendingAdminOnly(d) {
   await replyInteraction(d, { content: "自販機の設定は運営だけができるよ。" });
   return false;
 }
-// 入金待ち注文の分も予約済みとして数える（最後の1個を2人に売らないため）
+// 入金待ち注文の分も予約済みとして数える（追加注文の未確定分も含む）
+function orderPendingItems(o){
+  const snaps=o.itemSnapshots||[];
+  if(snaps.length) return snaps.slice(o.stockCountedCount||0);
+  const ids=o.productIds||[o.productId];
+  return ids.map((id,i)=>({id,qty:(o.quantities&&o.quantities[i])||1})).filter(x=>x.id);
+}
 function vendingWaitingCount(productId) {
-  return Object.values(vending.orders).filter((o) => o.status === "waiting")
-    .reduce((sum, o) => {
-      const ids = o.productIds || [o.productId];
-      const i = ids.indexOf(productId);
-      return sum + (i >= 0 ? ((o.quantities && o.quantities[i]) || 1) : 0);
-    }, 0);
+  return Object.values(vending.orders).filter((o) => o.status === "waiting" || o.status === "confirming")
+    .reduce((sum,o)=>sum+orderPendingItems(o).filter(x=>x.id===productId).reduce((a,x)=>a+(x.qty||1),0),0);
 }
 function vendingAvailable(p) {
   return p.stock < 0 ? Infinity : p.stock - vendingWaitingCount(p.id);
+}
+function revertPendingOrder(o){
+  // 入金済み分は残し、追加注文の未確定分だけ取り消す
+  o.price = o.paidAmount||0;
+  o.productName = o.paidProductName || o.productName;
+  o.permanentIds = [...(o.paidPermanentIds||[])];
+  o.itemSnapshots = (o.itemSnapshots||[]).slice(0,o.stockCountedCount||0);
+  if(Array.isArray(o.productIds)) o.productIds=o.productIds.slice(0,o.stockCountedCount||0);
+  if(Array.isArray(o.quantities)) o.quantities=o.quantities.slice(0,o.stockCountedCount||0);
+  o.pendingAmount = 0; o.pendingSince = null; o.deliveryProgress = null;
+  o.status = "paid";
+}
+async function expireWaitingOrders(){
+  normalizeVending(); let changed=false;
+  for(const o of Object.values(vending.orders)){
+    if(o.status!=="waiting") continue;
+    const since=o.pendingSince||o.createdAt||0;
+    if(!since || Date.now()-since < ORDER_RESERVATION_MS) continue;
+    if(o.everPaid) revertPendingOrder(o); else { o.status="cancelled"; o.pendingAmount=0; }
+    changed=true;
+    if(o.channelId) api("POST","/channels/"+o.channelId+"/messages",{content:o.everPaid?"追加注文は期限切れのため取り消されました。":"この注文は期限切れのためキャンセルされました。",allowed_mentions:{parse:[]}}).catch(()=>{});
+  }
+  if(changed) saveVending();
 }
 const VENDING_CAT_ORDER = ["サービス", "ゲーム", "アプリ", "SNS", "その他"];
 function vendingSortCats(cats) {
@@ -2732,21 +2915,35 @@ const VENDING_DEFAULT_DELIVERY = "# 🎉 ご購入ありがとうございます
 function vendingSortedProducts(items) {
   return [...items].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
 }
-function vendingPanelEmbed() {
+function vendingPanelEmbed() { return vendingPanelMessages()[0].embeds[0]; }
+function vendingPanelMessages() {
   const items = vendingSortedProducts(Object.values(vending.products));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
-    const fields = cats.map((c) => {
-    const list = items.filter((x) => (x.category || "その他") === c);
-    return { name: c + "（" + list.length + "個）",
-      value: list.map((x) => "・" + x.name + "　**" + x.price + "円**").join("\n").slice(0, 1024) || "なし",
-      inline: false };
-  });
-  return { title: "自販機", color: 0x8F8CC3,
-    description: items.length
+  const fields=[];
+  for(const c of cats){
+    const lines=items.filter(x=>(x.category||"その他")===c).map(x=>"・"+x.name+"　**"+x.price+"円**");
+    let chunk="", part=1;
+    for(const line of lines){
+      if(chunk && (chunk+"\n"+line).length>1000){ fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false}); chunk=line; part++; }
+      else chunk=chunk?chunk+"\n"+line:line;
+    }
+    if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
+  }
+  const desc=items.length
       ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. 表示されるリンクから合計金額を入金する\n\n運営が入金を確認したら、商品をお渡しします。"
-      : "商品はまだ登録されていません。",
-    fields: fields.slice(0, 25),
-    footer: { text: "全" + items.length + "商品 ・ 価格は税込" } };
+      : "商品はまだ登録されていません。";
+  const messages=[]; let curFields=[], curChars=desc.length+100;
+  for(const f of fields){
+    const len=f.name.length+f.value.length;
+    if(curFields.length && (curFields.length>=25 || curChars+len>5500)){
+      messages.push({embeds:[{title:messages.length?"自販機（続き）":"自販機",color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
+      curFields=[]; curChars=100;
+    }
+    curFields.push(f); curChars+=len;
+  }
+  messages.push({embeds:[{title:messages.length?"自販機（続き）":"自販機",color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
+  messages[0].components=vendingPanelComponents();
+  return messages;
 }
 function vendingPanelComponents() {
   const items = vendingSortedProducts(Object.values(vending.products));
@@ -2768,14 +2965,24 @@ function vendingPanelComponents() {
 }
 async function vendingRefreshPanel() {
   normalizeVending();
+  const messages=vendingPanelMessages();
   for (const cfg of Object.values(vending.guilds)) {
-    if (!cfg.panelChannelId || !cfg.panelMessageId) continue;
-    try {
-      await api("PATCH", "/channels/" + cfg.panelChannelId + "/messages/" + cfg.panelMessageId, {
-        content: "", embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
-      });
-    } catch (e) { console.error("パネル自動更新に失敗:", e.message); }
+    if (!cfg.panelChannelId) continue;
+    const ids=[...(cfg.panelMessageIds||[])]; if(cfg.panelMessageId && !ids.includes(cfg.panelMessageId)) ids.unshift(cfg.panelMessageId);
+    if(!ids.length) continue;
+    const newIds=[];
+    for(let i=0;i<messages.length;i++){
+      const body={content:"",embeds:messages[i].embeds,components:messages[i].components||[]};
+      if(ids[i]){
+        try{ await api("PATCH","/channels/"+cfg.panelChannelId+"/messages/"+ids[i],body); newIds.push(ids[i]); continue; }
+        catch(e){ console.error("パネル自動更新に失敗:",e.message); }
+      }
+      try{ const m=await api("POST","/channels/"+cfg.panelChannelId+"/messages",body); newIds.push(m.id); }catch(e){ console.error("パネル追加投稿に失敗:",e.message); }
+    }
+    for(const extra of ids.slice(messages.length)) await api("DELETE","/channels/"+cfg.panelChannelId+"/messages/"+extra).catch(()=>{});
+    if(newIds.length){ cfg.panelMessageIds=newIds; cfg.panelMessageId=newIds[0]; }
   }
+  mirrorMainGuildConfig(); saveVending();
 }
 async function handleVendingSetup(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -2785,51 +2992,87 @@ async function handleVendingSetup(d) {
   const prev = vending.guilds[d.guild_id] || {};
   const isMain = d.guild_id === MAIN_GUILD_ID;
   const idOpt = (v) => { const t = String(v || "").trim(); return /^\d{17,20}$/.test(t) ? t : null; };
-  const categoryId = idOpt(opts.category_id) || prev.categoryId || (isMain ? MAIN_GUILD_DEFAULTS.categoryId : null);
-  if (!categoryId) {
-    await replyInteraction(d, { content: "このサーバーでは category_id（注文チケットカテゴリID）が必須だよ。他のサーバーのカテゴリは使わないよ。" });
-    return;
-  }
-  for (const k of ["category_id", "log_channel_id", "ranking_channel_id", "buyer_category_id", "product_category_id"]) {
+  for (const k of ["category_id", "log_channel_id", "ranking_channel_id", "buyer_category_id", "product_category_id","notify_user_id"]) {
     if (opts[k] && !idOpt(opts[k])) { await replyInteraction(d, { content: k + " はID（数字）で入れてね。" }); return; }
   }
-  const paymentText = String(opts.payment_text || "").trim() || prev.paymentText ||
-    (vending.guilds[MAIN_GUILD_ID] || {}).paymentText || "";
-  if (!paymentText) {
-    await replyInteraction(d, { content: "payment_text（支払い案内）が未設定だよ。本店で設定するか、ここで入れてね。" });
-    return;
-  }
-  vending.guilds[d.guild_id] = {
-    categoryId,
-    paymentText,
+  const next = {
+    categoryId: idOpt(opts.category_id) || prev.categoryId || (isMain ? MAIN_GUILD_DEFAULTS.categoryId : null),
     logChannelId: idOpt(opts.log_channel_id) || prev.logChannelId || (isMain ? MAIN_GUILD_DEFAULTS.logChannelId : null),
-    notifyUserId: idOpt(opts.notify_user_id) || prev.notifyUserId || null,
     rankingChannelId: idOpt(opts.ranking_channel_id) || prev.rankingChannelId || (isMain ? MAIN_GUILD_DEFAULTS.rankingChannelId : null),
-    rankingMessageId: (idOpt(opts.ranking_channel_id) && idOpt(opts.ranking_channel_id) !== prev.rankingChannelId) ? null : (prev.rankingMessageId || null),
     buyerCategoryId: idOpt(opts.buyer_category_id) || prev.buyerCategoryId || (isMain ? MAIN_GUILD_DEFAULTS.buyerCategoryId : null),
     productCategoryId: idOpt(opts.product_category_id) || prev.productCategoryId || (isMain ? MAIN_GUILD_DEFAULTS.productCategoryId : null),
+    notifyUserId: idOpt(opts.notify_user_id) || prev.notifyUserId || null,
+  };
+  if (!next.categoryId) { await replyInteraction(d, { content: "このサーバーでは category_id（注文チケットカテゴリID）が必須だよ。" }); return; }
+  const paymentText = String(opts.payment_text || "").trim() || prev.paymentText ||
+    (vending.guilds[MAIN_GUILD_ID] || {}).paymentText || "";
+  if (!paymentText || paymentText.length>500) { await replyInteraction(d, { content: "payment_text（支払い案内、500文字以内）が未設定だよ。" }); return; }
+  let channels, guild;
+  try { channels=await api("GET","/guilds/"+d.guild_id+"/channels"); guild=await api("GET","/guilds/"+d.guild_id); }
+  catch(e){ await replyInteraction(d,{content:"サーバー情報の取得に失敗: "+e.message}); return; }
+  const byId=new Map(channels.map(c=>[c.id,c]));
+  const checks=[["category_id",next.categoryId,[4]],["buyer_category_id",next.buyerCategoryId,[4]],["product_category_id",next.productCategoryId,[4]],["log_channel_id",next.logChannelId,[0,5]],["ranking_channel_id",next.rankingChannelId,[0,5]]];
+  for(const [label,id,types] of checks){
+    if(!id) continue;
+    const ch=byId.get(id);
+    if(!ch || !types.includes(ch.type)){ await replyInteraction(d,{content:label+" はこのサーバーの"+(types[0]===4?"カテゴリ":"テキストチャンネル")+"IDじゃないよ。設定は変えてないよ。"}); return; }
+  }
+  if(next.notifyUserId){
+    try{ await api("GET","/guilds/"+d.guild_id+"/members/"+next.notifyUserId); }
+    catch(e){ await replyInteraction(d,{content:"notify_user_id はこのサーバーのメンバーじゃないよ。設定は変えてないよ。"}); return; }
+  }
+  vending.guilds[d.guild_id] = {
+    ...prev, ...next, paymentText,
+    rankingMessageId: (next.rankingChannelId !== prev.rankingChannelId) ? null : (prev.rankingMessageId || null),
     panelChannelId: prev.panelChannelId || null,
     panelMessageId: prev.panelMessageId || null,
+    panelMessageIds: prev.panelMessageIds || [],
+    storeName: prev.storeName || (isMain?"本店":String(d.guild_id)===SECOND_GUILD_ID?"2号店":(guild.name||"店舗")),
   };
-  if (!vending.config) vending.config = {};
+  if([MAIN_GUILD_ID,SECOND_GUILD_ID].includes(String(d.guild_id)) && !vending.config.syncGuildIds.includes(String(d.guild_id)))
+    vending.config.syncGuildIds.push(String(d.guild_id));
   mirrorMainGuildConfig();
-  saveVending();
-  try { await updateRanking(); } catch(e){ console.error("setup時ランキング投稿失敗", e.message); }
+  if(!saveVending()){ await replyInteraction(d,{content:"設定の保存に失敗したよ。"}); return; }
+  try { await updateRanking(d.guild_id); } catch(e){ console.error("setup時ランキング投稿失敗", e.message); }
   await replyInteraction(d, { content: "このサーバーの自販機を設定したよ。ランキングも投稿したよ。次に /vending-panel でパネルを出してね。" });
 }
+const pendingImports=new Map();
 async function handleVendingImport(d) {
   if (!(await vendingAdminOnly(d))) return;
   const opts = vendingOpts(d);
   const att = d.data && d.data.resolved && d.data.resolved.attachments && d.data.resolved.attachments[opts.file];
   if (!att || !att.url) { await replyInteraction(d, { content: "ファイルが読めなかったよ。" }); return; }
-  const res = await fetch(att.url);
-  const data = JSON.parse(await res.text());
-  if (!data || typeof data !== "object" || !data.products) { await replyInteraction(d, { content: "vending.jsonの形式じゃないよ。" }); return; }
-  vending = { config: data.config || null, guilds: data.guilds || {}, products: data.products || {}, orders: data.orders || {}, seq: data.seq || 0 };
+  if (att.size && att.size>5*1024*1024) { await replyInteraction(d,{content:"ファイルが大きすぎるよ（5MBまで）。"}); return; }
+  let data;
+  try{
+    const res=await fetch(att.url,{signal:AbortSignal.timeout(15000)});
+    if(!res.ok) throw new Error("HTTP "+res.status);
+    const len=Number(res.headers.get("content-length")||0); if(len>5*1024*1024) throw new Error("5MB超");
+    const text=await res.text(); if(text.length>5*1024*1024) throw new Error("5MB超");
+    data=JSON.parse(text);
+  }catch(e){ await replyInteraction(d,{content:"ファイルを読めなかったよ: "+e.message}); return; }
+  const err=validateVendingData(data);
+  if(err){ await replyInteraction(d,{content:"vending.jsonの形式じゃないよ（"+err+"）。今のデータは変えてないよ。"}); return; }
+  const key=Math.random().toString(36).slice(2,10);
+  pendingImports.set(key,{data,guildId:d.guild_id,userId:d.member&&d.member.user?d.member.user.id:null,expires:Date.now()+5*60*1000});
+  await replyInteraction(d,{content:"商品"+Object.keys(data.products).length+"個・注文"+Object.keys(data.orders||{}).length+"件で今のデータを置き換える？ 元に戻せないよ（直前データはバックアップするよ）。",
+    components:[{type:1,components:[{type:2,style:4,label:"置き換える",custom_id:"vending-import-confirm:"+key},{type:2,style:2,label:"やめる",custom_id:"vending-import-cancel:"+key}]}]});
+}
+async function handleVendingImportConfirm(d){
+  if(!(await vendingAdminOnly(d))) return;
+  const key=String(d.data.custom_id||"").split(":")[1];
+  const pending=pendingImports.get(key); pendingImports.delete(key);
+  if(String(d.data.custom_id).startsWith("vending-import-cancel:")){ await replyInteraction(d,{content:"やめたよ。"}); return; }
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  if(!pending||pending.expires<Date.now()||pending.guildId!==d.guild_id||pending.userId!==uid){ await replyInteraction(d,{content:"期限切れだよ。もう一度importしてね。"}); return; }
+  const data=pending.data;
+  try{ if(fs.existsSync(VENDING_FILE)) fs.copyFileSync(VENDING_FILE,VENDING_FILE+".before-import-"+Date.now()); }catch(e){}
+  const oldSeq=vending.seq||0;
+  vending={config:data.config||{},guilds:data.guilds||{},products:data.products||{},orders:data.orders||{},seq:Math.max(Number(data.seq)||0,oldSeq)};
   normalizeVending();
-  saveVending();
+  if(!saveVending()){ await replyInteraction(d,{content:"保存に失敗したよ。"}); return; }
   await vendingRefreshPanel();
-  await replyInteraction(d, { content: "自販機データを引き継いだよ。商品" + Object.keys(vending.products).length + "個。パネルがあれば自動で更新されるよ。" });
+  await replyInteraction(d,{content:"自販機データを引き継いだよ。商品"+Object.keys(vending.products).length+"個。パネルがあれば自動で更新されるよ。"});
 }
 async function handleVendingAdd(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -2853,14 +3096,14 @@ async function handleVendingPanel(d) {
   if (!(await vendingAdminOnly(d))) return;
   const cfg = guildVendingConfig(d.guild_id);
   if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "先にこのサーバーで /vending-setup をやってね。" }); return; }
-  const msg = await api("POST", "/channels/" + d.channel_id + "/messages", {
-    embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
-  });
-  cfg.panelChannelId = d.channel_id;
-  cfg.panelMessageId = msg.id;
-  mirrorMainGuildConfig();
-  saveVending();
-  await replyInteraction(d, { content: "自販機パネルを投稿したよ。" });
+  const ids=[];
+  for(const msgBody of vendingPanelMessages()){
+    const msg=await api("POST","/channels/"+d.channel_id+"/messages",msgBody);
+    ids.push(msg.id);
+  }
+  cfg.panelChannelId=d.channel_id; cfg.panelMessageIds=ids; cfg.panelMessageId=ids[0];
+  mirrorMainGuildConfig(); saveVending();
+  await replyInteraction(d,{content:"自販機パネルを投稿したよ。"});
 }
 async function handleVendingList(d) {
   if (!(await vendingAdminOnly(d))) return;
@@ -2934,26 +3177,17 @@ async function handleVendingDelOpen(d) {
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: "消す商品のカテゴリを選んでね。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-del-cat", placeholder: "カテゴリを選択",
-        options: cats.slice(0, 25).map((c) => ({ label: c, value: c })),
-      }] }] },
+      components: selectRows("vending-del-cat",cats.map(c=>({label:c,value:c})),"カテゴリを選択") },
   });
 }
-async function handleVendingDelCat(d) {
+async function handleVendingDelCat(d, catArg, page=0) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
-  const cat = (d.data.values || [])[0];
-  const items = vendingSortedProducts(Object.values(vending.products))
-    .filter((x) => (x.category || "その他") === cat).slice(0, 25);
+  const cat = catArg || (d.data.values || [])[0];
+  const items = vendingSortedProducts(Object.values(vending.products)).filter((x) => (x.category || "その他") === cat);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: cat + "：消す商品を選んでね。複数選択できるよ。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-del-select", placeholder: "消す商品を選択",
-        min_values: 1, max_values: items.length,
-        options: items.map((x) => ({ label: x.name.slice(0, 100), value: x.id,
-          description: x.price + "円" })),
-      }] }] },
+      components: selectRowsPaged("vending-del-select",items.map((x)=>({label:x.name.slice(0,100),value:x.id,description:x.price+"円"})),"消す商品を選択",page,"vending-del-page:"+cat+":") },
   });
 }
 const vendingDeleteSelections = new Map();
@@ -2963,8 +3197,8 @@ async function handleVendingDelSelect(d) {
   const picked = (d.data.values || []).filter((id) => vending.products[id]);
   if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
   const prev = vendingDeleteSelections.get(userId);
-  const ids = [...new Set([...(prev && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
-  vendingDeleteSelections.set(userId, { ids, expires: Date.now() + 10 * 60 * 1000 });
+  const ids = [...new Set([...(prev && prev.guildId===d.guild_id && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
+  vendingDeleteSelections.set(userId, { guildId:d.guild_id, ids, expires: Date.now() + 10 * 60 * 1000 });
   await replyInteraction(d, {
     content: "消す候補：" + ids.map((id) => vending.products[id].name).join("、") +
       "\nまだ消してないよ。他のカテゴリも追加できるよ。",
@@ -2979,7 +3213,7 @@ async function handleVendingDelConfirm(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingDeleteSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || !sel.ids.length) {
+  if (!sel || sel.guildId!==d.guild_id || sel.expires < Date.now() || !sel.ids.length) {
     await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return;
   }
   vendingDeleteSelections.delete(userId);
@@ -3003,26 +3237,17 @@ async function handleVendingPriceOpen(d) {
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: "価格を変える商品のカテゴリを選んでね。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-price-cat", placeholder: "カテゴリを選択",
-        options: cats.slice(0, 25).map((c) => ({ label: c, value: c })),
-      }] }] },
+      components: selectRows("vending-price-cat",cats.map(c=>({label:c,value:c})),"カテゴリを選択") },
   });
 }
-async function handleVendingPriceCat(d) {
+async function handleVendingPriceCat(d, catArg, page=0) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
-  const cat = (d.data.values || [])[0];
-  const items = vendingSortedProducts(Object.values(vending.products))
-    .filter((x) => (x.category || "その他") === cat).slice(0, 25);
+  const cat = catArg || (d.data.values || [])[0];
+  const items = vendingSortedProducts(Object.values(vending.products)).filter((x) => (x.category || "その他") === cat);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: cat + "：価格を変える商品を選んでね。複数選択できるよ。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-price-select", placeholder: "商品を選択",
-        min_values: 1, max_values: items.length,
-        options: items.map((x) => ({ label: x.name.slice(0, 100), value: x.id,
-          description: "現在 " + x.price + "円" })),
-      }] }] },
+      components: selectRowsPaged("vending-price-select",items.map((x)=>({label:x.name.slice(0,100),value:x.id,description:"現在 "+x.price+"円"})),"商品を選択",page,"vending-price-page:"+cat+":") },
   });
 }
 async function handleVendingPriceSelect(d) {
@@ -3031,8 +3256,8 @@ async function handleVendingPriceSelect(d) {
   const picked = (d.data.values || []).filter((id) => vending.products[id]);
   if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
   const prev = vendingPriceSelections.get(userId);
-  const ids = [...new Set([...(prev && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
-  vendingPriceSelections.set(userId, { ids, expires: Date.now() + 10 * 60 * 1000 });
+  const ids = [...new Set([...(prev && prev.guildId===d.guild_id && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
+  vendingPriceSelections.set(userId, { guildId:d.guild_id, ids, expires: Date.now() + 10 * 60 * 1000 });
   await replyInteraction(d, {
     content: "価格を変える商品：" + ids.map((id) => vending.products[id].name + "（現在" + vending.products[id].price + "円）").join("、") +
       "\n他のカテゴリも追加できるよ。",
@@ -3046,7 +3271,7 @@ async function handleVendingPriceInput(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingPriceSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || !sel.ids.length) {
+  if (!sel || sel.guildId!==d.guild_id || sel.expires < Date.now() || !sel.ids.length) {
     await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return;
   }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
@@ -3063,7 +3288,7 @@ async function handleVendingPriceModal(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingPriceSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return; }
+  if (!sel || sel.guildId!==d.guild_id || sel.expires < Date.now()) { await replyInteraction(d, { content: "期限切れだよ。もう一度選んでね。" }); return; }
   let price = null;
   for (const row of (d.data.components || []))
     for (const c of (row.components || [])) if (c.custom_id === "price") price = Math.floor(Number(c.value));
@@ -3121,7 +3346,7 @@ async function handleVendingAddModal(d) {
   vending.products[id] = { id, name: fullName, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || VENDING_DEFAULT_DELIVERY, roleId: null };
-  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=f.name.replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"").toLowerCase().replace(/[\s\/]+/g,"-").replace(/\+/g,"-"); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>c.name===norm||c.name===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===ch.name+"購入者専用購入者"||r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id;}}catch(e){}
+  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=normalizeRoleBase(f.name); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>c.name===norm||c.name===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===ch.name+"購入者専用購入者"||r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id; vending.products[id].roleIdsByGuild={[d.guild_id]:role.id};}}catch(e){}
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
@@ -3134,47 +3359,41 @@ async function handleVendingPermexOpen(d) {
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: "永久更新を選べなくする商品のカテゴリを選んでね。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-permex-cat", placeholder: "カテゴリを選択",
-        options: cats.slice(0, 25).map((c) => ({ label: c, value: c })),
-      }] }] },
+      components: selectRows("vending-permex-cat",cats.map(c=>({label:c,value:c})),"カテゴリを選択") },
   });
 }
 const vendingPermexCat = new Map();
-async function handleVendingPermexCat(d) {
+async function handleVendingPermexCat(d, catArg, page=0) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
-  const cat = (d.data.values || [])[0];
+  const cat = catArg || (d.data.values || [])[0];
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  if (userId) vendingPermexCat.set(userId, cat);
+  if (userId) vendingPermexCat.set(userId, {cat,guildId:d.guild_id,expires:Date.now()+10*60*1000,page});
   const excluded = new Set((vending.config && vending.config.permanentExcludedIds) || []);
-  const items = vendingSortedProducts(Object.values(vending.products))
-    .filter((x) => (x.category || "その他") === cat).slice(0, 25);
+  const items = vendingSortedProducts(Object.values(vending.products)).filter((x) => (x.category || "その他") === cat);
+  const pageItems=items.slice(page*100,page*100+100); const rows=chunkArray(pageItems,25).map((batch,i)=>({type:1,components:[{type:3,custom_id:"vending-permex-select:"+(page*4+i),placeholder:("対象外にする商品を選択"+(items.length>25?"（"+(i+1)+"/"+Math.ceil(items.length/25)+"）":"")).slice(0,150),min_values:0,max_values:batch.length,
+    options:batch.map(x=>({label:x.name.slice(0,100),value:x.id,default:excluded.has(x.id)||x.name.includes("脱獄プロンプト")||x.name.includes("IPA作成")}))}]}));
+  if(items.length>100) rows.push({type:1,components:[{type:2,style:2,label:"前へ",custom_id:"vending-permex-page:"+cat+":"+(page-1),disabled:page===0},{type:2,style:2,label:"次へ",custom_id:"vending-permex-page:"+cat+":"+(page+1),disabled:(page+1)*100>=items.length}]});
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: cat + "：永久更新を選べなくする商品を選んでね。選ばなかった商品は選べるようになるよ。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-permex-select", placeholder: "対象外にする商品を選択",
-        min_values: 0, max_values: items.length,
-        options: items.map((x) => ({ label: x.name.slice(0, 100), value: x.id,
-          default: excluded.has(x.id) || x.name.includes("脱獄プロンプト") || x.name.includes("IPA作成") })),
-      }] }] },
+    data: { flags: 64, content: cat + "：永久更新を選べなくする商品を選んでね。表示範囲だけ更新されるよ。", components: rows },
   });
 }
 async function handleVendingPermexSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  const cat = userId ? vendingPermexCat.get(userId) : null;
+  const state = userId ? vendingPermexCat.get(userId) : null;
+  if(!state||state.guildId!==d.guild_id||state.expires<Date.now()){await replyInteraction(d,{content:"期限切れだよ。もう一度選んでね。"});return;}
+  const batchIndex=Number(String(d.data.custom_id||"").split(":")[1]||0);
+  const items=vendingSortedProducts(Object.values(vending.products)).filter(x=>(x.category||"その他")===state.cat);
+  const batch=items.slice(batchIndex*25,batchIndex*25+25);
   if (!vending.config) vending.config = {};
   const prev = new Set(vending.config.permanentExcludedIds ||
-    Object.values(vending.products)
-      .filter((x) => x.name.includes("脱獄プロンプト") || x.name.includes("IPA作成"))
-      .map((x) => x.id));
-  for (const x of Object.values(vending.products))
-    if ((x.category || "その他") === cat) prev.delete(x.id);
-  for (const id of (d.data.values || [])) prev.add(id);
+    Object.values(vending.products).filter((x) => x.name.includes("脱獄プロンプト") || x.name.includes("IPA作成")).map((x) => x.id));
+  for (const x of batch) prev.delete(x.id);
+  for (const id of (d.data.values || [])) if(batch.some(x=>x.id===id)) prev.add(id);
   vending.config.permanentExcludedIds = [...prev];
   saveVending();
-  await replyInteraction(d, { content: "永久更新の対象外を更新したよ。" });
+  await replyInteraction(d, { content: "永久更新の対象外を更新したよ（表示範囲のみ）。" });
 }
 
 async function handleVendingPermanentExcluded(d) {
@@ -3214,50 +3433,25 @@ async function handleVendingOpen(d) {
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
       type: 4,
       data: { flags: 64, content: "カテゴリを選んでください。",
-        components: [{ type: 1, components: [{
-          type: 3, custom_id: "vending-cat", placeholder: "カテゴリを選択",
-          options: cats.slice(0, 25).map((c) => ({ label: c, value: c,
-            description: all.filter((p) => p.category === c).length + "個" })),
-        }] }] },
+      components: selectRows("vending-cat",cats.map(c=>({label:c,value:c})),"カテゴリを選択") },
     });
     return;
   }
-  const items = all.slice(0, 25);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: {
-      flags: 64,
-      content: "買いたい商品を選んでください。複数選択できます。",
-      components: [{ type: 1, components: [{
-        type: 3,
-        custom_id: "vending-select",
-        placeholder: "商品を選択",
-        min_values: 1,
-        max_values: items.length,
-        options: items.map((p) => ({
-          label: p.name.slice(0, 100),
-          value: p.id,
-          description: (p.price + "円" + (p.stock < 0 ? "" : " / 残り" + Math.max(0, vendingAvailable(p)))).slice(0, 100),
-        })),
-      }] }],
-    },
+    data: { flags: 64, content: "買いたい商品を選んでください。複数選択できます。",
+      components: selectRows("vending-select",all.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円"+(p.stock<0?"":" / 残り"+Math.max(0,vendingAvailable(p)))).slice(0,100)})),"商品を選択") },
   });
 }
 
-async function handleVendingCat(d) {
-  const cat = (d.data.values || [])[0];
-  const items = vendingSortedProducts(Object.values(vending.products))
-    .filter((p) => p.category === cat && vendingAvailable(p) > 0).slice(0, 25);
+async function handleVendingCat(d, catArg, page=0) {
+  const cat = catArg || (d.data.values || [])[0];
+  const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && vendingAvailable(p) > 0);
   if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: cat + "：買いたい商品を選んでください。複数選択できます。",
-      components: [{ type: 1, components: [{
-        type: 3, custom_id: "vending-select", placeholder: "商品を選択",
-        min_values: 1, max_values: items.length,
-        options: items.map((p) => ({ label: p.name.slice(0, 100), value: p.id,
-          description: (p.price + "円").slice(0, 100) })),
-      }] }] },
+      components: selectRowsPaged("vending-select",items.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円").slice(0,100)})),"商品を選択",page,"vending-cat-page:"+cat+":") },
   });
 }
 const vendingSelections = new Map();
@@ -3276,7 +3470,7 @@ async function handleVendingSelect(d) {
   const productIds = [...new Set([...(prev && prev.expires > Date.now()
     ? prev.productIds.filter((id) => vending.products[id]) : []), ...picked])];
   const payType = prev && prev.payType ? prev.payType : "money";
-  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, expires: Date.now() + 10 * 60 * 1000 });
+  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
   const baseTotal = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
   const total = payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
@@ -3291,34 +3485,30 @@ async function handleVendingSelect(d) {
       ] }] },
   });
 }
+async function openQtyModal(d, sel, offset){
+  const batch=sel.productIds.slice(offset,offset+4);
+  const qtyFields=batch.map((id,i)=>({type:1,components:[{type:4,custom_id:"qty_"+(offset+i),
+    label:(vending.products[id].name+"（"+vending.products[id].price+"円）の個数").slice(0,45),
+    style:1,required:true,value:String((sel.quantities&&sel.quantities[offset+i])||1),max_length:2}]}));
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"vending-qty-modal:"+(sel.generation||0)+":"+offset,title:"個数の確認"+(sel.productIds.length>4?"（"+(Math.floor(offset/4)+1)+"/"+Math.ceil(sel.productIds.length/4)+"）":""),components:qtyFields}});
+}
 async function handleVendingCheckout(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.productIds.length) {
     await replyInteraction(d, { content: "カートが空だよ。もう一度「購入」から選んでね。" }); return;
   }
-  const productIds = sel.productIds.filter((id) => vending.products[id]);
-  if (!productIds.length) {
-    vendingSelections.delete(userId);
-    await replyInteraction(d, { content: "カートの商品がなくなったよ。もう一度「購入」から選んでね。" }); return;
-  }
-  sel.productIds = productIds;
-  const qtyFields = productIds.slice(0, 4).map((id, i) => ({ type: 1, components: [{
-    type: 4, custom_id: "qty_" + i,
-    label: (vending.products[id].name + "（" + vending.products[id].price + "円）の個数").slice(0, 45),
-    style: 1, required: true, value: String((sel.quantities && sel.quantities[i]) || 1), max_length: 2,
-  }] }));
-  await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
-    type: 9,
-    data: { custom_id: "vending-qty-modal", title: "個数の確認", components: qtyFields },
-  });
+  sel.productIds = sel.productIds.filter((id) => vending.products[id]);
+  if (!sel.productIds.length) { vendingSelections.delete(userId); await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"}); return; }
+  sel.quantities=[]; sel.permanentIds=[]; sel.permanentOffset=0; sel.permanentConfirmed=false;
+  await openQtyModal(d,sel,0);
 }
 
 function alreadyPermanentIds(userId, fromChannelId) {
   const ids = new Set();
   for (const o of Object.values(vending.orders || {})) {
     if (o.userId !== userId || o.isTest) continue;
-    if (o.status === "paid" || (fromChannelId && o.channelId === fromChannelId && o.status !== "cancelled"))
+    if (o.status === "paid" || o.everPaid || (fromChannelId && o.channelId === fromChannelId && o.status !== "cancelled"))
       for (const id of o.permanentIds || []) ids.add(id);
   }
   return ids;
@@ -3335,22 +3525,25 @@ function vendingOrderTotal(sel) {
 }
 async function vendingFinalConfirm(d, sel) {
   const total = vendingOrderTotal(sel);
-  const permLines = (sel.permanentIds || []).map((id) => {
-    const i = sel.productIds.indexOf(id);
-    return "- **" + vending.products[id].name + " 永久更新**：" + Math.round(sel.unitPrices[i] * 2.5) + "円（商品価格の250%）";
-  });
-  await replyInteraction(d, {
-    content: "注文内容を確認してください。\n\n" +
-      sel.productIds.map((id, i) => "- **" + vending.products[id].name + "** ×" + sel.quantities[i] +
-        "：" + (sel.unitPrices[i] * sel.quantities[i]) + "円（単価" + sel.unitPrices[i] + "円）").join("\n") +
-      (permLines.length ? "\n" + permLines.join("\n") : "") +
-      "\n\n**合計：" + total + "円**" + (sel.payType === "lite" ? "（PayPayマネーライト＋20%）" : "（PayPayマネー）") +
-      "\n下のリンクから、合計金額を入金してください。\nhttps://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr\n入金できたら「支払い完了」を押してください。\n金額は確認できるので、不正があった場合、BAN等の対応をします。",
-    components: [{ type: 1, components: [
-      { type: 2, style: 1, label: "支払い完了", custom_id: "vending-pay-open" },
-      { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
-    ] }],
-  });
+  const cfg=guildVendingConfig(d.guild_id)||{};
+  const paymentText=cfg.paymentText || "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr";
+  const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
+  for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
+  const tail="\n\n**合計："+total+"円**"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
+    "\n下の案内から、合計金額を入金してください。\n"+paymentText+"\n入金できたら「支払い完了」を押してください。\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
+  const embeds=[]; let chunk="注文内容を確認してください。\n\n";
+  for(const line of lines){
+    if((chunk+"\n"+line).length>1700){ embeds.push({description:chunk,color:0x8F8CC3}); chunk=line; }
+    else chunk+= (chunk.endsWith("\n\n")?"":"\n")+line;
+    if(embeds.length>=2) break;
+  }
+  if(embeds.length>=2) chunk=chunk.slice(0,1200)+"\n…（明細が多いため一部省略）";
+  embeds.push({description:(chunk+tail).slice(0,4096),color:0x8F8CC3});
+  sel.permanentConfirmed=true;
+  await replyInteraction(d,{embeds,components:[{type:1,components:[
+    {type:2,style:1,label:"支払い完了",custom_id:"vending-pay-open"},
+    {type:2,style:4,label:"カートを空にする",custom_id:"vending-cart-clear"},
+  ]}]});
 }
 
 function permanentEligibleIds(sel,userId){
@@ -3362,78 +3555,69 @@ function permanentEligibleIds(sel,userId){
     const n=vending.products[id].name; return !n.includes("脱獄プロンプト")&&!n.includes("IPA作成");
   });
 }
+async function showPermanentBatch(d,sel,userId){
+  const eligibleAll=permanentEligibleIds(sel,userId);
+  const offset=sel.permanentOffset||0;
+  const eligible=eligibleAll.slice(offset,offset+25);
+  if(!eligible.length){ await vendingFinalConfirm(d,sel); return; }
+  await replyInteraction(d,{
+    content:"永久更新を買いますか？"+(eligibleAll.length>25?"（"+(Math.floor(offset/25)+1)+"/"+Math.ceil(eligibleAll.length/25)+"）":"")+"\n商品価格の250%を追加でお支払いいただくと、その商品のアップデートが永久無料になります。\n買う商品を選んでください。買わない場合は「買わない」を押してください。",
+    components:[
+      {type:1,components:[{type:3,custom_id:"vending-permanent-select",placeholder:"永久更新を買う商品を選択",min_values:1,max_values:eligible.length,
+        options:eligible.map(id=>{const i=sel.productIds.indexOf(id);return{label:vending.products[id].name.slice(0,100),value:id,description:"永久更新 +"+Math.round(sel.unitPrices[i]*2.5)+"円"};})}]},
+      {type:1,components:[{type:2,style:2,label:"買わない",custom_id:"vending-permanent-skip"}]},
+    ]});
+}
 async function handleVendingPermanentSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
   const eligibleNow = new Set(permanentEligibleIds(sel, userId));
-  sel.permanentIds = (d.data.values || []).filter((id) => eligibleNow.has(id));
-  sel.expires = Date.now() + 10 * 60 * 1000;
-  await vendingFinalConfirm(d, sel);
+  sel.permanentIds=[...new Set([...(sel.permanentIds||[]),...(d.data.values||[]).filter(id=>eligibleNow.has(id))])];
+  sel.permanentOffset=(sel.permanentOffset||0)+25; sel.expires=Date.now()+10*60*1000;
+  await showPermanentBatch(d,sel,userId);
 }
 async function handleVendingPermanentSkip(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
-  sel.permanentIds = [];
-  sel.expires = Date.now() + 10 * 60 * 1000;
-  await vendingFinalConfirm(d, sel);
+  sel.permanentOffset=(sel.permanentOffset||0)+25; sel.expires=Date.now()+10*60*1000;
+  await showPermanentBatch(d,sel,userId);
 }
 async function handleVendingQtyModal(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.productIds.length) {
+  const parts=String(d.data.custom_id||"").split(":");
+  const gen=Number(parts[1]||0), offset=Number(parts[2]||0);
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.productIds.length || (parts.length>1 && gen!==(sel.generation||0))) {
     await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
   }
-  const fields = {};
-  for (const row of (d.data.components || []))
-    for (const c of (row.components || [])) fields[c.custom_id] = c.value;
-  const quantities = [];
-  for (let i = 0; i < sel.productIds.length; i++) {
-    const p = vending.products[sel.productIds[i]];
-    if (!p) { await replyInteraction(d, { content: "カートの商品がなくなったよ。もう一度「購入」から選び直してね。" }); return; }
-    if (i >= 4) { quantities.push(1); continue; }
-    const raw = String(fields["qty_" + i] || "").trim();
-    if (!/^\d{1,2}$/.test(raw) || Number(raw) < 1) {
-      await replyInteraction(d, { content: "「" + p.name + "」の個数は1〜99の数字で入れてね。カートは残してあるよ。" }); return;
-    }
-    quantities.push(Number(raw));
+  const fields={};
+  for(const row of d.data.components||[]) for(const c of row.components||[]) fields[c.custom_id]=c.value;
+  if(!Array.isArray(sel.quantities)) sel.quantities=[];
+  for(let i=offset;i<Math.min(offset+4,sel.productIds.length);i++){
+    const p=vending.products[sel.productIds[i]];
+    if(!p){await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"});return;}
+    const raw=String(fields["qty_"+i]||"").trim();
+    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1){await replyInteraction(d,{content:"「"+p.name+"」の個数は1〜99の数字で入れてね。カートは残してあるよ。"});return;}
+    sel.quantities[i]=Number(raw);
   }
-  sel.quantities = quantities;
-  sel.unitPrices = sel.productIds.map((id) => vending.products[id].price);
-  sel.permanentIds = [];
-  sel.expires = Date.now() + 10 * 60 * 1000;
-  const eligibleAll = permanentEligibleIds(sel, userId);
-  const eligible = eligibleAll.slice(0, 25);
-  if (!eligible.length) { await vendingFinalConfirm(d, sel); return; }
-  await replyInteraction(d, {
-    content: "永久更新を買いますか？\n商品価格の250%を追加でお支払いいただくと、その商品のアップデートが永久無料になります。\n買う商品を選んでください。買わない場合は「買わない」を押してください。",
-    components: [
-      { type: 1, components: [{
-        type: 3, custom_id: "vending-permanent-select", placeholder: "永久更新を買う商品を選択",
-        min_values: 1, max_values: eligible.length,
-        options: eligible.map((id) => {
-          const i = sel.productIds.indexOf(id);
-          return { label: vending.products[id].name.slice(0, 100), value: id,
-            description: "永久更新 +" + Math.round(sel.unitPrices[i] * 2.5) + "円" };
-        }),
-      }] },
-      { type: 1, components: [
-        { type: 2, style: 2, label: "買わない", custom_id: "vending-permanent-skip" },
-      ] },
-    ],
-  });
+  sel.expires=Date.now()+10*60*1000;
+  if(offset+4<sel.productIds.length){ await openQtyModal(d,sel,offset+4); return; }
+  sel.unitPrices=sel.productIds.map(id=>vending.products[id].price);
+  sel.permanentIds=[]; sel.permanentOffset=0;
+  await showPermanentBatch(d,sel,userId);
 }
 async function handleVendingPayOpen(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.quantities || !sel.unitPrices) {
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.quantities || sel.quantities.length!==sel.productIds.length || !sel.unitPrices || !sel.permanentConfirmed) {
     await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
   }
   const total = vendingOrderTotal(sel);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 9,
-    data: { custom_id: "vending-pay-modal", title: "お支払い",
+    data: { custom_id: "vending-pay-modal:"+(sel.generation||0)+":"+(sel.checkoutId||""), title: "お支払い",
       components: [{ type: 1, components: [{
         type: 4, custom_id: "paypay_link",
         label: ("あなたのPayPayのIDまたは名前（合計 " + total + "円）").slice(0, 45),
@@ -3442,149 +3626,136 @@ async function handleVendingPayOpen(d) {
       }] }] },
   });
 }
+async function postVendingLogAll(body, sourceGuildId){
+  normalizeVending();
+  const sync=syncGuildIds();
+  const targets = sourceGuildId && sync.includes(String(sourceGuildId)) ? sync : (sourceGuildId?[String(sourceGuildId)]:sync);
+  const ids=[...new Set(targets.map(id=>vending.guilds[id]&&vending.guilds[id].logChannelId).filter(Boolean))];
+  for(const id of ids){ try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }catch(e){ console.error("ログ投稿失敗",id,e.message); } }
+}
+function snapshotEntry(e){return{id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId,roleIdsByGuild:e.p.roleIdsByGuild||{}};}
 async function handleVendingPayModal(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now()) {
-    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" });
-    return;
+  const parts=String(d.data.custom_id||"").split(":");
+  if (!sel || sel.expires < Date.now() || sel.guildId!==d.guild_id || !sel.permanentConfirmed ||
+      !Array.isArray(sel.quantities) || sel.quantities.length!==sel.productIds.length || !Array.isArray(sel.unitPrices) ||
+      (parts.length>1 && (Number(parts[1])!==(sel.generation||0) || parts[2]!==(sel.checkoutId||"")))) {
+    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
   }
-  const fields = {};
-  for (const row of (d.data.components || [])) {
-    for (const c of (row.components || [])) fields[c.custom_id] = c.value;
+  await expireWaitingOrders();
+  const fields={};
+  for(const row of d.data.components||[]) for(const c of row.components||[]) fields[c.custom_id]=c.value;
+  const paypayLink=String(fields.paypay_link||"").trim().slice(0,500);
+  const cfg=guildVendingConfig(d.guild_id);
+  const isTest=paypayLink.toLowerCase()==="daiki.chibi@icloud.com" && !!cfg && String(cfg.notifyUserId||"")===String(userId);
+  if(!paypayLink){await replyInteraction(d,{content:"あなたのPayPayのIDまたは名前を入れてね。"});return;}
+  if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは自販機はまだ設定されていないよ。運営に /vending-setup を頼んでね。"});return;}
+  const entries=sel.productIds.map((id,i)=>({p:vending.products[id],qty:sel.quantities[i],price:sel.unitPrices[i]}));
+  if(!entries.length||entries.some(e=>!e.p||!Number.isFinite(e.price))){await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"});return;}
+  const existing=sel.fromChannelId?Object.values(vending.orders).find(o=>o.channelId===sel.fromChannelId&&o.userId===userId&&o.status!=="cancelled"&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id)):null;
+  if(existing && !!existing.isTest!==isTest){await replyInteraction(d,{content:"テスト注文と実注文は混ぜられないよ。別のチケットで注文してね。"});return;}
+  if(existing && (existing.processedCheckoutIds||[]).includes(sel.checkoutId)){
+    vendingSelections.delete(userId); await replyInteraction(d,{content:"追加注文はすでに受け付け済みだよ。更新後の合計は"+existing.price+"円だよ。"}); return;
   }
-  const paypayLink = String(fields.paypay_link || "").trim();
-  const cfg = guildVendingConfig(d.guild_id);
-  const isTest = paypayLink.toLowerCase() === "daiki.chibi@icloud.com" && !!cfg && String(cfg.notifyUserId||"") === String(userId);
-  if (!paypayLink) {
-    await replyInteraction(d, { content: "あなたのPayPayのIDまたは名前を入れてね。" });
-    return;
-  }
-  if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "このサーバーでは自販機はまだ設定されていないよ。運営に /vending-setup を頼んでね。" }); return; }
-  const normLink = (u) => u.toLowerCase().replace(/\/$/, "").split(/[?#]/)[0]
-    .replace("qr.paypay.ne.jp", "pay.paypay.ne.jp");
-  const dupLink = null; const _dup = isTest ? null : Object.values(vending.orders).find((o) =>
-    o.paypayLink && normLink(o.paypayLink) === normLink(paypayLink));
-  if (dupLink) {
-    await replyInteraction(d, { content: "そのPayPayリンクはすでに注文" + dupLink.id + "で使われているよ。新しい送金リンクを貼ってね。" });
-    return;
-  }
-  const quantities = sel.productIds.map((id, i) => (sel.quantities && sel.quantities[i]) || 1);
-  const entries = sel.productIds.map((id, i) => ({
-    p: vending.products[id], qty: quantities[i],
-    price: sel.unitPrices && sel.unitPrices[i] != null ? sel.unitPrices[i] : (vending.products[id] || {}).price,
-  }));
-  if (!entries.length || entries.some((e) => !e.p)) {
-    await replyInteraction(d, { content: "カートの商品がなくなったよ。もう一度「購入」から選び直してね。" });
-    return;
-  }
-  if (entries.some((e) => vendingAvailable(e.p) < e.qty)) {
-    await replyInteraction(d, { content: "売り切れた商品が含まれているよ。もう一度選び直してね。" });
-    return;
-  }
-  const items = entries.map((e) => e.p);
-  const eligibleAtPay = new Set(permanentEligibleIds(sel, userId));
-  if ((sel.permanentIds || []).some((id) => !eligibleAtPay.has(id))) {
-    await replyInteraction(d, { content: "永久更新の対象が変わったよ。金額が変わるので、もう一度「購入」からやり直してね。" }); return;
-  }
-  const permanentIds = (sel.permanentIds || []).filter((id) => entries.some((e) => e.p.id === id));
-  const permanentFee = permanentIds.reduce((sum, id) => sum + Math.round(entries.find((e) => e.p.id === id).price * 2.5), 0);
-  const baseTotal = entries.reduce((sum, e) => sum + e.price * e.qty, 0) + permanentFee;
-  const total = sel.payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
-  const existing = sel.fromChannelId ? Object.values(vending.orders).find((o)=>o.channelId===sel.fromChannelId && o.userId===userId && o.status!=="cancelled" && String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id)) : null;
-  if (existing) {
-    if (existing.status === "paid" && existing.stockCountedCount == null) existing.stockCountedCount = (existing.itemSnapshots || []).length;
-    existing.isTest = !!existing.isTest && isTest;
-    existing.price += total;
-    existing.productName += "、" + entries.map((e)=>e.p.name+"×"+e.qty).join("、") + (permanentIds.length ? "、永久更新：" + permanentIds.map((id) => vending.products[id].name).join("、") : "");
-    existing.permanentIds=[...new Set([...(existing.permanentIds||[]),...permanentIds])]; existing.itemSnapshots = [...(existing.itemSnapshots||[]), ...entries.map((e)=>({id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId}))];
-    if (existing.status === "paid") existing.status = "waiting";
-    saveVending(); vendingSelections.delete(userId);
-    try { const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100"); const first=[...msgs].reverse().find((m)=>m.author&&m.author.bot&&String(m.content||"").includes("合計")); if(first) await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円")}); } catch(e){}
-    const addLines = [...entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円"), ...permanentIds.map((id)=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find((e)=>e.p.id===id).price*2.5)+"円（商品価格の250%）")];
-    await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + addLines.join("\n") + (sel.payType === "lite" ? "\n（PayPayマネーライト＋20%込み）" : "") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
-    if (!existing.isTest) { try { await postVendingLogAll({ embeds: [{ title: "自販機ログ（追加注文・"+(String(d.guild_id)===MAIN_GUILD_ID?"本店":"2号店")+"）", color: 0x8F8CC3, fields: [
-      { name: "注文番号", value: String(existing.id), inline: true },
-      { name: "購入者", value: "<@" + userId + ">", inline: true },
-      { name: "追加商品", value: addLines.join("\n").slice(0,1024) },
-      { name: "更新後の合計", value: existing.price + "円", inline: true },
-    ], timestamp: new Date().toISOString() }] }); } catch(e){} }
-    await replyInteraction(d, { content: "追加注文を受け付けたよ。更新後の合計は" + existing.price + "円だよ。" });
-    return;
-  }
-  vending.seq += 1;
-  const orderId = String(vending.seq);
-  const ch = await api("POST", "/guilds/" + d.guild_id + "/channels", {
-    name: "order-" + orderId,
-    type: 0,
-    parent_id: cfg.categoryId,
-    permission_overwrites: [
-      { id: d.guild_id, type: 0, allow: "0", deny: "1024" },
-      { id: userId, type: 1, allow: "3072", deny: "0" },
-      ...(cfg.notifyUserId && cfg.notifyUserId !== userId
-        ? [{ id: cfg.notifyUserId, type: 1, allow: "3072", deny: "0" }] : []),
-    ],
-  });
-  vending.orders[orderId] = {
-    id: orderId, guildId: d.guild_id, channelId: ch.id, userId,
-    productIds: entries.map((e) => e.p.id),
-    productName: entries.map((e) => e.p.name + "×" + e.qty).join("、") + (permanentIds.length ? "、永久更新：" + permanentIds.map((id) => vending.products[id].name).join("、") : ""),
-    permanentIds, permanentFee,
-    quantities: entries.map((e) => e.qty),
-    isTest, price: total, paymentType: sel.payType || "money", paypayLink, status: "waiting", createdAt: Date.now(),
-    itemSnapshots: entries.map((e) => ({ id: e.p.id, name: e.p.name, price: e.price, qty: e.qty, deliveryText: e.p.deliveryText, roleId: e.p.roleId })),
-  };
-  saveVending();
-  vendingSelections.delete(userId);
-  const itemLines = [...entries.map((e) => "- **" + e.p.name + "** ×" + e.qty + "：" + (e.price * e.qty) + "円（単価" + e.price + "円）"), ...permanentIds.map((id) => "- **" + vending.products[id].name + " 永久更新**：" + Math.round(entries.find((e) => e.p.id === id).price * 2.5) + "円（商品価格の250%）")];
-  const orderHead = "<@" + userId + ">" + (cfg.notifyUserId ? " <@" + cfg.notifyUserId + ">" : "") + " ご注文ありがとうございます。\n\n";
-  const orderTail = "\n\n**合計**：" + total + "円" + (sel.payType === "lite" ? "（PayPayマネーライト＋20%）" : "（PayPayマネー）") + "\n**注文番号**：" + orderId + "\n" +
-    "**PayPayのIDまたは名前**：" + paypayLink + "\n\n" +
-    "運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
-  const orderButtons = [{ type: 1, components: [
-    { type: 2, style: 3, label: "入金確認（運営のみ）", custom_id: "vending-confirm:" + orderId },
-    { type: 2, style: 4, label: "キャンセル", custom_id: "vending-cancel:" + orderId },
-    { type: 2, style: 4, label: "チケット削除（運営のみ）", custom_id: "ticket-delete-ask" },
-    { type: 2, style: 1, label: "追加注文", custom_id: "vending-open" },
-  ] }, { type: 1, components: [
-    { type: 2, style: 2, label: "導入①", custom_id: "guide-file:01_SideInstaller.html" },
-    { type: 2, style: 2, label: "導入②", custom_id: "guide-file:02_LiveContainer.html" },
-    { type: 2, style: 2, label: "PC", custom_id: "guide-file:03_iLoader.html" },
-    { type: 2, style: 2, label: "VPN", custom_id: "guide-file:04_VPN.html" },
-    { type: 2, style: 2, label: "リンク", custom_id: "paypay-link-post" },
-  ] }];
-  const fullOrderText = orderHead + itemLines.join("\n") + orderTail;
-  if (fullOrderText.length <= 1900) {
-    await api("POST", "/channels/" + ch.id + "/messages", { content: fullOrderText, components: orderButtons });
-  } else {
-    await api("POST", "/channels/" + ch.id + "/messages", { content: orderHead + orderTail.trim(), components: orderButtons });
-    let chunk = "";
-    for (const line of itemLines) {
-      if (chunk && (chunk + "\n" + line).length > 1900) {
-        await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
-        chunk = line;
-      } else {
-        chunk = chunk ? chunk + "\n" + line : line;
+  // 既存注文への追加分は、その注文自身の予約を二重に数えないよう available 判定は通常通り（追加分は未予約）
+  if(entries.some(e=>vendingAvailable(e.p)<e.qty)){await replyInteraction(d,{content:"売り切れた商品が含まれているよ。もう一度選び直してね。"});return;}
+  const eligibleAtPay=new Set(permanentEligibleIds(sel,userId));
+  if((sel.permanentIds||[]).some(id=>!eligibleAtPay.has(id))){await replyInteraction(d,{content:"永久更新の対象が変わったよ。金額が変わるので、もう一度「購入」からやり直してね。"});return;}
+  const permanentIds=(sel.permanentIds||[]).filter(id=>entries.some(e=>e.p.id===id));
+  const permanentFee=permanentIds.reduce((sum,id)=>sum+Math.round(entries.find(e=>e.p.id===id).price*2.5),0);
+  const baseTotal=entries.reduce((sum,e)=>sum+e.price*e.qty,0)+permanentFee;
+  const total=sel.payType==="lite"?Math.ceil(baseTotal*1.2):baseTotal;
+  const addLines=[...entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円"),...permanentIds.map(id=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find(e=>e.p.id===id).price*2.5)+"円（商品価格の250%）")];
+  if(existing){
+    if(existing.status==="confirming"){await replyInteraction(d,{content:"入金確認の処理中だよ。少し待ってね。"});return;}
+    // 先に投稿先が生きているか確認（保存後失敗で二重計上しない）
+    try{ await api("GET","/channels/"+existing.channelId); }
+    catch(e){ await replyInteraction(d,{content:"注文チケットが見つからなかったよ。運営に連絡してね。金額は増やしてないよ。"}); return; }
+    const backup=JSON.parse(JSON.stringify(existing));
+    if(existing.status==="paid"&&existing.stockCountedCount==null) existing.stockCountedCount=(existing.itemSnapshots||[]).length;
+    existing.price+=total;
+    existing.pendingAmount=(existing.pendingAmount||0)+total;
+    existing.pendingSince=Date.now();
+    existing.productName+="、"+entries.map(e=>e.p.name+"×"+e.qty).join("、")+(permanentIds.length?"、永久更新："+permanentIds.map(id=>vending.products[id].name).join("、"):"");
+    existing.permanentIds=[...new Set([...(existing.permanentIds||[]),...permanentIds])];
+    existing.itemSnapshots=[...(existing.itemSnapshots||[]),...entries.map(snapshotEntry)];
+    existing.productIds=[...(existing.productIds||[]),...entries.map(e=>e.p.id)];
+    existing.quantities=[...(existing.quantities||[]),...entries.map(e=>e.qty)];
+    existing.processedCheckoutIds=[...(existing.processedCheckoutIds||[]),sel.checkoutId].slice(-20);
+    existing.deliveryProgress=null;
+    if(existing.status==="paid") existing.status="waiting";
+    if(!saveVending()){ vending.orders[existing.id]=backup; await replyInteraction(d,{content:"保存に失敗したよ。金額は増やしてないよ。"}); return; }
+    try{
+      const head="追加注文を受け付けました。\n";
+      const tail=(sel.payType==="lite"?"\n（PayPayマネーライト＋20%込み）":"")+"\n\n**更新後の合計："+existing.price+"円**\n運営が入金を確認でき次第、お渡しします。";
+      let chunk=head;
+      const chunks=[];
+      for(const line of addLines){ if((chunk+"\n"+line).length>1800){chunks.push(chunk);chunk=line;} else chunk+=(chunk===head?"":"\n")+line; }
+      chunks.push(chunk+tail);
+      for(let i=0;i<chunks.length;i++){
+        await api("POST","/channels/"+existing.channelId+"/messages",{content:chunks[i].slice(0,2000),allowed_mentions:{parse:[]},
+          components:i===chunks.length-1?[{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}]:undefined});
       }
+      try{const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100");const first=[...msgs].reverse().find(m=>m.author&&m.author.bot&&String(m.content||"").includes("合計"));if(first)await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円"),allowed_mentions:{parse:[]}});}catch(e){}
+    }catch(e){
+      vending.orders[existing.id]=backup; saveVending();
+      await replyInteraction(d,{content:"追加注文の投稿に失敗したよ。金額は元に戻したから、もう一度試してね。"}); return;
     }
-    if (chunk) await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
+    vendingSelections.delete(userId);
+    if(!existing.isTest) await postVendingLogAll({embeds:[{title:"自販機ログ（追加注文・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
+      {name:"注文番号",value:String(existing.id),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
+      {name:"追加商品",value:addLines.join("\n").slice(0,1024)},{name:"更新後の合計",value:existing.price+"円",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
+    await replyInteraction(d,{content:"追加注文を受け付けたよ。更新後の合計は"+existing.price+"円だよ。"});
+    return;
   }
-  try {
-    if (!isTest) {
-    await postVendingLogAll({
-      embeds: [{ title: "自販機ログ（"+(String(d.guild_id)===MAIN_GUILD_ID?"本店":"2号店")+"）", color: 0x8F8CC3, fields: [
-        { name: "注文番号", value: String(orderId), inline: true },
-        { name: "購入者", value: "<@" + userId + ">", inline: true },
-        { name: "商品", value: itemLines.join("\n").slice(0,1024) },
-        { name: "合計", value: total + "円（" + ((sel.payType === "lite") ? "PayPayマネーライト" : "PayPayマネー") + "）", inline: true },
-      ], timestamp: new Date().toISOString() }],
-    });
+  vending.seq+=1; const orderId=String(vending.seq);
+  let ch;
+  try{
+    const roles=await api("GET","/guilds/"+d.guild_id+"/roles").catch(()=>[]);
+    const overwrites=[{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:userId,type:1,allow:"3072",deny:"0"}];
+    if(cfg.notifyUserId&&cfg.notifyUserId!==userId) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
+    for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
+  }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作れなかったよ。運営にこの文を見せてね： "+e.message}); return; }
+  vending.orders[orderId]={id:orderId,guildId:d.guild_id,channelId:ch.id,userId,
+    productIds:entries.map(e=>e.p.id),
+    productName:entries.map(e=>e.p.name+"×"+e.qty).join("、")+(permanentIds.length?"、永久更新："+permanentIds.map(id=>vending.products[id].name).join("、"):""),
+    permanentIds,permanentFee,quantities:entries.map(e=>e.qty),isTest,price:total,pendingAmount:total,pendingSince:Date.now(),paidAmount:0,everPaid:false,
+    paymentType:sel.payType||"money",paypayLink,status:"waiting",createdAt:Date.now(),processedCheckoutIds:[sel.checkoutId],
+    itemSnapshots:entries.map(snapshotEntry)};
+  if(!saveVending()){ delete vending.orders[orderId]; await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗したよ。もう一度試してね。"}); return; }
+  vendingSelections.delete(userId);
+  const itemLines=[...entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円（単価"+e.price+"円）"),...permanentIds.map(id=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find(e=>e.p.id===id).price*2.5)+"円（商品価格の250%）")];
+  const orderHead="<@"+userId+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" ご注文ありがとうございます。\n\n";
+  const orderTail="\n\n**合計**："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+"\n**注文番号**："+orderId+"\n**PayPayのIDまたは名前**："+paypayLink+"\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
+  const orderButtons=[{type:1,components:[
+    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId},
+    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
+    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
+    {type:1,components:[
+    {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
+    {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
+    {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
+    {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
+    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]}];
+  const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean))],parse:[]};
+  const full=orderHead+itemLines.join("\n")+orderTail;
+  try{
+    if(full.length<=1900) await api("POST","/channels/"+ch.id+"/messages",{content:full,components:orderButtons,allowed_mentions:allowed});
+    else{
+      await api("POST","/channels/"+ch.id+"/messages",{content:(orderHead+orderTail.trim()).slice(0,1900),components:orderButtons,allowed_mentions:allowed});
+      let chunk="";
+      for(const line of itemLines){ if(chunk&&(chunk+"\n"+line).length>1900){await api("POST","/channels/"+ch.id+"/messages",{content:chunk,allowed_mentions:{parse:[]}});chunk=line;} else chunk=chunk?chunk+"\n"+line:line; }
+      if(chunk) await api("POST","/channels/"+ch.id+"/messages",{content:chunk,allowed_mentions:{parse:[]}});
     }
-  } catch (e) { console.error("購入ログ投稿に失敗:", e.message); }
-  await replyInteraction(d, { content: "注文を受け付けたよ → <#" + ch.id + "> でお待ちください。" });
+  }catch(e){ console.error("注文文投稿失敗",e.message); }
+  if(!isTest) await postVendingLogAll({embeds:[{title:"自販機ログ（"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
+    {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
+    {name:"商品",value:itemLines.join("\n").slice(0,1024)},{name:"合計",value:total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
+  await replyInteraction(d,{content:"注文を受け付けたよ → <#"+ch.id+"> でお待ちください。"});
 }
-
-async function postVendingLogAll(body){ normalizeVending(); const ids=[...new Set(Object.values(vending.guilds).map(c=>c.logChannelId).filter(Boolean))]; for(const id of ids){ try{ await api("POST","/channels/"+id+"/messages",body); }catch(e){ console.error("ログ投稿失敗",id,e.message); } } }
 
 async function handleJissekiPanel(d){
   if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
@@ -3598,8 +3769,15 @@ async function handleJissekiOpen(d){
 async function handleJissekiModal(d){
   const v={}; for(const row of (d.data.components||[])) for(const c of (row.components||[])) v[c.custom_id]=String(c.value||"").trim();
   const qty=Math.floor(Number(v.qty)), rating=Math.floor(Number(v.rating));
-  if(!v.product||!v.comment||!(qty>=1&&qty<=500)||!(rating>=1&&rating<=5)){ await replyInteraction(d,{content:"個数は1〜500、評価は1〜5で入れてね。"}); return; }
-  const user=d.member&&d.member.user?d.member.user:d.user; const store=String(d.guild_id)===MAIN_GUILD_ID?"本店":"2号店";
+  if(!v.product||!v.comment||v.comment.length>1000||!(qty>=1&&qty<=500)||!(rating>=1&&rating<=5)){ await replyInteraction(d,{content:"個数は1〜500、評価は1〜5、感想は1000文字以内で入れてね。"}); return; }
+  const user=d.member&&d.member.user?d.member.user:d.user;
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.jissekiLast)) vending.config.jissekiLast={};
+  const now=Date.now(), last=vending.config.jissekiLast[user.id]||{};
+  const hash=Buffer.from(v.product+"|"+qty+"|"+v.comment+"|"+rating).toString("base64").slice(0,64);
+  if(last.at && now-last.at<10*60*1000){await replyInteraction(d,{content:"実績報告は10分に1回までだよ。少し待ってね。"});return;}
+  if(last.hash===hash && now-(last.at||0)<24*60*60*1000){await replyInteraction(d,{content:"同じ内容の実績はもう投稿済みだよ。"});return;}
+  const store=storeNameFor(d.guild_id);
   const avatar=user.avatar?"https://cdn.discordapp.com/avatars/"+user.id+"/"+user.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(user.id)>>22n)%6)+".png";
   await postVendingLogAll({embeds:[{title:"🎉 実績報告フォーム（"+store+"）🎉",color:0xF1C40F,thumbnail:{url:avatar},fields:[
     {name:"🙋 投稿者",value:"<@"+user.id+">"},
@@ -3608,61 +3786,87 @@ async function handleJissekiModal(d){
     {name:"💎 個数",value:String(qty)},
     {name:"💬 感想",value:v.comment.slice(0,1024)},
     {name:"⭐ 評価",value:"⭐".repeat(rating)+" ("+rating+"/5) 😄"},
-  ],timestamp:new Date().toISOString()}]});
+  ],timestamp:new Date().toISOString()}]},d.guild_id);
+  vending.config.jissekiLast[user.id]={at:now,hash};
+  // 古い記録を掃除
+  for(const [uid,x] of Object.entries(vending.config.jissekiLast)) if(now-(x.at||0)>7*24*3600*1000) delete vending.config.jissekiLast[uid];
+  saveVending();
   await replyInteraction(d,{content:"実績報告ありがとうございました。"});
 }
-async function updateRanking() {
-  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && !o.isTest && String(o.paypayLink||"").toLowerCase() !== "daiki.chibi@icloud.com" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
-    .sort((a,b) => (b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,5);
-  const embeds = [];
-  for (let i=0;i<top.length;i++) {
-    const o=top[i]; let avatar=null, name="<@"+o.userId+">";
-    try { const u=await api("GET","/users/"+o.userId); avatar=u.avatar?"https://cdn.discordapp.com/avatars/"+o.userId+"/"+u.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(o.userId)>>22n)%6)+".png"; } catch(e){}
-    embeds.push({ title:(i+1)+"位　"+o.price+"円", description:name+"\n"+String(o.productName||"").slice(0,500), color:0x8F8CC3, thumbnail: avatar?{url:avatar}:undefined });
+function rankingEntries(){
+  const resetAt=(vending.config&&vending.config.rankingResetAt)||0;
+  const excluded=new Set(((vending.config&&vending.config.rankingExcludedUsers)||[]).map(String));
+  const entries=[];
+  const eventOrderIds=new Set();
+  for(const e of (vending.config&&vending.config.rankingEvents)||[]){
+    eventOrderIds.add(String(e.orderId));
+    if(e.at>resetAt && !excluded.has(String(e.userId))) entries.push(e);
   }
-  if (!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
-  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"},{type:2,style:1,label:"更新",custom_id:"ranking-update"}]}]};
+  // 旧データ（イベント記録前）の入金済み注文
+  for(const o of Object.values(vending.orders)){
+    if(o.status!=="paid"&&!o.everPaid) continue;
+    if(o.isTest||String(o.paypayLink||"").toLowerCase()==="daiki.chibi@icloud.com") continue;
+    if(eventOrderIds.has(String(o.id))) continue;
+    const at=o.paidAt||o.createdAt||0;
+    if(at>resetAt && !excluded.has(String(o.userId))) entries.push({orderId:o.id,userId:o.userId,amount:o.paidAmount||o.price||0,at,productName:o.productName});
+  }
+  return entries.sort((a,b)=>(b.amount||0)-(a.amount||0)).filter((e,i,arr)=>arr.findIndex(x=>String(x.userId)===String(e.userId))===i);
+}
+let rankingLock=Promise.resolve();
+async function updateRanking(onlyGuildId){
+  const run=rankingLock.then(()=>updateRankingInner(onlyGuildId),()=>updateRankingInner(onlyGuildId));
+  rankingLock=run.then(()=>{},()=>{});
+  return run;
+}
+async function updateRankingInner(onlyGuildId) {
   normalizeVending();
-  let posted = 0;
-  for (const cfg of Object.values(vending.guilds)) {
-    if (!cfg.rankingChannelId) continue;
-    if (cfg.rankingMessageId) {
-      try { await api("PATCH","/channels/"+cfg.rankingChannelId+"/messages/"+cfg.rankingMessageId,body); posted++; continue; }
-      catch(e){ console.error("ランキングPATCH失敗", e.message); }
-    }
-    try {
-      const msg=await api("POST","/channels/"+cfg.rankingChannelId+"/messages",body);
-      cfg.rankingMessageId=msg.id; posted++;
-    } catch(e){ console.error("ランキング投稿失敗", e.message); }
+  const top=rankingEntries().slice(0,5);
+  const embeds=[];
+  for(let i=0;i<top.length;i++){
+    const o=top[i]; let avatar=null;
+    try{const u=await api("GET","/users/"+o.userId);avatar=u.avatar?"https://cdn.discordapp.com/avatars/"+o.userId+"/"+u.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(o.userId)>>22n)%6)+".png";}catch(e){}
+    embeds.push({title:(i+1)+"位　"+o.amount+"円",description:"<@"+o.userId+">\n"+String(o.productName||"").slice(0,500),color:0x8F8CC3,thumbnail:avatar?{url:avatar}:undefined});
   }
-  mirrorMainGuildConfig();
-  saveVending();
-  console.log("ランキング更新OK", top.length, posted + "サーバー");
+  if(!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
+  const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,allowed_mentions:{parse:[]},components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"},{type:2,style:1,label:"更新",custom_id:"ranking-update"}]}]};
+  const targets=onlyGuildId?[String(onlyGuildId)]:syncGuildIds();
+  let posted=0;
+  for(const gid of targets){
+    const cfg=vending.guilds[gid]; if(!cfg||!cfg.rankingChannelId) continue;
+    if(cfg.rankingMessageId){
+      try{await api("PATCH","/channels/"+cfg.rankingChannelId+"/messages/"+cfg.rankingMessageId,body);posted++;continue;}
+      catch(e){console.error("ランキングPATCH失敗",e.message);}
+    }
+    try{const msg=await api("POST","/channels/"+cfg.rankingChannelId+"/messages",body);cfg.rankingMessageId=msg.id;posted++;}
+    catch(e){console.error("ランキング投稿失敗",e.message);}
+  }
+  mirrorMainGuildConfig(); saveVending();
+  console.log("ランキング更新OK",top.length,posted+"サーバー");
 }
 async function handleRankingReset(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
   if (!vending.config) vending.config={};
   vending.config.rankingResetAt=Date.now(); saveVending();
-  await deferInteraction(d);
-  await updateRanking();
-  await editDeferred(d, "ランキングを初期化したよ。");
+  await deferInteraction(d); await updateRanking(); await editDeferred(d,"ランキングを初期化したよ。");
 }
 async function handleRankingDelOpen(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
-  const top = Object.values(vending.orders).filter((o) => o.status === "paid" && !o.isTest && String(o.paypayLink||"").toLowerCase() !== "daiki.chibi@icloud.com" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
-    .sort((a,b)=>(b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,25);
-  if (!top.length) { await replyInteraction(d, { content: "ランキングに何もないよ。" }); return; }
-  await replyInteraction(d, { content: "ランキングから消すものを選んでね。", components: [{ type:1, components:[{ type:3, custom_id:"ranking-del-select", min_values:1, max_values:top.length, options: top.map((o,i)=>({label:((i+1)+"位 "+o.price+"円 注文"+o.id).slice(0,100), value:String(o.userId), description:String(o.productName||"").slice(0,100)})) }]}] });
+  const top=rankingEntries().slice(0,25);
+  if(!top.length){await replyInteraction(d,{content:"ランキングに何もないよ。"});return;}
+  await replyInteraction(d,{content:"ランキングから消すものを選んでね。",components:[{type:1,components:[{type:3,custom_id:"ranking-del-select",min_values:1,max_values:top.length,options:top.map((o,i)=>({label:((i+1)+"位 "+o.amount+"円 注文"+o.orderId).slice(0,100),value:String(o.userId),description:String(o.productName||"").slice(0,100)}))}]}]});
 }
 async function handleRankingDelSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
   if (!vending.config) vending.config={};
-  vending.config.rankingExcludedUsers=[...new Set([...(vending.config.rankingExcludedUsers||[]), ...(d.data.values||[])])];
-  saveVending(); await deferInteraction(d); await updateRanking();
-  await editDeferred(d, "ランキングから消したよ。");
+  vending.config.rankingExcludedUsers=[...new Set([...(vending.config.rankingExcludedUsers||[]),...(d.data.values||[])])];
+  saveVending(); await deferInteraction(d); await updateRanking(); await editDeferred(d,"ランキングから消したよ。");
 }
+const rankingUpdateCooldown=new Map();
 async function handleRankingUpdate(d) {
-  await deferInteraction(d); await updateRanking(); await editDeferred(d, "ランキングを更新したよ。");
+  const uid=d.member&&d.member.user?d.member.user.id:"";
+  if(Date.now()-(rankingUpdateCooldown.get(uid)||0)<10000){await replyInteraction(d,{content:"少し待ってから更新してね。"});return;}
+  rankingUpdateCooldown.set(uid,Date.now());
+  await deferInteraction(d); await updateRanking(); await editDeferred(d,"ランキングを更新したよ。");
 }
 async function handleKousin(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
@@ -3685,98 +3889,147 @@ async function handleGuideFile(d, fileName) {
   const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html"];
   if (!allowed.includes(fileName)) { await replyInteraction(d, { content: "そのファイルはないよ。" }); return; }
   await deferInteraction(d);
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.guideProgress)) vending.config.guideProgress={};
+  const key=d.channel_id+":"+fileName;
+  let prog=vending.config.guideProgress[key];
+  if(!prog || Date.now()-(prog.at||0)>60*60*1000) prog={stage:"start",chunk:0,at:Date.now()};
+  const saveProg=()=>{prog.at=Date.now();vending.config.guideProgress[key]=prog;saveVending();};
   try {
-    const form = new FormData();
-    form.append("files[0]", new Blob([fs.readFileSync(path.join(__dirname, "guides", fileName))], { type: "text/html" }), fileName);
-    form.append("payload_json", JSON.stringify({ content: "ガイドを送ります。ファイルを開いて手順を確認してください。\n分からないことがあったらなんでも聞いてください。" }));
-    const res = await fetch("https://discord.com/api/v10/channels/" + d.channel_id + "/messages", {
-      method: "POST", headers: { Authorization: "Bot " + token }, body: form,
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) {
-      // 鯖制限で添付アップロードが止められている場合は、本文を分割して投稿する
-      const txtName = fileName.replace(/\.html$/, ".txt");
-      const text = fs.readFileSync(path.join(__dirname, "guides", txtName), "utf8");
-      await api("POST", "/channels/" + d.channel_id + "/messages", {
-        content: "ガイドを送ります。手順を確認してください。\n分からないことがあったらなんでも聞いてください。",
-      });
-      let rest = text;
-      while (rest.length) {
-        let cut = Math.min(rest.length, 1900);
-        if (cut < rest.length) { const nl = rest.lastIndexOf("\n", cut); if (nl > 500) cut = nl; }
-        await api("POST", "/channels/" + d.channel_id + "/messages", { content: rest.slice(0, cut) });
-        rest = rest.slice(cut).replace(/^\n/, "");
-      }
-      await editDeferred(d, fileName + "を本文で投稿したよ（添付が制限中のため）。");
-      return;
+    let html=null;
+    try{ html=fs.readFileSync(path.join(__dirname,"guides",fileName)); }catch(e){ html=null; }
+    if(html && prog.stage==="start"){
+      const form=new FormData();
+      form.append("files[0]",new Blob([html],{type:"text/html"}),fileName);
+      form.append("payload_json",JSON.stringify({content:"ガイドを送ります。ファイルを開いて手順を確認してください。\n分からないことがあったらなんでも聞いてください。",allowed_mentions:{parse:[]}}));
+      const res=await fetch("https://discord.com/api/v10/channels/"+d.channel_id+"/messages",{method:"POST",headers:{Authorization:"Bot "+token},body:form,signal:AbortSignal.timeout(15000)});
+      if(res.ok){ delete vending.config.guideProgress[key]; saveVending(); await editDeferred(d,fileName+"を投稿したよ。"); return; }
+      prog.stage="text"; saveProg();
+    } else if(prog.stage==="start"){ prog.stage="text"; saveProg(); }
+    // 本文フォールバック（途中失敗時は続きから）
+    const txtName=fileName.replace(/\.html$/,".txt");
+    const text=fs.readFileSync(path.join(__dirname,"guides",txtName),"utf8");
+    const chunks=[]; let rest=text;
+    while(rest.length){let cut=Math.min(rest.length,1900); if(cut<rest.length){const nl=rest.lastIndexOf("\n",cut); if(nl>500)cut=nl;} chunks.push(rest.slice(0,cut)); rest=rest.slice(cut).replace(/^\n/,"");}
+    if(!prog.headerDone){
+      await api("POST","/channels/"+d.channel_id+"/messages",{content:"ガイドを送ります。手順を確認してください。\n分からないことがあったらなんでも聞いてください。",allowed_mentions:{parse:[]}});
+      prog.headerDone=true; saveProg();
     }
-    await editDeferred(d, fileName + "を投稿したよ。");
-  } catch (e) {
-    console.error("ガイド投稿に失敗:", e.message);
-    await editDeferred(d, "ガイドの投稿に失敗したよ（" + e.message + "）。もう一度押してね。").catch(() => {});
+    for(let i=prog.chunk||0;i<chunks.length;i++){
+      await api("POST","/channels/"+d.channel_id+"/messages",{content:chunks[i],allowed_mentions:{parse:[]}});
+      prog.chunk=i+1; saveProg();
+    }
+    delete vending.config.guideProgress[key]; saveVending();
+    await editDeferred(d,fileName+"を本文で投稿したよ（添付が制限中のため）。");
+  } catch(e){
+    console.error("ガイド投稿に失敗:",e.message); saveProg();
+    await editDeferred(d,"ガイドの投稿に失敗したよ（"+e.message+"）。もう一度押すと続きから投稿するよ。").catch(()=>{});
   }
+}
+function normalizeRoleBase(name){
+  return String(name||"").replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"")
+    .toLowerCase().replace(/＋/g,"+").replace(/[\s\/+]+/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"");
+}
+async function grantPermanentRoles(o, items){
+  const allRoles=await api("GET","/guilds/"+o.guildId+"/roles").catch(()=>[]);
+  const failures=[];
+  const targets=[]; const seen=new Set();
+  for(const it of items.filter(x=>(o.permanentIds||[]).includes(x.id))){ if(!seen.has(it.id)){seen.add(it.id);targets.push(it);} }
+  for(const it of targets){
+    const norm=normalizeRoleBase(it.name);
+    const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm;
+    const savedId=(it.roleIdsByGuild&&it.roleIdsByGuild[o.guildId])||(vending.products[it.id]&&vending.products[it.id].roleIdsByGuild&&vending.products[it.id].roleIdsByGuild[o.guildId]);
+    let role=allRoles.find(r=>r.id===savedId)||allRoles.find(r=>r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"||r.name===alias+"購入者");
+    if(!role && it.roleId && allRoles.some(r=>r.id===it.roleId)) role=allRoles.find(r=>r.id===it.roleId);
+    if(!role){ failures.push({id:it.id,name:it.name}); continue; }
+    try{
+      await api("PUT","/guilds/"+o.guildId+"/members/"+o.userId+"/roles/"+role.id);
+      if(vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[o.guildId]=role.id; }
+    }catch(e){ console.error("購入者ロール付与に失敗:",e.message); failures.push({id:it.id,name:it.name}); }
+  }
+  o.roleFailures=failures; saveVending();
+  return failures;
+}
+async function handleRoleRetry(d){
+  if(!isAdmin(d)){await replyInteraction(d,{content:"運営だけができるよ。"});return;}
+  const orderId=String(d.data.custom_id||"").split(":")[1];
+  const o=vending.orders[orderId];
+  if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
+  await deferInteraction(d);
+  const failures=await grantPermanentRoles(o,o.itemSnapshots||[]);
+  await editDeferred(d,failures.length?"まだ付けられなかった："+failures.map(f=>f.name).join("、")+"。ロール名とbotロールの位置を確認してね。":"購入者ロールを付け直したよ。");
 }
 async function handleVendingConfirm(d) {
-  const orderId = String(d.data.custom_id || "").split(":")[1];
-  const o = vending.orders[orderId];
-  if (!o) { await replyInteraction(d, { content: "その注文は見つからなかったよ。" }); return; }
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "入金確認は運営だけができるよ。" }); return; }
-  if (o.status !== "waiting") { await replyInteraction(d, { content: "この注文はもう処理済みだよ（" + o.status + "）。" }); return; }
-  const items = o.itemSnapshots && o.itemSnapshots.length
-    ? o.itemSnapshots
-    : (o.productIds || [o.productId]).map((id) => vending.products[id]).filter(Boolean);
-  // Discordの2000文字制限でお渡しが失敗しないよう、商品ごとに分けて投稿する。
-  // 投稿が全部成功してから paid にする（失敗したら入金待ちのまま再試行できる）。
-  await api("POST", "/channels/" + o.channelId + "/messages", {
-    content: "✅ 入金を確認しました。ありがとうございます！\n\n## 商品のお渡し",
-  });
-  if (!items.length) {
-    await api("POST", "/channels/" + o.channelId + "/messages", {
-      content: "（商品文面が見つかりません。運営に連絡してください）",
-    });
+  const orderId=String(d.data.custom_id||"").split(":")[1];
+  const o=vending.orders[orderId];
+  if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
+  if(!isAdmin(d)){await replyInteraction(d,{content:"入金確認は運営だけができるよ。"});return;}
+  if(o.status!=="waiting"&&o.status!=="confirming"){await replyInteraction(d,{content:"この注文はもう処理済みだよ（"+o.status+"）。"});return;}
+  await deferInteraction(d);
+  const items=o.itemSnapshots&&o.itemSnapshots.length?o.itemSnapshots:(o.productIds||[o.productId]).map(id=>vending.products[id]).filter(Boolean);
+  // 投稿文を決定的に組み立て、進捗を保存して途中失敗時は続きから再開する
+  const messages=["✅ 入金を確認しました。ありがとうございます！\n\n## 商品のお渡し"];
+  if(!items.length) messages.push("（商品文面が見つかりません。運営に連絡してください）");
+  for(const it of items){
+    const text="### "+it.name+"\n"+String(it.deliveryText||"").replace("ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。","運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。");
+    for(let i=0;i<text.length;i+=1900) messages.push(text.slice(i,i+1900));
   }
-  for (const it of items) {
-    const text = "### " + it.name + "\n" + String(it.deliveryText||"").replace("ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。","運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。");
-    for (let i = 0; i < text.length; i += 1900) {
-      await api("POST", "/channels/" + o.channelId + "/messages", { content: text.slice(i, i + 1900) });
+  messages.push("# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。");
+  o.status="confirming";
+  if(!o.deliveryProgress) o.deliveryProgress={sent:0};
+  saveVending();
+  try{
+    for(let i=o.deliveryProgress.sent||0;i<messages.length;i++){
+      await api("POST","/channels/"+o.channelId+"/messages",{content:messages[i],allowed_mentions:{parse:[]}});
+      o.deliveryProgress.sent=i+1; saveVending();
+    }
+  }catch(e){
+    saveVending();
+    await editDeferred(d,"お渡し文の投稿が途中で失敗したよ（"+e.message+"）。もう一度入金確認を押すと続きから投稿するよ。");
+    return;
+  }
+  const pendingAmount=o.pendingAmount!=null?o.pendingAmount:Math.max(0,(o.price||0)-(o.paidAmount||0));
+  const stockShortages=[];
+  for(const it of items.slice(o.stockCountedCount||0)){
+    const p=vending.products[it.id];
+    if(!o.isTest&&p&&p.stock>=0){
+      if(p.stock<(it.qty||1)) stockShortages.push(it.name);
+      p.stock=Math.max(0,p.stock-(it.qty||1));
     }
   }
-  await api("POST", "/channels/" + o.channelId + "/messages", {
-    content: "# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。",
-  });
-  o.status = "paid";
-  o.paidAt = Date.now();
-  for (const it of items.slice(o.stockCountedCount || 0)) {
-    const p = vending.products[it.id];
-    if (!o.isTest && p && p.stock > 0) p.stock = Math.max(0, p.stock - (it.qty || 1));
+  o.stockCountedCount=items.length;
+  o.status="paid"; o.everPaid=true; o.paidAt=Date.now();
+  o.paidAmount=o.price; o.pendingAmount=0; o.pendingSince=null; o.deliveryProgress=null;
+  o.paidProductName=o.productName; o.paidPermanentIds=[...(o.permanentIds||[])];
+  if(!o.isTest&&pendingAmount>0){
+    if(!vending.config)vending.config={};
+    if(!Array.isArray(vending.config.rankingEvents))vending.config.rankingEvents=[];
+    vending.config.rankingEvents.push({orderId:o.id,userId:o.userId,amount:pendingAmount,at:Date.now(),productName:o.productName});
+    vending.config.rankingEvents=vending.config.rankingEvents.slice(-1000);
   }
-  o.stockCountedCount = items.length;
   saveVending();
-  const allRoles = await api("GET", "/guilds/" + o.guildId + "/roles").catch(()=>[]);
-  const roleFailures = [];
-  for (const p of items.filter(x=>(o.permanentIds||[]).includes(x.id))) {
-    const norm = String(p.name||"").replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"").toLowerCase().replace(/[\s\/]+/g,"-").replace(/\+/g,"-");
-    const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const roleId = (allRoles.find((r)=>(r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"))||{}).id || (p.roleId && allRoles.some((r)=>r.id===p.roleId) ? p.roleId : null);
-    if (!roleId) { roleFailures.push(p.name); continue; }
-    try { await api("PUT", "/guilds/" + o.guildId + "/members/" + o.userId + "/roles/" + roleId); }
-    catch (e) { console.error("購入者ロール付与に失敗:", e.message); roleFailures.push(p.name); }
+  const failures=await grantPermanentRoles(o,items);
+  if(failures.length){
+    await api("POST","/channels/"+o.channelId+"/messages",{content:"⚠️ 購入者ロールを付けられなかった："+failures.map(f=>f.name).join("、"),allowed_mentions:{parse:[]},
+      components:[{type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+o.id}]}]}).catch(()=>{});
   }
-  try { if(!o.isTest) await updateRanking(); } catch (e) { console.error("ランキング更新に失敗:", e.message); }
-  await replyInteraction(d, { content: "入金確認して商品を渡したよ（注文" + o.id + "）。" + (roleFailures.length ? "\n⚠️ 購入者ロールを付けられなかった：" + roleFailures.join("、") + "。手動で付けてね。" : "") });
+  try{if(!o.isTest)await updateRanking();}catch(e){console.error("ランキング更新に失敗:",e.message);}
+  await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+failures.map(f=>f.name).join("、")+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
 }
 async function handleVendingCancel(d) {
-  const orderId = String(d.data.custom_id || "").split(":")[1];
-  const o = vending.orders[orderId];
-  const userId = d.member && d.member.user ? d.member.user.id : null;
-  if (!o) { await replyInteraction(d, { content: "その注文は見つからなかったよ。" }); return; }
-  if (o.userId !== userId && !isAdmin(d)) { await replyInteraction(d, { content: "キャンセルできるのは注文者と運営だけだよ。" }); return; }
-  if (o.status !== "waiting") { await replyInteraction(d, { content: "この注文はもう処理済みだよ（" + o.status + "）。" }); return; }
-  o.status = "cancelled";
+  const orderId=String(d.data.custom_id||"").split(":")[1];
+  const o=vending.orders[orderId];
+  const userId=d.member&&d.member.user?d.member.user.id:null;
+  if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
+  if(o.userId!==userId&&!isAdmin(d)){await replyInteraction(d,{content:"キャンセルできるのは注文者と運営だけだよ。"});return;}
+  if(o.status==="confirming"){await replyInteraction(d,{content:"入金確認の処理中だよ。キャンセルできないよ。"});return;}
+  if(o.status!=="waiting"){await replyInteraction(d,{content:"この注文はもう処理済みだよ（"+o.status+"）。"});return;}
+  const wasEverPaid=!!o.everPaid;
+  if(wasEverPaid) revertPendingOrder(o);
+  else { o.status="cancelled"; o.pendingAmount=0; o.pendingSince=null; }
   saveVending();
-  await api("POST", "/channels/" + o.channelId + "/messages", {
-    content: "この注文はキャンセルされました。",
-  });
-  await replyInteraction(d, { content: "注文" + o.id + "をキャンセルしたよ。" });
+  await api("POST","/channels/"+o.channelId+"/messages",{content:wasEverPaid?"追加注文はキャンセルされました。入金済みの注文はそのままです。":"この注文はキャンセルされました。",allowed_mentions:{parse:[]}}).catch(()=>{});
+  await replyInteraction(d,{content:wasEverPaid?"追加注文だけキャンセルしたよ。":"注文"+o.id+"をキャンセルしたよ。"});
 }
 
 
@@ -3952,10 +4205,15 @@ function connect() {
         try { await handleCreateProductChannel(d); } catch (e) { console.error("create-product-channelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-cat") {
         try { await handlePostProductCat(d); } catch (e) { console.error("post-product-catに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-input") {
+        try { await handlePostProductInput(d); } catch (e) { console.error("post-product-inputに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-clear") {
+        const uid=d.member&&d.member.user?d.member.user.id:null; if(uid)postProductSelections.delete(uid);
+        try{await replyInteraction(d,{content:"選択を空にしたよ。"});}catch(e){}
       } else if (d.type === 3 && d.data && d.data.custom_id === "post-product-channels") {
         try { await handlePostProductChannels(d); } catch (e) { console.error("post-product-channelsに失敗:", e.message); }
-      } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("post-product-modal:")) {
-        try { await handlePostProductModal(d, d.data.custom_id.slice("post-product-modal:".length)); } catch (e) { console.error("post-product-modalに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("post-product-modal")) {
+        try { await handlePostProductModal(d, d.data.custom_id.includes(":")?d.data.custom_id.slice("post-product-modal:".length):null); } catch (e) { console.error("post-product-modalに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "create-product-cat") {
         try { await handleCreateProductCat(d); } catch (e) { console.error("create-product-catに失敗:", e.message); }
       } else if (d.type === 5 && d.data && String(d.data.custom_id || "").startsWith("create-product-modal:")) {
@@ -4008,25 +4266,31 @@ function connect() {
         try {
           if (!isAdmin(d)) { await replyInteraction(d, { content: "更新は運営だけができるよ。" }); }
           else {
-            await api("PATCH", "/channels/" + d.channel_id + "/messages/" + d.message.id, {
-              content: "", embeds: [vendingPanelEmbed()], components: vendingPanelComponents(),
-            });
             const pcfg = guildVendingConfig(d.guild_id);
             if (pcfg) {
               pcfg.panelChannelId = d.channel_id;
-              pcfg.panelMessageId = d.message.id;
-              mirrorMainGuildConfig();
-              saveVending();
+              if(!Array.isArray(pcfg.panelMessageIds)||!pcfg.panelMessageIds.includes(d.message.id)) pcfg.panelMessageIds=[d.message.id];
+              pcfg.panelMessageId = pcfg.panelMessageIds[0];
+              mirrorMainGuildConfig(); saveVending();
             }
+            await vendingRefreshPanel();
             await replyInteraction(d, { content: "パネルを更新したよ。このパネルが自動更新先になるよ。" });
           }
         } catch (e) { console.error("パネル更新に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id && d.data.custom_id.startsWith("vending-paytype:")) {
         const uid = d.member && d.member.user ? d.member.user.id : null;
-        if (uid) vendingSelections.set(uid, { productIds: [], payType: d.data.custom_id.split(":")[1], guildId: d.guild_id, fromChannelId: d.channel_id, expires: Date.now() + 10 * 60 * 1000 });
+        if (uid) vendingSelections.set(uid, { productIds: [], payType: d.data.custom_id.split(":")[1], guildId: d.guild_id, fromChannelId: d.channel_id, generation:1, checkoutId:Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
         try { await handleVendingOpen(d); } catch (e) { console.error("支払い方法選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-cat-page:")) {
+        const pp=d.data.custom_id.split(":"); try{await handleVendingCat(d,pp[1],Number(pp[2]||0));}catch(e){console.error(e.message);}
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-del-page:")) {
+        const pp=d.data.custom_id.split(":"); try{await handleVendingDelCat(d,pp[1],Number(pp[2]||0));}catch(e){console.error(e.message);}
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-price-page:")) {
+        const pp=d.data.custom_id.split(":"); try{await handleVendingPriceCat(d,pp[1],Number(pp[2]||0));}catch(e){console.error(e.message);}
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-permex-page:")) {
+        const pp=d.data.custom_id.split(":"); try{await handleVendingPermexCat(d,pp[1],Number(pp[2]||0));}catch(e){console.error(e.message);}
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-cat") {
         try { await handleVendingCat(d); } catch (e) { console.error("カテゴリ選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-open") {
@@ -4063,13 +4327,13 @@ function connect() {
         try { await handleVendingPermexOpen(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-cat") {
         try { await handleVendingPermexCat(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permex-select") {
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-permex-select")) {
         try { await handleVendingPermexSelect(d); } catch (e) { console.error("永久更新対象に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-more") {
         try { await handleVendingOpen(d); } catch (e) { console.error("追加選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-checkout") {
         try { await handleVendingCheckout(d); } catch (e) { console.error("購入手続きに失敗:", e.message); }
-      } else if (d.type === 5 && d.data && d.data.custom_id === "vending-qty-modal") {
+      } else if (d.type === 5 && d.data && String(d.data.custom_id||"").startsWith("vending-qty-modal")) {
         try { await handleVendingQtyModal(d); } catch (e) { console.error("個数確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-permanent-select") {
         try { await handleVendingPermanentSelect(d); } catch (e) { console.error("永久更新選択に失敗:", e.message); }
@@ -4083,11 +4347,15 @@ function connect() {
         try { await replyInteraction(d, { content: "カートを空にしたよ。" }); } catch (e) {}
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-select") {
         try { await handleVendingSelect(d); } catch (e) { console.error("商品選択に失敗:", e.message); }
-      } else if (d.type === 5 && d.data && d.data.custom_id === "vending-pay-modal") {
+      } else if (d.type === 5 && d.data && String(d.data.custom_id||"").startsWith("vending-pay-modal")) {
         try { await withVendingLock(() => handleVendingPayModal(d)); } catch (e) {
           console.error("支払いフォームに失敗:", e.message);
           try { await replyInteraction(d, { content: "注文チャンネルを作れなかったよ。運営にこの文を見せてね： " + e.message }); } catch (_) {}
         }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-import-")) {
+        try { await handleVendingImportConfirm(d); } catch (e) { console.error("import確認に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-role-retry:")) {
+        try { await withVendingLock(()=>handleRoleRetry(d)); } catch (e) { console.error("ロール再試行に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-reset") {
         try { await handleRankingReset(d); } catch (e) { console.error("ランキング初期化に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-del-open") {
@@ -4097,7 +4365,7 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-update") {
         try { await handleRankingUpdate(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "paypay-link-post") {
-        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); await api("POST", "/channels/" + d.channel_id + "/messages", { content: "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr" }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
+        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; await api("POST", "/channels/" + d.channel_id + "/messages", { content: pcfg2.paymentText||"https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr", allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
@@ -4144,8 +4412,8 @@ function connect() {
           else {
             // 入金待ち注文のチャンネルを消す時は注文もキャンセル扱いにして、
             // 在庫予約と「入金待ちが残って再注文できない」状態を残さない
-            const orphan = Object.values(vending.orders).find((o) => o.channelId === d.channel_id && o.status === "waiting");
-            if (orphan) { orphan.status = "cancelled"; saveVending(); }
+            const orphan = Object.values(vending.orders).find((o) => o.channelId === d.channel_id && (o.status === "waiting"||o.status==="confirming"));
+            if (orphan) { if(orphan.everPaid) revertPendingOrder(orphan); else {orphan.status="cancelled";orphan.pendingAmount=0;} saveVending(); }
             await replyInteraction(d, { content: "消すね。" });
             await api("DELETE", "/channels/" + d.channel_id);
           }
@@ -4188,13 +4456,12 @@ process.on("SIGTERM", () => { stopped = true; process.exit(0); });
 process.on("SIGINT", () => { stopped = true; process.exit(0); });
 
 (async () => {
-  try {
-    await registerCommands();
-  } catch (e) {
-    console.error("コマンド登録に失敗:", e.message);
-    process.exit(1);
-  }
+  try { loadVending(); }
+  catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
-  loadVending();
+  try { await registerCommands(); }
+  catch (e) { console.error("コマンド登録に失敗（botは起動を続けるよ）:", e.message); }
+  expireWaitingOrders().catch(()=>{});
+  setInterval(()=>expireWaitingOrders().catch(()=>{}),10*60*1000);
   connect();
 })();
