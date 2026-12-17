@@ -116,6 +116,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "jisseki-panel",
+    description: "実績報告フォームのボタンを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "kousin",
     description: "このチケットの最初のボタンに追加注文ボタンを追加する（管理者のみ）",
     type: 1,
@@ -3571,6 +3577,32 @@ async function handleVendingPayModal(d) {
 }
 
 async function postVendingLogAll(body){ normalizeVending(); const ids=[...new Set(Object.values(vending.guilds).map(c=>c.logChannelId).filter(Boolean))]; for(const id of ids){ try{ await api("POST","/channels/"+id+"/messages",body); }catch(e){ console.error("ログ投稿失敗",id,e.message); } } }
+
+async function handleJissekiPanel(d){
+  if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
+  await api("POST","/channels/"+d.channel_id+"/messages",{embeds:[{title:"🎉 実績報告フォーム 🎉",description:"購入した商品の実績を報告してください。\nボタンを押して、商品名・個数・感想・評価を入力してください。",color:0x8F8CC3}],components:[{type:1,components:[{type:2,style:1,label:"実績を報告する",custom_id:"jisseki-open"}]}]});
+  await replyInteraction(d,{content:"実績報告パネルを投稿したよ。"});
+}
+async function handleJissekiOpen(d){
+  const field=(id,label,style,max)=>({type:1,components:[{type:4,custom_id:id,label,style,required:true,max_length:max}]});
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"jisseki-modal",title:"実績報告",components:[field("product","商品名",1,100),field("qty","個数 (1-500)",1,10),field("comment","感想",2,2000),field("rating","評価 (1-5)",1,10)]}});
+}
+async function handleJissekiModal(d){
+  const v={}; for(const row of (d.data.components||[])) for(const c of (row.components||[])) v[c.custom_id]=String(c.value||"").trim();
+  const qty=Math.floor(Number(v.qty)), rating=Math.floor(Number(v.rating));
+  if(!v.product||!v.comment||!(qty>=1&&qty<=500)||!(rating>=1&&rating<=5)){ await replyInteraction(d,{content:"個数は1〜500、評価は1〜5で入れてね。"}); return; }
+  const user=d.member&&d.member.user?d.member.user:d.user; const store=String(d.guild_id)===MAIN_GUILD_ID?"本店":"2号店";
+  const avatar=user.avatar?"https://cdn.discordapp.com/avatars/"+user.id+"/"+user.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(user.id)>>22n)%6)+".png";
+  await postVendingLogAll({embeds:[{title:"🎉 実績報告フォーム（"+store+"）🎉",color:0xF1C40F,thumbnail:{url:avatar},fields:[
+    {name:"🙋 投稿者",value:"<@"+user.id+">"},
+    {name:"🏪 店舗",value:store},
+    {name:"🛍️ 商品名",value:v.product.slice(0,1024)},
+    {name:"💎 個数",value:String(qty)},
+    {name:"💬 感想",value:v.comment.slice(0,1024)},
+    {name:"⭐ 評価",value:"⭐".repeat(rating)+" ("+rating+"/5) 😄"},
+  ],timestamp:new Date().toISOString()}]});
+  await replyInteraction(d,{content:"実績報告ありがとうございました。"});
+}
 async function updateRanking() {
   const top = Object.values(vending.orders).filter((o) => o.status === "paid" && !o.isTest && String(o.paypayLink||"").toLowerCase() !== "daiki.chibi@icloud.com" && (o.createdAt||0) > ((vending.config&&vending.config.rankingResetAt)||0) && !((vending.config&&vending.config.rankingExcludedUsers)||[]).includes(String(o.userId)))
     .sort((a,b) => (b.price||0)-(a.price||0)).filter((o,i,arr)=>arr.findIndex(x=>x.userId===o.userId)===i).slice(0,5);
@@ -3831,6 +3863,12 @@ function connect() {
         try { await handleSortTicketChannels(d); } catch (e) { console.error("sort-ticket-channelsに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "sort-channels") {
         try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "jisseki-panel") {
+        try { await handleJissekiPanel(d); } catch (e) { console.error("jisseki-panelに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "jisseki-open") {
+        try { await handleJissekiOpen(d); } catch (e) { console.error("jisseki-openに失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "jisseki-modal") {
+        try { await handleJissekiModal(d); } catch (e) { console.error("jisseki-modalに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "admin-panel") {
         try { await handleAdminPanel(d); } catch (e) { console.error("admin-panelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-sort-channels") {
