@@ -215,6 +215,8 @@ if (process.argv.includes("--self-test")) {
   if(!statusButtons.every(k=>buttons.some(b=>b.custom_id==="admin-support-status:"+k))) throw new Error("運営パネルに対応状況ボタンがない");
   if(SUPPORT_STATUS_TARGETS.length!==2||SUPPORT_STATUS_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("対応状況の投稿先が不正");
   if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")) throw new Error("対応状況の文面が不正");
+  if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
+  if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
@@ -3672,7 +3674,7 @@ async function handleVendingAddModal(d) {
   vending.products[id] = { id, name: fullName, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || VENDING_DEFAULT_DELIVERY, roleId: null };
-  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=normalizeRoleBase(f.name); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>c.name===norm||c.name===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=roles.find(r=>r.name===ch.name+"購入者専用購入者"||r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id; vending.products[id].roleIdsByGuild={[d.guild_id]:role.id};}}catch(e){}
+  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=normalizeRoleBase(f.name); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>c.name===norm||c.name===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=[ch.name+"-購入者専用購入者",ch.name+"購入者専用購入者",...buyerRoleNameCandidates(f.name)].map(name=>roles.find(r=>r.name===name)).find(Boolean); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id; vending.products[id].roleIdsByGuild={[d.guild_id]:role.id};}}catch(e){}
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
@@ -4268,22 +4270,47 @@ function normalizeRoleBase(name){
   return String(name||"").replace(/\s+v?\d+(\.\d+)+(\s+Beta\s+\d+)?(\s*\([^)]*\))?$/i,"")
     .toLowerCase().replace(/＋/g,"+").replace(/[\s\/+]+/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"");
 }
+function buyerRoleNameCandidates(productName){
+  const norm=normalizeRoleBase(productName);
+  const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm;
+  const bases=[...new Set([alias,norm])];
+  const names=[];
+  for(const b of bases) names.push(b+"-購入者専用購入者",b+"購入者専用購入者",b+"-購入者",b+"購入者");
+  return [...new Set(names)];
+}
+function roleFailureText(failures){
+  return failures.map(f=>f.name+(f.reason?"（"+f.reason+"）":"")).join("、");
+}
 async function grantPermanentRoles(o, items){
   const allRoles=await api("GET","/guilds/"+o.guildId+"/roles").catch(()=>[]);
+  let botHighestPosition=null;
+  try{
+    const meId=botUserId||(await api("GET","/users/@me")).id;
+    const botMember=await api("GET","/guilds/"+o.guildId+"/members/"+meId);
+    const positions=allRoles.filter(r=>(botMember.roles||[]).includes(r.id)).map(r=>r.position||0);
+    if(positions.length) botHighestPosition=Math.max(...positions);
+  }catch(e){ console.error("botロール位置の確認に失敗:",e.message); }
   const failures=[];
   const targets=[]; const seen=new Set();
   for(const it of items.filter(x=>(o.permanentIds||[]).includes(x.id))){ if(!seen.has(it.id)){seen.add(it.id);targets.push(it);} }
   for(const it of targets){
-    const norm=normalizeRoleBase(it.name);
-    const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm;
+    const candidates=buyerRoleNameCandidates(it.name);
     const savedId=(it.roleIdsByGuild&&it.roleIdsByGuild[o.guildId])||(vending.products[it.id]&&vending.products[it.id].roleIdsByGuild&&vending.products[it.id].roleIdsByGuild[o.guildId]);
-    let role=allRoles.find(r=>r.id===savedId)||allRoles.find(r=>r.name===alias+"購入者専用購入者"||r.name===norm+"購入者専用購入者"||r.name===norm+"購入者"||r.name===alias+"購入者");
+    let role=allRoles.find(r=>r.id===savedId)||candidates.map(name=>allRoles.find(r=>r.name===name)).find(Boolean);
     if(!role && it.roleId && allRoles.some(r=>r.id===it.roleId)) role=allRoles.find(r=>r.id===it.roleId);
-    if(!role){ failures.push({id:it.id,name:it.name}); continue; }
+    if(!role){ failures.push({id:it.id,name:it.name,reason:"ロール「"+candidates[0]+"」が見つかりません"}); continue; }
+    if(botHighestPosition!==null&&(role.position||0)>=botHighestPosition){
+      failures.push({id:it.id,name:it.name,reason:"botロールが「"+role.name+"」より下です。サーバー設定→ロールで公式botロールを一番上へ上げてください"});
+      continue;
+    }
     try{
       await api("PUT","/guilds/"+o.guildId+"/members/"+o.userId+"/roles/"+role.id);
       if(vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[o.guildId]=role.id; }
-    }catch(e){ console.error("購入者ロール付与に失敗:",e.message); failures.push({id:it.id,name:it.name}); }
+    }catch(e){
+      console.error("購入者ロール付与に失敗:",e.message);
+      const reason=/403|Missing Permissions/i.test(e.message)?"botロールが「"+role.name+"」より下か、ロール管理権限がありません。サーバー設定→ロールで公式botロールを一番上へ上げてください":e.message;
+      failures.push({id:it.id,name:it.name,reason});
+    }
   }
   o.roleFailures=failures; saveVending();
   return failures;
@@ -4295,7 +4322,7 @@ async function handleRoleRetry(d){
   if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
   await deferInteraction(d);
   const failures=await grantPermanentRoles(o,o.itemSnapshots||[]);
-  await editDeferred(d,failures.length?"まだ付けられなかった："+failures.map(f=>f.name).join("、")+"。ロール名とbotロールの位置を確認してね。":"購入者ロールを付け直したよ。");
+  await editDeferred(d,failures.length?"まだ付けられなかった："+roleFailureText(failures)+"。直したら再試行してね。":"購入者ロールを付け直したよ。");
 }
 async function handleVendingConfirm(d) {
   const orderId=String(d.data.custom_id||"").split(":")[1];
@@ -4348,11 +4375,11 @@ async function handleVendingConfirm(d) {
   saveVending();
   const failures=await grantPermanentRoles(o,items);
   if(failures.length){
-    await api("POST","/channels/"+o.channelId+"/messages",{content:"⚠️ 購入者ロールを付けられなかった："+failures.map(f=>f.name).join("、"),allowed_mentions:{parse:[]},
+    await api("POST","/channels/"+o.channelId+"/messages",{content:"⚠️ 購入者ロールを付けられなかった："+roleFailureText(failures),allowed_mentions:{parse:[]},
       components:[{type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+o.id}]}]}).catch(()=>{});
   }
   try{if(!o.isTest)await updateRanking();}catch(e){console.error("ランキング更新に失敗:",e.message);}
-  await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+failures.map(f=>f.name).join("、")+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
+  await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+roleFailureText(failures)+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
 }
 async function handleVendingCancel(d) {
   const orderId=String(d.data.custom_id||"").split(":")[1];
