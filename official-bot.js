@@ -79,7 +79,7 @@ const COMMANDS = [
     type: 1,
     default_member_permissions: "8",
     options: [
-      { name: "payment_text", description: "支払い案内（PayPay IDなど）", type: 3, required: true, max_length: 500 },
+      { name: "payment_text", description: "支払い案内（省略で本店の設定を引き継ぐ）", type: 3, required: false, max_length: 500 },
       { name: "category_id", description: "注文チケットカテゴリID（このサーバーのもの。既存鯖だけ省略可）", type: 3, required: false },
       { name: "log_channel_id", description: "売上ログ投稿先チャンネルID（省略で前回設定を保持）", type: 3, required: false },
       { name: "notify_user_id", description: "注文が入ったらメンションする運営のユーザーID（省略で前回設定を保持）", type: 3, required: false },
@@ -193,16 +193,24 @@ async function api(method, route, body) {
   return data;
 }
 
+const registeredGuildIds = new Set();
+let cachedAppId = null;
+async function registerGuildCommands(guildId) {
+  if (!cachedAppId) cachedAppId = (await api("GET", "/oauth2/applications/@me")).id;
+  await api("PUT", "/applications/" + cachedAppId + "/guilds/" + guildId + "/commands", COMMANDS);
+  registeredGuildIds.add(String(guildId));
+}
 async function registerCommands() {
   const guildArg = process.argv.find((a) => a.startsWith("--register-guild=")) || (process.env.DATA_DIR ? "--register-guild=1543966492549320707" : null);
   const wantsRegister = process.argv.includes("--register") || guildArg;
   if (!wantsRegister) return;
   const app = await api("GET", "/oauth2/applications/@me");
+  cachedAppId = app.id;
   if (guildArg && process.env.DATA_DIR && !process.argv.some((a) => a.startsWith("--register-guild="))) {
     // 2号店など、botが入っている全サーバーにコマンド登録する
     const guilds = await api("GET", "/users/@me/guilds");
     for (const g of guilds) {
-      try { await api("PUT", "/applications/" + app.id + "/guilds/" + g.id + "/commands", COMMANDS); }
+      try { await registerGuildCommands(g.id); }
       catch (e) { console.error("コマンド登録失敗 " + g.id + ": " + e.message); }
     }
     console.log("コマンド登録OK（" + guilds.length + "サーバー）");
@@ -2779,9 +2787,15 @@ async function handleVendingSetup(d) {
   for (const k of ["category_id", "log_channel_id", "ranking_channel_id", "buyer_category_id", "product_category_id"]) {
     if (opts[k] && !idOpt(opts[k])) { await replyInteraction(d, { content: k + " はID（数字）で入れてね。" }); return; }
   }
+  const paymentText = String(opts.payment_text || "").trim() || prev.paymentText ||
+    (vending.guilds[MAIN_GUILD_ID] || {}).paymentText || "";
+  if (!paymentText) {
+    await replyInteraction(d, { content: "payment_text（支払い案内）が未設定だよ。本店で設定するか、ここで入れてね。" });
+    return;
+  }
   vending.guilds[d.guild_id] = {
     categoryId,
-    paymentText: String(opts.payment_text || "").trim() || prev.paymentText || "",
+    paymentText,
     logChannelId: idOpt(opts.log_channel_id) || prev.logChannelId || (isMain ? MAIN_GUILD_DEFAULTS.logChannelId : null),
     notifyUserId: idOpt(opts.notify_user_id) || prev.notifyUserId || null,
     rankingChannelId: idOpt(opts.ranking_channel_id) || prev.rankingChannelId || (isMain ? MAIN_GUILD_DEFAULTS.rankingChannelId : null),
@@ -3766,6 +3780,13 @@ function connect() {
       reconnectDelay = 1000;
       for (const g of d.guilds || []) refreshTicketChannelParents(g.id);
       console.log("ログインOK: " + d.user.username + "（/ping で試してね）");
+    } else if (op === 0 && t === "GUILD_CREATE") {
+      // 起動後に招待された鯖（2号店など）でも再起動なしでコマンドを使えるようにする。
+      // 起動時登録済みの鯖は集合に入っているので、READY直後の既存鯖分は触らない。
+      if (d.id && !registeredGuildIds.has(String(d.id))) {
+        try { await registerGuildCommands(d.id); console.log("コマンド登録OK（新規参加 " + d.id + "）"); }
+        catch (e) { console.error("コマンド登録失敗 " + d.id + ": " + e.message); }
+      }
     } else if (op === 0 && t === "CHANNEL_CREATE") {
       ticketChannelParents.set(d.id, d.parent_id || null);
       const tcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
