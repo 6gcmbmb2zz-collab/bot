@@ -3654,7 +3654,7 @@ function connect() {
         op: 2, // Identify
         d: {
           token,
-          intents: 1 | 512, // Guilds + GuildMessages（チケット通知用、MessageContent特権は使わない）
+          intents: 1 | 512 | 32768, // Guilds + GuildMessages + MessageContent（purge-word用）
           properties: { os: "linux", browser: "official-bot-starter", device: "official-bot-starter" },
         },
       }));
