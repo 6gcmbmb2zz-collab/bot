@@ -185,6 +185,16 @@ async function registerCommands() {
   const wantsRegister = process.argv.includes("--register") || guildArg;
   if (!wantsRegister) return;
   const app = await api("GET", "/oauth2/applications/@me");
+  if (guildArg && process.env.DATA_DIR && !process.argv.some((a) => a.startsWith("--register-guild="))) {
+    // 2号店など、botが入っている全サーバーにコマンド登録する
+    const guilds = await api("GET", "/users/@me/guilds");
+    for (const g of guilds) {
+      try { await api("PUT", "/applications/" + app.id + "/guilds/" + g.id + "/commands", COMMANDS); }
+      catch (e) { console.error("コマンド登録失敗 " + g.id + ": " + e.message); }
+    }
+    console.log("コマンド登録OK（" + guilds.length + "サーバー）");
+    return;
+  }
   const route = guildArg
     ? "/applications/" + app.id + "/guilds/" + guildArg.split("=")[1] + "/commands"
     : "/applications/" + app.id + "/commands";
