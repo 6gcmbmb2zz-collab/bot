@@ -185,7 +185,19 @@ const ANNOUNCEMENT_TARGETS = [
   { guildId: "1582929983246967015", storeName: "2号店", channelId: "1582970826947567616" },
 ];
 const ANNOUNCEMENT_MAX_LENGTH = 2000;
-function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:1,label:"自販機パネル更新",custom_id:"vending-panel-update"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+// clone map の「対応状況-support-status」: 本店 1581248534336774214 → 2号店 1582970814406463488
+const SUPPORT_STATUS_TARGETS = [
+  { guildId: MAIN_GUILD_ID, storeName: "本店", channelId: "1581248534336774214" },
+  { guildId: "1582929983246967015", storeName: "2号店", channelId: "1582970814406463488" },
+];
+const SUPPORT_STATUS_MESSAGES = {
+  available: "# 🟢 対応できます\n\n> 現在、対応できます。\n> お気軽にお問い合わせください。",
+  unavailable: "# 🔴 対応できません\n\n> 現在、対応できません。\n> 対応できるようになりましたら、こちらでお知らせします。",
+  bath: "# 🛁 お風呂に入ります\n\n> お風呂に入るため、しばらく対応できません。\n> 戻りましたら、こちらでお知らせします。",
+  errand: "# 📌 用事があります\n\n> 用事があるため、しばらく対応できません。\n> 戻りましたら、こちらでお知らせします。",
+  sleep: "# 🌙 寝ます\n\n> 寝るため、しばらく対応できません。\n> 起きましたら、こちらでお知らせします。",
+};
+function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:1,label:"自販機パネル更新",custom_id:"vending-panel-update"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -198,6 +210,10 @@ if (process.argv.includes("--self-test")) {
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
+  const statusButtons=["available","unavailable","bath","errand","sleep"];
+  if(!statusButtons.every(k=>buttons.some(b=>b.custom_id==="admin-support-status:"+k))) throw new Error("運営パネルに対応状況ボタンがない");
+  if(SUPPORT_STATUS_TARGETS.length!==2||SUPPORT_STATUS_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("対応状況の投稿先が不正");
+  if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")) throw new Error("対応状況の文面が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
@@ -978,6 +994,28 @@ async function handleAdminAnnouncementModal(d) {
     const target = ANNOUNCEMENT_TARGETS[i];
     return result.status === "fulfilled"
       ? "✅ " + target.storeName + "のお知らせチャンネルへ投稿したよ。"
+      : "❌ " + target.storeName + "への投稿に失敗したよ: " + String(result.reason && result.reason.message || result.reason || "不明なエラー").slice(0, 300);
+  });
+  await editDeferred(d, lines.join("\n"));
+}
+async function handleAdminSupportStatus(d, key) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  if (!SUPPORT_STATUS_TARGETS.some((t) => t.guildId === String(d.guild_id || ""))) {
+    await replyInteraction(d, { content: "対応状況は本店か2号店の運営パネルから送ってね。" }); return;
+  }
+  const content = SUPPORT_STATUS_MESSAGES[key];
+  if (!content) { await replyInteraction(d, { content: "対応状況の種類が分からなかったよ。" }); return; }
+  await deferInteraction(d);
+  const results = await Promise.allSettled(SUPPORT_STATUS_TARGETS.map((target) =>
+    api("POST", "/channels/" + target.channelId + "/messages", {
+      content,
+      allowed_mentions: { parse: [] },
+    })
+  ));
+  const lines = results.map((result, i) => {
+    const target = SUPPORT_STATUS_TARGETS[i];
+    return result.status === "fulfilled"
+      ? "✅ " + target.storeName + "の対応状況チャンネルへ投稿したよ。"
       : "❌ " + target.storeName + "への投稿に失敗したよ: " + String(result.reason && result.reason.message || result.reason || "不明なエラー").slice(0, 300);
   });
   await editDeferred(d, lines.join("\n"));
@@ -4502,6 +4540,8 @@ function connect() {
         try { await handleAdminAnnouncement(d); } catch (e) { console.error("admin-announcementに失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "admin-announcement-modal") {
         try { await handleAdminAnnouncementModal(d); } catch (e) { console.error("admin-announcement-modalに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("admin-support-status:")) {
+        try { await handleAdminSupportStatus(d, String(d.data.custom_id).slice("admin-support-status:".length)); } catch (e) { console.error("admin-support-statusに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-post-product") {
         try { await handlePostProductMessages(d); } catch (e) { console.error("post-product-messagesに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-panel-update") { try{await handleAdminPanelUpdate(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-channel") { try{await handleStripChannel(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-strip-version") { try{await handleStripVersion(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-del-buyer-roles") { try{await handleDelBuyerRoles(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-fix-buyer") { try{await handleFixBuyer(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && d.data.custom_id === "admin-create-product") {
