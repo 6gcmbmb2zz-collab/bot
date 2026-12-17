@@ -3489,7 +3489,7 @@ async function handleVendingPayModal(d) {
     try { const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100"); const first=[...msgs].reverse().find((m)=>m.author&&m.author.bot&&String(m.content||"").includes("合計")); if(first) await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円")}); } catch(e){}
     const addLines = [...entries.map((e)=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円"), ...permanentIds.map((id)=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find((e)=>e.p.id===id).price*2.5)+"円（商品価格の250%）")];
     await api("POST", "/channels/" + existing.channelId + "/messages", { content: "追加注文を受け付けました。\n" + addLines.join("\n") + (sel.payType === "lite" ? "\n（PayPayマネーライト＋20%込み）" : "") + "\n\n**更新後の合計：" + existing.price + "円**\n運営が入金を確認でき次第、お渡しします。", components: [{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+existing.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}] });
-    if (!existing.isTest) { try { await postVendingLogAll({ embeds: [{ title: "自販機ログ（追加注文）", color: 0x8F8CC3, fields: [
+    if (!existing.isTest) { try { await postVendingLogAll({ embeds: [{ title: "自販機ログ（追加注文・"+(String(d.guild_id)===MAIN_GUILD_ID?"本店":"2号店")+"）", color: 0x8F8CC3, fields: [
       { name: "注文番号", value: String(existing.id), inline: true },
       { name: "購入者", value: "<@" + userId + ">", inline: true },
       { name: "追加商品", value: addLines.join("\n").slice(0,1024) },
@@ -3555,19 +3555,10 @@ async function handleVendingPayModal(d) {
     }
     if (chunk) await api("POST", "/channels/" + ch.id + "/messages", { content: chunk });
   }
-  if (!isTest) {
-    try {
-      await postVendingLogAll({
-        content: "🛒 新規注文" + orderId + "：" + entries.map((e) => e.p.name + "×" + e.qty).join("、") +
-          " / 合計" + total + "円 / <@" + userId + "> / <#" + ch.id + ">" +
-          (cfg.notifyUserId ? " <@" + cfg.notifyUserId + ">" : ""),
-      });
-    } catch (e) { console.error("注文ログ投稿に失敗:", e.message); }
-  }
   try {
     if (!isTest) {
     await postVendingLogAll({
-      embeds: [{ title: "自販機ログ", color: 0x8F8CC3, fields: [
+      embeds: [{ title: "自販機ログ（"+(String(d.guild_id)===MAIN_GUILD_ID?"本店":"2号店")+"）", color: 0x8F8CC3, fields: [
         { name: "注文番号", value: String(orderId), inline: true },
         { name: "購入者", value: "<@" + userId + ">", inline: true },
         { name: "商品", value: itemLines.join("\n").slice(0,1024) },
