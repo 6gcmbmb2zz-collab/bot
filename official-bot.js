@@ -3660,7 +3660,23 @@ async function handleGuideFile(d, fileName) {
       method: "POST", headers: { Authorization: "Bot " + token }, body: form,
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) throw new Error("guide upload " + res.status);
+    if (!res.ok) {
+      // 鯖制限で添付アップロードが止められている場合は、本文を分割して投稿する
+      const txtName = fileName.replace(/\.html$/, ".txt");
+      const text = fs.readFileSync(path.join(__dirname, "guides", txtName), "utf8");
+      await api("POST", "/channels/" + d.channel_id + "/messages", {
+        content: "ガイドを送ります。手順を確認してください。\n分からないことがあったらなんでも聞いてください。",
+      });
+      let rest = text;
+      while (rest.length) {
+        let cut = Math.min(rest.length, 1900);
+        if (cut < rest.length) { const nl = rest.lastIndexOf("\n", cut); if (nl > 500) cut = nl; }
+        await api("POST", "/channels/" + d.channel_id + "/messages", { content: rest.slice(0, cut) });
+        rest = rest.slice(cut).replace(/^\n/, "");
+      }
+      await editDeferred(d, fileName + "を本文で投稿したよ（添付が制限中のため）。");
+      return;
+    }
     await editDeferred(d, fileName + "を投稿したよ。");
   } catch (e) {
     console.error("ガイド投稿に失敗:", e.message);

@@ -1,0 +1,254 @@
+SideStoreとLiveContainerの入れ方・設定（2つ目）
+初心者向け・丁寧な説明
+
+2026年12月15日確認時点の最新版は、SideInstaller v2.5.0です。
+最新版では、WireGuardのLoopbackを使います。この説明は、そのやり方で書いています。
+
+
+第1章　はじめに
+
+この説明は、1つ目の説明でSideInstallerを入れたあと、SideStoreとLiveContainerを入れて、実際に使える状態にするまでの設定です。
+
+この設定をしないと、アプリが開けなかったり、7日で期限が切れて使えなくなったりします。
+順番どおりに、1つずつ進めてください。
+
+
+第2章　始める前の準備
+
+次の2つを、最初に用意してください。
+
+・Wi-Fiにつながった状態
+・WireGuardの「Loopback」がONの状態
+
+注意点
+・モバイル通信だけではできません。
+・機内モードではWireGuardが止まってしまうため、機内モードはOFFにしてください。
+・他のVPNアプリがONになっている場合は、OFFにしてください。
+・更新（Refresh）の時も、毎回Wi-FiとLoopback ONが必要です。
+
+
+第3章　大切な注意（必ず読んでください）
+
+・入れるのは、必ず「SideStore + LiveContainer」の統合版です。
+・LiveContainer単体版や、SideStore単体版だけでは進めないでください。
+・使うApple IDは、1つ目の説明で使ったものと同じものにしてください。
+・Apple Accountのパスワードや確認コードは、誰にも送らないでください。
+
+
+第4章　SideStore + LiveContainerを入れる
+
+1. Wi-Fiにつないでください。
+2. WireGuardを開いて、「Loopback」をONにしてください。
+3. SideInstallerを開いてください。
+4. Apple Accountでログインしてください。
+5. 「Install SideStore + LiveContainer」を選んでください。
+
+注意点
+・「SideStore」だけのものではなく、必ずLiveContainerと統合された版を選んでください。
+・どれを選べばよいか分からない時は、選ぶ前に画面のスクリーンショットを送ってください。
+
+6. インストールが終わるまで、そのまま待ってください。
+
+注意点
+・途中で別のアプリを開いたり、画面を閉じたりしないでください。
+・Loopbackは、SideInstallerが開いている間だけつながります。
+
+
+第5章　アプリを信頼する
+
+7. 設定 → 一般 → VPNとデバイス管理を開いてください。
+8. 自分のApple Accountを押して、「信頼」を押してください。
+
+注意点
+・これをしないと、アプリを開くことができません。
+
+9. 設定 → プライバシーとセキュリティ → デベロッパモードがONになっているか確認してください。
+
+注意点
+・すでにONなら、この手順は飛ばして大丈夫です。
+
+
+第6章　LiveContainerの中のSideStoreにサインインする
+
+10. LiveContainerを開いてください。
+11. 左上のSideStoreボタンを押してください。
+12. SideStoreの設定で、Apple IDにサインインしてください。
+
+注意点
+・すでにサインインしている場合でも、一度サインアウトして、入り直してください。
+・使うApple IDは、SideInstallerで使ったものと同じものにしてください。
+・サインインは1回だけ押して、そのまま待ってください。何度も押すと制限がかかりやすくなります。
+
+
+第7章　7日更新（Refresh）を一度やっておく
+
+無料のApple Accountで入れたアプリは、7日で期限が切れます。
+期限が切れる前に更新すれば、また7日使えるようになります。
+ここで一度、更新のやり方を確認しておきます。
+
+押す前に、次の順番で確認してください。ここを飛ばすと、更新できずにエラーが出ます。
+
+・Wi-Fiにつながっていること（機内モードはOFF、他のVPNアプリもOFF）
+・LiveContainer → 左上のSideStoreボタン →「Settings」の一番下の方にある「Enable EMP for wireguard」がONになっていること
+・SideInstallerをタスクキル（上にスワイプして終了）していること
+・WireGuardの「Loopback」がONになっていること
+
+注意点
+・このバージョンには「Connection Config」はありません。探さなくて大丈夫です。
+・「Enable EMP for wireguard」がOFFだと、更新できずにエラーが出ます。更新のたびにONのままにしておいてください。
+・WireGuardに応答できるアプリは1つだけです。SideInstallerが開いているとつながらないことがあるため、閉じてください。
+・「Connection Config」があるバージョンでは、「Use Local VPN」がONで「Reachable」が「Yes」になっていることも確認してください。
+
+13. SideStoreの「My Apps」を開いてください。
+14. LiveContainerの横にある「7 DAYS」を押してください。
+15. 同じApple IDでサインインして、更新が終わるまで待ってください。
+
+注意点
+・期限が切れる前に、この「7 DAYS」を押して更新してください。切れてからでは、アプリが開けなくなります。
+・更新の時は、Wi-FiとWireGuardのLoopback ONが必要です。
+
+
+第8章　証明書をLiveContainerに取り込む
+
+この設定をすると、LiveContainer側でもアプリを署名できるようになります。
+必ず最後までやってください。
+
+16. ホーム画面に単体のSideStoreが別にある場合は、ここで先に消してください。
+
+注意点
+・消すのは単体のSideStoreだけです。
+・LiveContainerの中にあるSideStore（統合版）は、絶対に消さないでください。
+
+17. LiveContainerを一度完全に閉じて、開き直してください。
+18. LiveContainerの設定を開いて、「Import Certificate From SideStore」を押してください。
+19. SideStoreが開いて確認が出たら、「Export」を押してください。
+
+注意点
+・確認が出ない時は、SideStoreを開いたままLiveContainerに戻って、もう一度「Import Certificate From SideStore」を押してください。
+
+
+第9章　JIT-Less Modeの確認
+
+20. 「JIT-Less Mode Diagnose」を開いて、「Test JIT-Less Mode」を押してください。
+
+注意点
+・「JIT-Less Mode Test Passed」と出たら完了です。お疲れさまでした。
+・通らない時は、同じApple IDでサインインしているか確認して、第7章の7日更新と、第8章の証明書の取り込みをもう一度やってください。
+
+
+第10章　アプリの入れ方
+
+入れ方は2つあります。基本的には、1つ目の方法で入れてください。
+
+方法1　LiveContainerに入れる（おすすめ）
+LiveContainerを開く → ＋ → IPAファイルを選ぶ
+
+・こちらは3アプリ制限の枠を使いません。たくさん入れることができます。
+・迷ったら、基本的にはこちらで入れてください。
+
+方法2　SideStoreに直接入れる
+SideStore → My Apps → 左上の＋ → IPAファイルを選ぶ
+
+・無料アカウントでは、同時に3アプリまでしか入れられません。
+・LiveContainer自体も、その3つのうち1つを使います。
+
+
+第11章　注意点まとめ
+
+・無料アカウントは7日で期限が切れます。7日以内に、My Appsで「7 DAYS」を押して更新してください。
+・期限が切れると、アプリが開けなくなります。切れる前に更新するのが安全です。
+・更新の時は、Wi-FiとWireGuardのLoopback ONが必要です。
+・LiveContainerは、必ずSideStoreと統合された版を使ってください。単体版は使わないでください。
+・同じApple IDを複数のiPhoneで使うと、証明書の取り合いになって不安定になります。iPhoneごとに分けるのがおすすめです。
+・Apple ID、パスワード、確認コードは、誰にも送らないでください。
+
+
+第12章　できない時の対処方法
+
+困った時は、症状に合う項目を上から順に試してください。
+
+Q1. アプリが開けない
+設定 → 一般 → VPNとデバイス管理で、自分のApple Accountを「信頼」したか確認してください。
+デベロッパモードがONになっているかも確認してください。
+7日の期限が切れている場合も開けなくなります。その場合は、第7章の更新をやってください。
+
+Q2. 7日更新（Refresh）ができない
+「Operation Failed」「You do not appear to be connected to VPN」と出る場合は、VPNにつながっていないため更新できなかった、という意味です。大丈夫な状態ではありません。
+エラー文に出てくる「LocalDevVPN」は古い名前です。今はWireGuardの「Loopback」で確認してください。
+
+次の順番で確認してください。
+
+1. Wi-Fiにつながっているか確認してください。機内モードはOFF、他のVPNアプリもOFFにしてください。
+2. LiveContainer → 左上のSideStoreボタン →「Settings」を開いてください。
+3. 一番下の方にある「Enable EMP for wireguard」をONにしてください。
+4. SideInstallerをタスクキル（上にスワイプして終了）してください。
+5. WireGuardの「Loopback」をONにしてください。
+6. 「My Apps」で「7 DAYS」をもう一度押してください。
+
+注意点
+・このバージョンには「Connection Config」はありません。探さなくて大丈夫です。
+・「Enable EMP for wireguard」がOFFだと、更新できません。更新のたびにONのままにしておいてください。
+・WireGuardに応答できるアプリは1つだけです。SideInstallerが開いているとつながらないことがあります。
+・何度も失敗する時は、iPhoneを再起動して、Wi-Fi → 「Enable EMP for wireguard」ON → SideInstallerを閉じる → Loopback ON、の順でもう一度試してください。
+・短時間に何度も試すと制限がかかることがあります。何度も失敗する時は、少し時間を置いてから試してください。
+・それでも直らない時は、WireGuardで「Loopback」がONになっている画面と、SideStoreの「Settings」の一番下の画面のスクリーンショットを送ってください。
+
+Q3. サインインできない（503、-80045、-80046など）
+これはApple側の判定で起きることが多いエラーです。
+始める前に、Wi-Fiにつないで、WireGuardのLoopbackをONにしてください。
+そのうえで、次の順番でやってください。
+
+1. SideStoreの「Settings」→「User Customizations」を開いてください。
+2. 「On-Device Anisette」をOFFにしてください。
+3. SideStoreを完全に閉じて、開き直してください。
+4. 「Settings」→「Anisette Servers」で「SideStore (New)」を選んでください。
+5. 一番下の「Enable Auto Rotation」をOFFにしてください。
+6. 「User Customizations」→「Anisette Client Configuration」を開いてください。
+7. 一番下の「Remote Server Sync」で「Fetch」を押してください。
+
+注意点
+・「Fetch」は薄くて見えにくいボタンです。一番下までスクロールして確認してください。
+
+8. 「Remote Server Sync」の中にある「Save as Overrides」を押してください。
+
+注意点
+・保存しないと、直した内容が元に戻ります。
+
+9. 「User Customizations」で「Reset adi.pb」を押してください。
+
+注意点
+・「Keep header customizations」のチェックは外さないでください。外すと、Fetchで直した内容が消えて、また503が出るようになります。
+
+10. SideStoreを完全に閉じて、開き直して、サインインしてください。
+
+注意点
+・サインインは1回だけ押して、そのまま待ってください。何度も押すと制限がかかりやすくなります。
+
+これでもできない時は、「Anisette Servers」で「jkcoxson（mac-ani.jkcoxson.com）」を選んで、手順6〜10をもう一度やってください。
+短時間に何度も試すと制限がかかるので、その時は1時間待ってから試してください。
+
+Q4. 証明書の取り込みができない
+SideStoreにサインインし直してから、もう一度試してください。
+単体のSideStoreが残っている場合は、先に単体版を消して、LiveContainerを開き直してから試してください。
+「証明書がすでにあります」と出る場合は、「Use SideStore's certificate」を選んでください。証明書を消さずに共有できます。
+
+Q5. JIT-Less Modeのテストが通らない
+同じApple IDでサインインしているか確認してください。
+第7章の7日更新と、第8章の証明書の取り込みをもう一度やってから、テストし直してください。
+
+Q6. それでも直らない
+ペアリング、ログイン、証明書の取り込みをやり直す必要がある場合があります。
+その場合は、1つ目の説明から順番にやり直してください。
+iPhoneを再起動してから、Wi-FiとLoopbackをONにして試すと直ることもあります。
+
+
+第13章　それでも直らない時
+
+次の3つを送ってください。
+
+・エラー画面のスクリーンショット
+・iOSのバージョン（設定 → 一般 → 情報で確認できます）
+・どの手順で止まったか（例：手順14の更新で止まった）
+
+注意点
+・Apple ID、パスワード、確認コードが写った画面は、絶対に送らないでください。

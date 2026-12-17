@@ -1,0 +1,124 @@
+VPN（Loopback）の設定方法（4つ目）
+初心者向け・丁寧な説明
+
+2026年12月15日確認時点の最新版では、LocalDevVPNの代わりにWireGuardのLoopbackを使います。
+LocalDevVPNはApp Storeから消えたため、これから設定する方は、こちらのやり方で進めてください。
+
+
+第1章　はじめに
+
+更新（Refresh）ができない時は、VPNの設定がまだできていない可能性があります。
+次の順番で、1つずつ設定してください。
+
+Loopbackとは、iPhoneが自分自身に接続するための仕組みです。
+これがつながっていないと、SideStoreの更新ができません。
+
+注意点
+・モバイル通信だけではできません。必ずWi-Fiにつないでください。
+・機内モードではWireGuardが止まってしまうため、機内モードはOFFにしてください。
+・他のVPNアプリがONになっている場合は、OFFにしてください。iOSではVPNを1つしか同時に使えません。
+
+
+第2章　WireGuardの準備
+
+1. App Storeで「WireGuard」を入れてください（無料です）。
+2. Safariで次のページを開いてください。
+
+https://sideinstaller.net/loopback.html
+
+3. 「Download Loopback.conf」を押して、ダウンロードしてください。
+4. WireGuardを開いて、右上の「＋」を押してください。
+5. 「ファイル、アーカイブから作成」を押して、ダウンロードした「Loopback.conf」を選んでください。
+
+注意点
+・「Loopback.conf.txt」になっている場合は、名前から「.txt」を消して「Loopback.conf」にしてください。
+
+6. VPN構成の追加を聞かれたら「許可」してください。パスコードやFace IDを求められたら入力してください。
+
+
+第3章　iPhoneの設定
+
+7. iPhoneの「設定」→「一般」→「VPNとデバイス管理」→「VPN」を開いてください。
+8. 「Loopback」の右側の「i」を押して、「オンデマンド接続」がONの場合はOFFにしてください。
+9. 「設定」→「Wi-Fi」でWi-Fiにつながっているか確認してください。画面右上にWi-Fiのマークが出ているかも確認してください。
+
+注意点
+・機内モードはOFFにしてください。
+・他のVPNアプリがONの場合は、OFFにしてください。
+
+10. アプリが開けない場合は、「設定」→「プライバシーとセキュリティ」→「デベロッパモード」がONか確認してください。OFFの場合はONにして、再起動後にパスコードを入力してください。
+
+
+第4章　SideStoreの設定
+
+11. LiveContainerを開いて、左上のSideStoreボタンを押してください。
+12. 下の歯車マーク「Settings」を開いて、一番下の方までスクロールしてください。
+13. 「Enable EMP for wireguard」がONか確認してください。OFFの場合はONにしてください。
+
+注意点
+・このバージョンには「Connection Config」はありません。探さなくて大丈夫です。
+・「Enable EMP for wireguard」がOFFだと、更新できません。更新のたびにONのままにしておいてください。
+・「Connection Config」があるバージョンでは、「Use Local VPN」をONにしてください。「Device IP」と「RemotePair Port」は空欄のままで大丈夫です。
+
+
+第5章　接続確認と更新
+
+14. SideInstallerをタスクキル（上にスワイプして終了）してください。
+15. Wi-Fiにつないだまま、WireGuardを開いて「Loopback」をONにしてください。
+
+注意点
+・WireGuardに応答できるアプリは1つだけです。SideInstallerが開いているとつながらないことがあるため、閉じてください。
+
+16. LiveContainer → 左上のSideStoreボタン →「My Apps」を開いてください。
+17. 「7 DAYS」を押してください。
+18. 更新が終わるまで、Wi-FiとLoopbackはONのままにしてください。
+
+これで更新ができれば、設定は完了です。お疲れさまでした。
+
+
+第6章　それでも更新できない場合
+
+19. iPhoneを再起動してください。
+20. 再起動後、Wi-Fiにつないでください。
+21. 「Enable EMP for wireguard」がONになっているか確認し、SideInstallerをタスクキルしてください。
+22. WireGuardの「Loopback」をONにして、「My Apps」で「7 DAYS」を押してください。
+23. まだできない場合は、WireGuardで「Loopback」がONになっている画面と、SideStoreの「Settings」の一番下の画面のスクリーンショットを送ってください。
+
+
+第7章　できない時の対処方法
+
+困った時は、症状に合う項目を上から順に試してください。
+
+Q1. Loopback.confを読み込めない
+ファイル名が「Loopback.conf.txt」になっていないか確認してください。
+なっていたら、最後の「.txt」を消して「Loopback.conf」にしてから、もう一度読み込んでください。
+
+Q2. LoopbackをONにしてもつながらない
+WireGuardに応答できるアプリは1つだけです。
+SideStoreやsibootが動いている場合は、それらをタスクキル（アプリを上にスワイプして終了）してから、もう一度試してください。
+他のVPNアプリがONになっていたら、OFFにしてください。
+Wi-Fiにつながっているか、機内モードがOFFかも確認してください。
+
+Q3. 「Connection Config」が見つからない
+このバージョンには「Connection Config」はありません。探さなくて大丈夫です。
+代わりに、「Settings」の一番下の方にある「Enable EMP for wireguard」をONにしてください。
+
+Q4. 更新（7 DAYS）ができない
+Wi-Fi、LoopbackのON、機内モードOFF、他のVPNアプリOFFを確認してください。
+「Enable EMP for wireguard」がONで、SideInstallerが閉じているかも確認してください。
+SideStoreを完全に閉じて開き直してから、もう一度「7 DAYS」を押してください。
+何度も失敗する時は、少し時間を置いてから試してください。短時間に何度も試すと制限がかかることがあります。
+
+Q5. アプリが開けない
+設定 → 一般 → VPNとデバイス管理で、自分のApple Accountを「信頼」したか確認してください。
+デベロッパモードがONになっているかも確認してください。
+7日の期限が切れている場合も開けなくなります。その場合は、第5章の更新をやってください。
+
+
+第8章　それでも直らない時
+
+途中で分からなくなった場合は、その画面のスクリーンショットを送ってください。
+あわせて、iOSのバージョン（設定 → 一般 → 情報）と、どの番号の手順で止まったかも送ってください。
+
+注意点
+・Apple ID、パスワード、確認コードが写った画面は、絶対に送らないでください。
