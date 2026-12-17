@@ -197,7 +197,7 @@ const SUPPORT_STATUS_MESSAGES = {
   errand: "# 📌 用事があります\n\n> 用事があるため、しばらく対応できません。\n> 戻りましたら、こちらでお知らせします。",
   sleep: "# 🌙 寝ます\n\n> 寝るため、しばらく対応できません。\n> 起きましたら、こちらでお知らせします。",
 };
-function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:1,label:"自販機パネル更新",custom_id:"vending-panel-update"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -207,6 +207,7 @@ function validateAnnouncementText(raw){
 
 if (process.argv.includes("--self-test")) {
   const buttons=adminPanelComponents().flatMap(row=>row.components);
+  if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
