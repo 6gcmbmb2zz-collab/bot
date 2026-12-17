@@ -3779,7 +3779,7 @@ async function handleJissekiModal(d){
   if(last.hash===hash && now-(last.at||0)<24*60*60*1000){await replyInteraction(d,{content:"同じ内容の実績はもう投稿済みだよ。"});return;}
   const store=storeNameFor(d.guild_id);
   const avatar=user.avatar?"https://cdn.discordapp.com/avatars/"+user.id+"/"+user.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(user.id)>>22n)%6)+".png";
-  await postVendingLogAll({embeds:[{title:"🎉 実績報告フォーム（"+store+"）🎉",color:0xF1C40F,thumbnail:{url:avatar},fields:[
+  await postVendingLogAll({embeds:[{title:"🎉 実績報告フォーム（"+store+"）",color:0xF1C40F,thumbnail:{url:avatar},fields:[
     {name:"🙋 投稿者",value:"<@"+user.id+">"},
     {name:"🏪 店舗",value:store},
     {name:"🛍️ 商品名",value:v.product.slice(0,1024)},
