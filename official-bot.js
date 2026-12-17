@@ -247,6 +247,7 @@ if (process.argv.includes("--self-test")) {
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
   if(!isProtectedChannel({id:YAY_CONTROL_CHANNEL_ID},MAIN_GUILD_ID)) throw new Error("保護チャンネル判定が不正");
+  if(!yayProgressText("login").includes("ログインしています")||!yayProgressText("start").includes("起動しています")||!yayProgressText("stop").includes("停止しています")||!yayProgressText("status").includes("状態を確認しています")) throw new Error("Yay処理中表示が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
@@ -415,6 +416,19 @@ function yayPanelData() {
   };
 }
 
+function yayProgressText(action) {
+  const labels = {
+    login: "⏳ ログインしています…",
+    start: "⏳ 起動しています…",
+    stop: "⏳ 停止しています…",
+    status: "⏳ 状態を確認しています…",
+  };
+  return (labels[action] || "⏳ 処理しています…") + "\n結果が出たら、このメッセージを更新します。";
+}
+async function editYayProgress(d, text) {
+  try { await editDeferred(d, text); }
+  catch (e) { console.error("yay結果表示の更新に失敗:", e.message); }
+}
 let yayDispatchRunning=false;
 async function dispatchYayControl(d, action, roomUrl) {
   if(yayDispatchRunning){ await replyInteraction(d,{content:"Yay制御の処理中だよ。終わってから押してね。"}); return; }
@@ -422,7 +436,8 @@ async function dispatchYayControl(d, action, roomUrl) {
   try{ await dispatchYayControlInner(d,action,roomUrl); } finally { yayDispatchRunning=false; }
 }
 async function dispatchYayControlInner(d, action, roomUrl) {
-  await deferInteraction(d);
+  // defer（thinking）ではなく即時返信し、結果は同じメッセージを編集して出す。
+  await replyInteraction(d, { content: yayProgressText(action) });
   const requestId = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   let control;
   try {
@@ -431,7 +446,7 @@ async function dispatchYayControlInner(d, action, roomUrl) {
       allowed_mentions: { parse: [] },
     });
   } catch (e) {
-    await editDeferred(d, "Yay制御メッセージの送信に失敗したよ: " + e.message);
+    await editYayProgress(d, "Yay制御メッセージの送信に失敗したよ: " + e.message);
     return;
   }
 
@@ -452,11 +467,11 @@ async function dispatchYayControlInner(d, action, roomUrl) {
     const result = (messages || []).find((m) => m.author && m.author.bot && (!botUserId || String(m.author.id)===String(botUserId)) && String(m.content || "").startsWith(prefix));
     if (result) {
       const text = String(result.content).slice(prefix.length).trim() || "結果が空だったよ。";
-      await editDeferred(d, text.slice(0, 1900));
+      await editYayProgress(d, text.slice(0, 1900));
       return;
     }
   }
-  await editDeferred(d, "Yay制御メッセージは送ったよ。iPhone側agentから" + Math.round(waitMs / 1000) + "秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
+  await editYayProgress(d, "Yay制御メッセージは送ったよ。iPhone側agentから" + Math.round(waitMs / 1000) + "秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
 }
 
 async function installYayPanel(d) {
