@@ -119,6 +119,16 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "purge-word",
+    description: "サーバー内の指定ワードを含むメッセージを全部消す（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [
+      { name: "word", description: "消すワード（例: 詐欺）", type: 3, required: true, max_length: 100 },
+      { name: "dry_run", description: "trueなら消さずに件数だけ表示", type: 5, required: false },
+    ],
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -2553,6 +2563,66 @@ function vendingOpts(d) {
 function isAdmin(d) {
   try { return (BigInt(d.member.permissions || "0") & 8n) === 8n; } catch (e) { return false; }
 }
+async function handlePurgeWord(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const opts = vendingOpts(d);
+  const word = String(opts.word || "").trim();
+  if (!word) { await replyInteraction(d, { content: "ワードを入れてね。" }); return; }
+  const dryRun = opts.dry_run === true;
+  await deferInteraction(d);
+  const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
+  let targets = channels.filter((c) => [0, 5, 15].includes(c.type));
+  try {
+    const active = await api("GET", "/guilds/" + d.guild_id + "/threads/active");
+    targets = targets.concat(active.threads || []);
+  } catch (e) {}
+  let scanned = 0, found = 0, deleted = 0, failed = 0;
+  const perChannel = [];
+  for (const ch of targets) {
+    let before = null, hits = [];
+    while (true) {
+      let msgs;
+      try {
+        msgs = await api("GET", "/channels/" + ch.id + "/messages?limit=100" + (before ? "&before=" + before : ""));
+      } catch (e) { failed++; break; }
+      if (!msgs.length) break;
+      scanned += msgs.length;
+      for (const m of msgs) {
+        const text = (m.content || "") + " " + JSON.stringify(m.embeds || []);
+        if (text.includes(word)) hits.push(m);
+      }
+      before = msgs[msgs.length - 1].id;
+      if (msgs.length < 100) break;
+      await sleep(300);
+    }
+    if (!hits.length) continue;
+    found += hits.length;
+    perChannel.push("#" + ch.name + ": " + hits.length + "件");
+    if (dryRun) continue;
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const recent = hits.filter((m) => new Date(m.timestamp).getTime() > cutoff);
+    const old = hits.filter((m) => new Date(m.timestamp).getTime() <= cutoff);
+    for (let i = 0; i < recent.length; i += 100) {
+      const batch = recent.slice(i, i + 100);
+      try {
+        if (batch.length === 1) await api("DELETE", "/channels/" + ch.id + "/messages/" + batch[0].id);
+        else await api("POST", "/channels/" + ch.id + "/messages/bulk-delete", { messages: batch.map((m) => m.id) });
+        deleted += batch.length;
+      } catch (e) { failed += batch.length; }
+      await sleep(500);
+    }
+    for (const m of old) {
+      try { await api("DELETE", "/channels/" + ch.id + "/messages/" + m.id); deleted++; }
+      catch (e) { failed++; }
+      await sleep(350);
+    }
+    try { await editDeferred(d, "「" + word + "」削除中… " + deleted + "件消したよ。"); } catch (e) {}
+  }
+  const detail = perChannel.slice(0, 20).join("\n") + (perChannel.length > 20 ? "\n…ほか" + (perChannel.length - 20) + "チャンネル" : "");
+  await editDeferred(d, dryRun
+    ? "「" + word + "」を含むメッセージは" + found + "件あったよ（" + scanned + "件確認、まだ消してない）。\n" + detail
+    : "「" + word + "」を含むメッセージを" + deleted + "件消したよ（" + found + "件中、失敗" + failed + "件、" + scanned + "件確認）。\n" + detail);
+}
 async function vendingAdminOnly(d) {
   if (isAdmin(d)) return true;
   await replyInteraction(d, { content: "自販機の設定は運営だけができるよ。" });
@@ -3849,6 +3919,8 @@ function connect() {
         try { await withVendingLock(() => handleVendingCancel(d)); } catch (e) { console.error("注文キャンセルに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "kousin") {
         try { await handleKousin(d); } catch (e) { console.error("kousinに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "purge-word") {
+        try { await handlePurgeWord(d); } catch (e) { console.error("purge-wordに失敗:", e.message); try { await editDeferred(d, "削除に失敗: " + e.message); } catch (e2) {} }
       } else if (d.type === 2 && d.data && d.data.name === "ticket-delete") {
         try {
           if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
