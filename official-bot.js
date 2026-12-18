@@ -3816,7 +3816,7 @@ async function handleVendingAddModal(d) {
   const fullName = f.version ? f.name + " " + f.version : f.name;
   let id = fullName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   if (!id || (vending.products[id] && vending.products[id].name !== fullName))
-    id = "item-" + Buffer.from(fullName).toString("hex").slice(0, 24);
+    id = "item-" + require("crypto").createHash("sha256").update(fullName).digest("hex").slice(0, 24);
   if (vending.products[id]) {
     await replyInteraction(d, { content: "「" + fullName + "」はもうあるよ。上書きしないように止めたから、価格変更はパネルの「価格変更」、消す時は「商品削除」を使ってね。" }); return;
   }
