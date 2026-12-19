@@ -25,6 +25,17 @@ function normalizeYayRoomUrl(raw) {
   return u.href;
 }
 
+// 停止で止める対象。agent自身（yay-agent.js）は含めない。
+const YAY_STOP_PATTERNS = ["yay-login.js", "yay-join.js", "/home/iphone/yay-profile"];
+
+// 停止の待ち方: まずSIGTERMで10秒待ち、残っていればSIGKILLでさらに10秒待つ。
+// iPhone側はChromiumの終了が遅く、1秒で判定すると「止めきれなかった」になるため。
+function stopPhase(elapsedMs) {
+  if (elapsedMs < 10000) return "term";
+  if (elapsedMs < 20000) return "kill";
+  return "giveup";
+}
+
 function parseControlMessage(message) {
   if (!message || !message.author || message.author.id !== OFFICIAL_BOT_ID || message.author.bot !== true) return null;
   const m = /^YAY_CONTROL_V1 ([A-Za-z0-9_-]{8,64}) (login|start|stop|status) (\S+)$/.exec(String(message.content || ""));
@@ -55,6 +66,10 @@ if (process.argv.includes("--self-test")) {
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 login https://yay.space/room/test" }) === null, "login URL rejected"],
     [parseControlMessage({ author: { id: "123", bot: true }, content: "YAY_CONTROL_V1 abcdef12 login -" }) === null, "wrong author login rejected"],
     [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 start https://yay.space/room/test extra" }) === null, "extra token rejected"],
+    [YAY_STOP_PATTERNS.length === 3 && YAY_STOP_PATTERNS.every((p) => !"yay-agent.js".includes(p)), "stop patterns exclude agent"],
+    [stopPhase(0) === "term" && stopPhase(9999) === "term", "stop waits after SIGTERM"],
+    [stopPhase(10000) === "kill" && stopPhase(19999) === "kill", "stop escalates to SIGKILL"],
+    [stopPhase(20000) === "giveup", "stop gives up after 20s"],
   ];
   const failed = cases.filter(([ok]) => !ok).map(([, name]) => name);
   if (failed.length) {
@@ -282,14 +297,32 @@ async function execute(control) {
   if (control.action === "start") return executeStart(control);
 
   if (control.action === "stop") {
-    await run("pkill", ["-f", "yay-login.js"], 10000);
-    await run("pkill", ["-f", "yay-join.js"], 10000);
-    await run("pkill", ["-f", "/home/iphone/yay-profile"], 10000);
-    await sleep(1000);
-    const pids = await yayPids();
-    const login = await loginPids();
+    // Chromiumが残ると次のログインが「先に停止を押して」で止まるため、
+    // bot本体・ログイン・Chromium（プロファイル）の全部が消えるまで確認する。
+    const remaining = async () => {
+      const lists = await Promise.all(YAY_STOP_PATTERNS.map((pattern) => processPids(pattern)));
+      return lists.flat();
+    };
+    const killAll = async (signal) => {
+      for (const pattern of YAY_STOP_PATTERNS) {
+        await run("pkill", [signal, "-f", pattern], 10000);
+      }
+    };
+    const startedAt = Date.now();
+    await killAll("-TERM");
+    let escalated = false;
+    while (stopPhase(Date.now() - startedAt) !== "giveup") {
+      if (!(await remaining()).length) break;
+      if (!escalated && stopPhase(Date.now() - startedAt) === "kill") {
+        escalated = true;
+        await killAll("-KILL");
+        continue;
+      }
+      await sleep(1000);
+    }
+    const left = await remaining();
     lastStartResult = null;
-    return pids.length || login.length
+    return left.length
       ? "Yay botを止めきれなかったよ。iPhone側で確認してね。"
       : "Yay botを停止したよ。";
   }
