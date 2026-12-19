@@ -27,7 +27,7 @@ iPhone（Swipterm）で動かすbot置き場。端末側は `~/bot` に置く前
 `tracker` / `yay` / `yayagent` / `call` / `call2` で起動、止める時は後ろに `stop`。
 Yayのパスワードを変えた時は `yaypass` を実行する。入力は画面に出ず、確認入力後に `~/yay-login.txt` の1行目メールを残して2行目だけを差し替え、権限を600にする。
 新しいYayルームは `yay` の後ろにルームURL、新しい通話相手は `call` / `call2` の後ろにユーザーIDを付ける。
-Discordから制御する時は、先にiPhoneで `yayagent` を起動しておき、本店で管理者が `/yay` を使うとボタン付きパネルを設置できる。パネルでは「1 ログイン」でYayへログインし、完了後に「2 起動」からルームへ入る（起動はURL入力モーダル付き、空なら前回のルーム）。直接実行する `/yay action:login`・`/yay action:start`・`/yay action:stop`・`/yay action:status` も使える。
+Discordから制御する時は、先にiPhoneで `yayagent` を起動しておき、本店で管理者が `/yay` を使うとボタン付きパネルを設置できる。パネルでは「1 ログイン」でYayへログインし、完了後に「2 起動」からルームへ入る（起動はURL入力モーダル付き、空なら前回のルーム）。直接実行する `/yay action:login`・`/yay action:start`・`/yay action:stop`・`/yay action:status` も使える。LoLトラッカーも同じ制御チャンネル経由で `tracker-start`・`tracker-stop`・`tracker-status` を受け付ける（Museから起動・停止できる）。
 
 ## 公式botの再起動
 

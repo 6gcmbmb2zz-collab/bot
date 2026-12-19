@@ -38,7 +38,7 @@ function stopPhase(elapsedMs) {
 
 function parseControlMessage(message) {
   if (!message || !message.author || message.author.id !== OFFICIAL_BOT_ID || message.author.bot !== true) return null;
-  const m = /^YAY_CONTROL_V1 ([A-Za-z0-9_-]{8,64}) (login|start|stop|status) (\S+)$/.exec(String(message.content || ""));
+  const m = /^YAY_CONTROL_V1 ([A-Za-z0-9_-]{8,64}) (login|start|stop|status|tracker-start|tracker-stop|tracker-status) (\S+)$/.exec(String(message.content || ""));
   if (!m) return null;
   const requestId = m[1];
   const action = m[2];
@@ -70,6 +70,10 @@ if (process.argv.includes("--self-test")) {
     [stopPhase(0) === "term" && stopPhase(9999) === "term", "stop waits after SIGTERM"],
     [stopPhase(10000) === "kill" && stopPhase(19999) === "kill", "stop escalates to SIGKILL"],
     [stopPhase(20000) === "giveup", "stop gives up after 20s"],
+    [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 tracker-start -" }) !== null, "valid tracker start"],
+    [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 tracker-stop -" }) !== null, "valid tracker stop"],
+    [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 tracker-status -" }) !== null, "valid tracker status"],
+    [parseControlMessage({ author: bot, content: "YAY_CONTROL_V1 abcdef12 tracker-start https://example.com/" }) === null, "tracker arg rejected"],
   ];
   const failed = cases.filter(([ok]) => !ok).map(([, name]) => name);
   if (failed.length) {
@@ -211,6 +215,10 @@ async function loginPids() {
   return processPids("yay-login.js");
 }
 
+async function trackerPids() {
+  return processPids("lol-presence.js");
+}
+
 function recentResult(record, maxAgeMs) {
   return record && Date.now() - record.completedAt < maxAgeMs ? record : null;
 }
@@ -293,6 +301,29 @@ async function executeStart(control) {
 }
 
 async function execute(control) {
+  if (control.action === "tracker-status") {
+    const pids = await trackerPids();
+    return pids.length ? "LoLトラッカーは起動中だよ（PID " + pids.join(", ") + "）。" : "LoLトラッカーは停止中だよ。";
+  }
+  if (control.action === "tracker-start") {
+    if ((await trackerPids()).length) return "LoLトラッカーはすでに起動中だよ。";
+    const result = await run("bash", [path.join(__dirname, "start-tracker.sh")], 90000);
+    const pids = await trackerPids();
+    return !result.timedOut && result.code === 0 && pids.length
+      ? "LoLトラッカーを起動したよ。"
+      : "LoLトラッカーの起動に失敗したよ。iPhone側で確認してね。";
+  }
+  if (control.action === "tracker-stop") {
+    await run("pkill", ["-TERM", "-f", "lol-presence.js"], 10000);
+    for (let i = 0; i < 10 && (await trackerPids()).length; i++) await sleep(1000);
+    if ((await trackerPids()).length) {
+      await run("pkill", ["-KILL", "-f", "lol-presence.js"], 10000);
+      for (let i = 0; i < 10 && (await trackerPids()).length; i++) await sleep(1000);
+    }
+    return (await trackerPids()).length
+      ? "LoLトラッカーを止めきれなかったよ。iPhone側で確認してね。"
+      : "LoLトラッカーを停止したよ。";
+  }
   if (control.action === "login") return executeLogin();
   if (control.action === "start") return executeStart(control);
 
@@ -378,13 +409,14 @@ async function runControlAndPost(control) {
 }
 
 function handleControl(control) {
-  if (control.action === "status") {
+  if (control.action === "status" || control.action === "tracker-status") {
     void runControlAndPost(control);
     return;
   }
   if (pendingMutations.has(control.action)) {
-    const label = control.action === "login" ? "ログイン" : control.action === "start" ? "起動" : "停止";
-    void safePostResult(control.requestId, "Yay botの" + label + "処理中だよ。二重には実行しないね。");
+    const label = control.action === "login" ? "ログイン" : control.action.endsWith("start") ? "起動" : "停止";
+    const who = control.action.startsWith("tracker-") ? "LoLトラッカー" : "Yay bot";
+    void safePostResult(control.requestId, who + "の" + label + "処理中だよ。二重には実行しないね。");
     return;
   }
   if (control.action === "login" && pendingMutations.has("start")) {
