@@ -1,5 +1,5 @@
 // lol-presence.js
-// Discord に「League of Legends をプレイ中」と表示し続ける常駐スクリプト（Swipterm / Node.js 用）
+// Discord に「osu! をプレイ中」と表示し続ける常駐スクリプト（Swipterm / Node.js 用）
 // 切断時はセッション再開（Resume）で即復帰するので、表示が消えにくい
 // 使い方: node lol-presence.js
 // 初回だけトークンを聞いて token.txt に保存する（この端末内のみ・外部に送信しない）
@@ -7,7 +7,7 @@
 const fs = require("fs");
 const readline = require("readline");
 
-const APP_ID = "401518684763586560";
+const APP_ID = "367827983903490050";
 const TOKEN_FILE = __dirname + "/token.txt";
 const TOKEN_TRACKER_FILE = __dirname + "/token-tracker.txt";
 const STATUS = process.env.STATUS || "online";
@@ -40,7 +40,7 @@ let seq = null, sessionId = null, token = null;
 let startedAt = Date.now(), retry = 0, stopped = false, sentResume = false;
 
 function activity() {
-  return { name: "League of Legends", type: 0, application_id: APP_ID, timestamps: { start: startedAt } };
+  return { name: "osu!", type: 0, application_id: APP_ID, timestamps: { start: startedAt } };
 }
 
 function sendIdentify() {
@@ -80,7 +80,7 @@ function connect() {
       const readyWs = ws;
       setTimeout(function () { if (ws === readyWs && ws.readyState === 1) retry = 0; }, 60000).unref();
       try { ws.send(JSON.stringify({ op: 3, d: { since: null, activities: [activity()], status: STATUS, afk: false } })); } catch (e) {}
-      console.log(new Date().toLocaleTimeString(), "READY — League of Legends をプレイ中と表示しています");
+      console.log(new Date().toLocaleTimeString(), "READY — osu! をプレイ中と表示しています");
     } else if (m.t === "RESUMED") {
       const resumedWs = ws;
       setTimeout(function () { if (ws === resumedWs && ws.readyState === 1) retry = 0; }, 60000).unref();
