@@ -37,7 +37,7 @@ async function getToken() {
 
 let ws = null, hb = null;
 let seq = null, sessionId = null, token = null;
-let startedAt = Date.now(), retry = 0, stopped = false;
+let startedAt = Date.now(), retry = 0, stopped = false, sentResume = false;
 
 function activity() {
   return { name: "League of Legends", type: 0, application_id: APP_ID, timestamps: { start: startedAt } };
@@ -56,6 +56,7 @@ function sendIdentify() {
 }
 
 function sendResume() {
+  sentResume = true;
   ws.send(JSON.stringify({ op: 6, d: { token: token, session_id: sessionId, seq: seq } }));
 }
 
@@ -72,14 +73,17 @@ function connect() {
       hb = setInterval(function () {
         try { ws.send(JSON.stringify({ op: 1, d: seq })); } catch (e) {}
       }, interval);
-      if (sessionId && seq != null) sendResume(); else sendIdentify();
+      if (sessionId && seq != null) sendResume(); else { sentResume = false; sendIdentify(); }
     } else if (m.t === "READY") {
       sessionId = m.d.session_id;
-      retry = 0;
+      // すぐ切れる場合は再接続間隔を伸ばすため、60秒持ってから回数を戻す。
+      const readyWs = ws;
+      setTimeout(function () { if (ws === readyWs && ws.readyState === 1) retry = 0; }, 60000).unref();
       try { ws.send(JSON.stringify({ op: 3, d: { since: null, activities: [activity()], status: STATUS, afk: false } })); } catch (e) {}
       console.log(new Date().toLocaleTimeString(), "READY — League of Legends をプレイ中と表示しています");
     } else if (m.t === "RESUMED") {
-      retry = 0;
+      const resumedWs = ws;
+      setTimeout(function () { if (ws === resumedWs && ws.readyState === 1) retry = 0; }, 60000).unref();
       console.log(new Date().toLocaleTimeString(), "セッション再開 — 表示はそのままです");
     } else if (m.op === 7) {
       try { ws.close(); } catch (e) {}
@@ -91,7 +95,11 @@ function connect() {
   ws.onclose = function (ev) {
     if (hb) { clearInterval(hb); hb = null; }
     if (stopped) { console.log("停止しました"); return; }
-    if (ev.code === 4004) { console.log("認証失敗（4004）。トークンが違う可能性があります"); return; }
+    console.log(new Date().toLocaleTimeString(), "切断コード", ev.code);
+    // Resumeが失敗したら古いセッションを捨てて、次は最初からIdentifyし直す。
+    if (sentResume || ev.code === 4006 || ev.code === 4007 || ev.code === 4009) {
+      sessionId = null; seq = null; sentResume = false;
+    } else if (ev.code === 4004) { console.log("認証失敗（4004）。トークンが違う可能性があります"); return; }
     retry++;
     const wait = Math.min(15000, 1000 * retry);
     console.log(new Date().toLocaleTimeString(), "切断。再接続します " + retry + " 回目（" + (wait / 1000) + "秒後）");
