@@ -124,6 +124,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "panel",
+    description: "導入ガイドとPayPayリンクのボタンを投稿する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "kousin",
     description: "このチケットの最初のボタンに追加注文ボタンを追加する（管理者のみ）",
     type: 1,
@@ -221,6 +227,12 @@ function isProtectedChannel(ch, guildId){
   return false;
 }
 function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+function guidePanelComponents(){return [{type:1,components:[
+    {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
+    {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
+    {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
+    {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
+    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]}];}
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -232,6 +244,9 @@ if (process.argv.includes("--self-test")) {
   const buttons=adminPanelComponents().flatMap(row=>row.components);
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
+  const guideButtons=guidePanelComponents().flatMap(row=>row.components);
+  if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク") throw new Error("ガイドパネルのボタンが不正");
+  if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
   const statusButtons=["available","unavailable","bath","errand","sleep"];
@@ -1030,6 +1045,12 @@ async function handleAdminPanel(d) {
   await api("POST", "/channels/" + d.channel_id + "/messages", {
     content: "運営パネル", components: adminPanelComponents() });
   await replyInteraction(d, { content: "運営パネルを投稿したよ。" });
+}
+async function handlePanel(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  await api("POST", "/channels/" + d.channel_id + "/messages", {
+    content: "ガイドパネル", components: guidePanelComponents() });
+  await replyInteraction(d, { content: "ガイドパネルを投稿したよ。" });
 }
 const announcementRecent=new Map();
 const supportStatusRecent=new Map();
@@ -4231,12 +4252,7 @@ async function handleVendingPayModal(d) {
     {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
     {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
     {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
-    {type:1,components:[
-    {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
-    {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
-    {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
-    {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
-    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]}];
+    guidePanelComponents()[0]];
   const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean))],parse:[]};
   const full=orderHead+itemLines.join("\n")+orderTail;
   try{
@@ -4747,6 +4763,8 @@ function connect() {
         try { await handleJissekiModal(d); } catch (e) { console.error("jisseki-modalに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "admin-panel") {
         try { await handleAdminPanel(d); } catch (e) { console.error("admin-panelに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "panel") {
+        try { await handlePanel(d); } catch (e) { console.error("panelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-sort-channels") {
         try { await handleSortChannels(d); } catch (e) { console.error("sort-channelsに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-sort-ticket") {
