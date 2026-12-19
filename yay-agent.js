@@ -42,6 +42,9 @@ function parseControlMessage(message) {
   if (!m) return null;
   const requestId = m[1];
   const action = m[2];
+  const scope = process.env.CONTROL_SCOPE || "all";
+  if (scope === "yay" && action.startsWith("tracker-")) return null;
+  if (scope === "tracker" && !action.startsWith("tracker-")) return null;
   const arg = m[3];
   if (action === "start") {
     if (arg === "-") return { requestId, action, url: null };

@@ -13,7 +13,7 @@ sleep 1
 if [ -f yay-agent.log ] && [ "$(wc -c < yay-agent.log)" -gt 5242880 ]; then
   mv yay-agent.log yay-agent.log.old
 fi
-nohup node yay-agent.js > yay-agent.log 2>&1 &
+CONTROL_SCOPE=tracker nohup node yay-agent.js > yay-agent.log 2>&1 &
 sleep 2
 if pgrep -f yay-agent.js >/dev/null; then
   echo "Yay agent起動確認 OK"
