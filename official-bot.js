@@ -7,6 +7,7 @@
 // 止め方: pkill -f official-bot.js
 const fs = require("fs");
 const path = require("path");
+const http = require("http");
 // 多重起動防止：古いbotが残ってたら止めてから起動する
 try {
   if (!process.argv.includes("--self-test")) {
@@ -240,6 +241,73 @@ function validateAnnouncementText(raw){
   return {ok:true,text};
 }
 
+
+// ---- 公開読み取り専用API（ショップサイトの商品・価格同期用）----
+// 公開するのは商品名・カテゴリ・価格・在庫・永久更新対象外フラグだけ。
+// deliveryText / roleId / paymentText / 注文 / ランキング / guild設定は絶対に含めない。
+function publicProductsPayload(data, categories) {
+  const cats = Array.isArray(categories) && categories.length ? [...categories] : ["サービス", "ゲーム", "アプリ", "SNS", "その他"];
+  const excluded = new Set((data && data.config && Array.isArray(data.config.permanentExcludedIds)) ? data.config.permanentExcludedIds : []);
+  const rank = (c) => { const i = cats.indexOf(c); return i < 0 ? 99 : i; };
+  const products = Object.values((data && data.products) || {})
+    .filter((x) => x && typeof x === "object" && x.name)
+    .sort((a, b) => (rank(a.category || "その他") - rank(b.category || "その他"))
+      || String(a.name).localeCompare(String(b.name), "ja", { numeric: true, sensitivity: "base" }))
+    .map((x) => ({
+      id: String(x.id || ""),
+      name: String(x.name),
+      category: String(x.category || "その他"),
+      price: Number.isFinite(Number(x.price)) ? Number(x.price) : 0,
+      stock: Number.isFinite(Number(x.stock)) ? Number(x.stock) : -1,
+      permanentExcluded: excluded.has(x.id),
+    }));
+  return { updatedAt: new Date().toISOString(), categories: cats, products };
+}
+function startPublicProductsServer() {
+  if (process.argv.includes("--self-test")) return null;
+  const port = Number(process.env.PORT) || 3000;
+  const hits = new Map(); // ip -> {count, resetAt} 簡易レート制限（120回/分）
+  const server = http.createServer((req, res) => {
+    const headers = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Cache-Control": "public, max-age=30",
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    };
+    const send = (status, obj) => {
+      const body = JSON.stringify(obj);
+      res.writeHead(status, Object.assign({}, headers, { "Content-Length": Buffer.byteLength(body) }));
+      res.end(req.method === "HEAD" ? undefined : body);
+    };
+    try {
+      if (req.method === "OPTIONS") { res.writeHead(204, headers); res.end(); return; }
+      if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
+      const now = Date.now();
+      const ip = String((req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "unknown");
+      let hit = hits.get(ip);
+      if (!hit || hit.resetAt <= now) { hit = { count: 0, resetAt: now + 60000 }; hits.set(ip, hit); }
+      if (++hit.count > 120) { send(429, { error: "too many requests" }); return; }
+      if (hits.size > 10000) { for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k); }
+      let pathname = "/";
+      try { pathname = new URL(req.url || "/", "http://localhost").pathname; } catch (e) {}
+      if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
+      send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
+    } catch (e) {
+      console.error("公開API処理に失敗:", e.message);
+      try { send(500, { error: "internal error" }); } catch (e2) {}
+    }
+  });
+  server.on("error", (e) => console.error("公開APIサーバー起動失敗（botは続行）:", e.message));
+  try {
+    server.listen(port, "0.0.0.0", () => console.log("公開API起動: /products.json (port " + port + ")"));
+  } catch (e) {
+    console.error("公開APIサーバー起動失敗（botは続行）:", e.message);
+  }
+  return server;
+}
+
 if (process.argv.includes("--self-test")) {
   const buttons=adminPanelComponents().flatMap(row=>row.components);
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
@@ -263,6 +331,10 @@ if (process.argv.includes("--self-test")) {
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
   if(!isProtectedChannel({id:YAY_CONTROL_CHANNEL_ID},MAIN_GUILD_ID)) throw new Error("保護チャンネル判定が不正");
   if(!yayProgressText("login").includes("ログインしています")||!yayProgressText("start").includes("起動しています")||!yayProgressText("stop").includes("停止しています")||!yayProgressText("status").includes("状態を確認しています")) throw new Error("Yay処理中表示が不正");
+  const pubPayload=publicProductsPayload({config:{permanentExcludedIds:["b"],paymentText:"SECRET-PAY"},products:{a:{id:"a",name:"あ商品",category:"ゲーム",price:100,stock:-1,deliveryText:"SECRET-DELIVERY",roleId:"SECRET-ROLE"},b:{id:"b",name:"い商品",category:"サービス",price:3500,stock:3,deliveryText:"SECRET-DELIVERY2"}},orders:{o1:{paypayId:"SECRET-ORDER"}}},["サービス","ゲーム","アプリ","SNS","その他"]);
+  const pubJson=JSON.stringify(pubPayload);
+  if(pubJson.includes("SECRET")||pubJson.includes("deliveryText")||pubJson.includes("roleId")||pubJson.includes("paymentText")) throw new Error("公開APIに非公開情報が含まれている");
+  if(pubPayload.products.map(x=>x.id).join(",")!=="b,a"||pubPayload.products[0].permanentExcluded!==true||pubPayload.products[1].stock!==-1||pubPayload.products[1].permanentExcluded!==false) throw new Error("公開APIの並び・対象外・在庫が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
@@ -5125,6 +5197,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   try { loadVending(); }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
+  try { startPublicProductsServer(); } catch (e) { console.error("公開API起動失敗（botは続行）:", e.message); }
   try { await registerCommands(); }
   catch (e) { console.error("コマンド登録に失敗（botは起動を続けるよ）:", e.message); }
   withVendingLock(()=>expireWaitingOrders()).catch(()=>{});
