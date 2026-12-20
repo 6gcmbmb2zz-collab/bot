@@ -3179,6 +3179,22 @@ function guildVendingConfig(guildId) {
   return vending.guilds[String(guildId)] || null;
 }
 function syncGuildIds(){ normalizeVending(); return vending.config.syncGuildIds.filter(id=>vending.guilds[id]); }
+// 実績数チャンネル（各店のlogChannelId）の名前を両店で同期する。
+// どちらかで「実績数-数字」に変えたら、もう片方も同じ名前にする。
+async function syncJissekiChannelName(d){
+  try{
+    if(!d||!d.guild_id||!/^実績数-\d+$/.test(String(d.name||""))) return;
+    const src=guildVendingConfig(d.guild_id);
+    if(!src||String(src.logChannelId||"")!==String(d.id)) return;
+    for(const gid of syncGuildIds()){
+      if(String(gid)===String(d.guild_id)) continue;
+      const cfg=vending.guilds[gid]; const cid=cfg&&cfg.logChannelId;
+      if(!cid) continue;
+      const ch=await api("GET","/channels/"+cid).catch(()=>null);
+      if(ch&&ch.name!==d.name) await api("PATCH","/channels/"+cid,{name:d.name}).catch(e=>console.error("実績数チャンネル名の同期に失敗:",e.message));
+    }
+  }catch(e){ console.error("実績数チャンネル名の同期に失敗:",e.message); }
+}
 function storeNameFor(guildId){ const c=vending.guilds[String(guildId)]; return (c&&c.storeName)||(String(guildId)===MAIN_GUILD_ID?"本店":String(guildId)===SECOND_GUILD_ID?"2号店":"店舗"); }
 function saveVending() {
   try {
@@ -4730,6 +4746,7 @@ function connect() {
       if (tcfg && d.parent_id === tcfg.categoryId) await notifyTicketOwner("チケットが開かれたよ：<#" + d.id + ">（" + d.name + "）");
     } else if (op === 0 && t === "CHANNEL_UPDATE") {
       ticketChannelParents.set(d.id, d.parent_id || null);
+      await syncJissekiChannelName(d);
     } else if (op === 0 && t === "CHANNEL_DELETE") {
       ticketChannelParents.delete(d.id);
     } else if (op === 0 && t === "MESSAGE_CREATE") {
