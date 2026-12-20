@@ -210,6 +210,18 @@ const SUPPORT_STATUS_MESSAGES = {
   errand: "# 📌 用事があります\n\n> 用事があるため、しばらく対応できません。\n> ご購入は自販機をご利用ください。\n> 戻りましたら、こちらでお知らせします。",
   sleep: "# 🌙 寝ます\n\n> 寝るため、しばらく対応できません。\n> ご購入は自販機をご利用ください。\n> 起きましたら、こちらでお知らせします。",
 };
+const SUPPORT_STATUS_LABELS = {
+  available: "🟢 対応できます",
+  unavailable: "🔴 対応できません",
+  bath: "🛁 お風呂に入ります",
+  errand: "📌 用事があります",
+  sleep: "🌙 寝ます",
+};
+function currentSupportStatus() {
+  const st = (typeof vending !== "undefined" && vending.config && vending.config.supportStatus) || null;
+  const key = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
+  return { key, label: SUPPORT_STATUS_LABELS[key], message: SUPPORT_STATUS_MESSAGES[key], updatedAt: (st && st.updatedAt) || null };
+}
 const PROTECTED_CHANNEL_IDS = new Set([YAY_CONTROL_CHANNEL_ID,
   ...ANNOUNCEMENT_TARGETS.map(t=>t.channelId), ...SUPPORT_STATUS_TARGETS.map(t=>t.channelId),
   MAIN_GUILD_DEFAULTS.logChannelId, MAIN_GUILD_DEFAULTS.rankingChannelId]);
@@ -261,7 +273,8 @@ function publicProductsPayload(data, categories) {
       stock: Number.isFinite(Number(x.stock)) ? Number(x.stock) : -1,
       permanentExcluded: excluded.has(x.id),
     }));
-  return { updatedAt: new Date().toISOString(), categories: cats, products };
+  const st = data && data.config && data.config.supportStatus; const skey = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
+  return { updatedAt: new Date().toISOString(), categories: cats, products, supportStatus: { key: skey, label: SUPPORT_STATUS_LABELS[skey], message: SUPPORT_STATUS_MESSAGES[skey], updatedAt: (st && st.updatedAt) || null } };
 }
 function startPublicProductsServer() {
   if (process.argv.includes("--self-test")) return null;
@@ -292,6 +305,7 @@ function startPublicProductsServer() {
       if (hits.size > 10000) { for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k); }
       let pathname = "/";
       try { pathname = new URL(req.url || "/", "http://localhost").pathname; } catch (e) {}
+      if (pathname === "/status.json" || pathname === "/api/status") { send(200, { supportStatus: currentSupportStatus() }); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
     } catch (e) {
@@ -321,6 +335,7 @@ if (process.argv.includes("--self-test")) {
   if(!statusButtons.every(k=>buttons.some(b=>b.custom_id==="admin-support-status:"+k))) throw new Error("運営パネルに対応状況ボタンがない");
   if(SUPPORT_STATUS_TARGETS.length!==2||SUPPORT_STATUS_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("対応状況の投稿先が不正");
   if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")) throw new Error("対応状況の文面が不正");
+  if(Object.keys(SUPPORT_STATUS_LABELS).join(",")!=="available,unavailable,bath,errand,sleep") throw new Error("対応状況ラベルが不正");
   if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("Messenger Plus").includes("messenger-plus-購入者専用購入者")||!buyerRoleNameCandidates("ReGram").includes("regram-購入者専用購入者")||!buyerRoleNameCandidates("Spotify").includes("spotify-購入者専用購入者")||!buyerRoleNameCandidates("Discord Phoenix").includes("discordphoenix-購入者専用購入者")) throw new Error("購入者ロール名の候補が不正");
@@ -1183,6 +1198,11 @@ async function handleAdminSupportStatus(d, key) {
   if(Date.now()-(supportStatusRecent.get(ssUid+"|"+key)||0)<15000){ await replyInteraction(d,{content:"同じ対応状況を直前に送ったよ。少し待ってね。"}); return; }
   supportStatusRecent.set(ssUid+"|"+key,Date.now());
   await deferInteraction(d);
+  normalizeVending();
+  vending.config.supportStatus = { key, updatedAt: new Date().toISOString() };
+  saveVending();
+  let panelOk = true;
+  try { await vendingRefreshPanel(); } catch (e) { panelOk = false; console.error("対応状況の自販機パネル更新に失敗:", e.message); }
   const results = await Promise.allSettled(SUPPORT_STATUS_TARGETS.map((target) =>
     api("POST", "/channels/" + target.channelId + "/messages", {
       content,
@@ -1195,6 +1215,7 @@ async function handleAdminSupportStatus(d, key) {
       ? "✅ " + target.storeName + "の対応状況チャンネルへ投稿したよ。"
       : "❌ " + target.storeName + "への投稿に失敗したよ: " + String(result.reason && result.reason.message || result.reason || "不明なエラー").slice(0, 300);
   });
+  lines.push(panelOk ? "✅ 自販機パネルと公式サイトにも反映したよ。" : "⚠️ 公式サイトには反映したけど、自販機パネルの更新に失敗したよ。");
   await editDeferred(d, lines.join("\n"));
 }
 async function handleDeleteChannelsCat(d, catId, page) {
@@ -3242,7 +3263,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -3493,9 +3514,10 @@ function vendingPanelMessages() {
     }
     if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
   }
-  const desc=items.length
+  const statusText = currentSupportStatus().message + "\n\n";
+  const desc=statusText + (items.length
       ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. 表示されるリンクから合計金額を入金する\n\n運営が入金を確認したら、商品をお渡しします。"
-      : "商品はまだ登録されていません。";
+      : "商品はまだ登録されていません。");
   const messages=[]; let curFields=[], curChars=desc.length+100;
   for(const f of fields){
     const len=f.name.length+f.value.length;
