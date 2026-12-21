@@ -209,6 +209,7 @@ const SUPPORT_STATUS_MESSAGES = {
   bath: "# 🛁 お風呂に入ります\n\n> お風呂に入るため、しばらく対応できません。\n> ご購入は自販機と公式サイトをご利用ください。\n> 戻りましたら、こちらでお知らせします。",
   errand: "# 📌 用事があります\n\n> 用事があるため、しばらく対応できません。\n> ご購入は自販機と公式サイトをご利用ください。\n> 戻りましたら、こちらでお知らせします。",
   sleep: "# 🌙 寝ます\n\n> 寝るため、しばらく対応できません。\n> ご購入は自販機と公式サイトをご利用ください。\n> 起きましたら、こちらでお知らせします。",
+  school: "# 🏫 学校に行きます\n\n> 学校に行くため、しばらく対応できません。\n> ご購入は自販機と公式サイトをご利用ください。\n> 戻りましたら、こちらでお知らせします。",
 };
 const SUPPORT_STATUS_LABELS = {
   available: "🟢 対応できます",
@@ -216,6 +217,7 @@ const SUPPORT_STATUS_LABELS = {
   bath: "🛁 お風呂に入ります",
   errand: "📌 用事があります",
   sleep: "🌙 寝ます",
+  school: "🏫 学校に行きます",
 };
 function currentSupportStatus() {
   const st = (typeof vending !== "undefined" && vending.config && vending.config.supportStatus) || null;
@@ -239,7 +241,7 @@ function isProtectedChannel(ch, guildId){
   }catch(e){}
   return false;
 }
-function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
     {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
@@ -334,8 +336,8 @@ if (process.argv.includes("--self-test")) {
   const statusButtons=["available","unavailable","bath","errand","sleep"];
   if(!statusButtons.every(k=>buttons.some(b=>b.custom_id==="admin-support-status:"+k))) throw new Error("運営パネルに対応状況ボタンがない");
   if(SUPPORT_STATUS_TARGETS.length!==2||SUPPORT_STATUS_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("対応状況の投稿先が不正");
-  if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")) throw new Error("対応状況の文面が不正");
-  if(Object.keys(SUPPORT_STATUS_LABELS).join(",")!=="available,unavailable,bath,errand,sleep") throw new Error("対応状況ラベルが不正");
+  if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.school.includes("学校に行きます")||!SUPPORT_STATUS_MESSAGES.school.includes("対応できません")) throw new Error("対応状況の文面が不正");
+  if(Object.keys(SUPPORT_STATUS_LABELS).join(",")!=="available,unavailable,bath,errand,sleep,school") throw new Error("対応状況ラベルが不正");
   if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("Messenger Plus").includes("messenger-plus-購入者専用購入者")||!buyerRoleNameCandidates("ReGram").includes("regram-購入者専用購入者")||!buyerRoleNameCandidates("Spotify").includes("spotify-購入者専用購入者")||!buyerRoleNameCandidates("Discord Phoenix").includes("discordphoenix-購入者専用購入者")) throw new Error("購入者ロール名の候補が不正");
