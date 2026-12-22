@@ -549,6 +549,8 @@ async function editYayProgress(d, text) {
 const yayDispatchRunning=new Set();
 async function dispatchYayControl(d, action, roomUrl) {
   action = yayBothAction(action);
+  // 状態確認と停止はログイン等の処理中でも割り込める（待たされないため）。
+  if(action==="status-both"||action==="stop-both"){ await dispatchYayControlInner(d,action,roomUrl); return; }
   // ロックは2垢まとめて1つ。二重実行しない。
   const lockKey="both";
   if(yayDispatchRunning.has(lockKey)){ await replyInteraction(d,{content:"Yay制御の処理中だよ。終わってから押してね。"}); return; }
@@ -573,7 +575,7 @@ async function dispatchYayControlInner(d, action, roomUrl) {
   // iPhone側agentの結果を少し待って、このコマンドの返信にも出す。
   // ログインはブラウザ操作で長引くことがあるため、起動より長く待つ。
   // 返事が遅い場合でも結果は制御チャンネルに残る。
-  const waitMs = action === "login-both" ? 8 * 60 * 1000 : action === "start-both" ? 210 * 1000 : 90 * 1000;
+  const waitMs = action === "login-both" ? 210 * 1000 : action === "start-both" ? 150 * 1000 : 90 * 1000;
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await sleep(3000);
