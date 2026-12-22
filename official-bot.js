@@ -159,17 +159,13 @@ const COMMANDS = [
         required: false,
         choices: [
           { name: "panel（パネル設置）", value: "panel" },
-          { name: "login（ログイン）", value: "login" },
-          { name: "start（起動）", value: "start" },
-          { name: "stop（停止）", value: "stop" },
-          { name: "status（状態確認）", value: "status" },
-          { name: "login2（2垢目ログイン）", value: "login2" },
-          { name: "start2（2垢目起動）", value: "start2" },
-          { name: "stop2（2垢目停止）", value: "stop2" },
-          { name: "status2（2垢目状態確認）", value: "status2" },
+          { name: "login（2垢同時ログイン）", value: "login" },
+          { name: "start（2垢同時起動）", value: "start" },
+          { name: "stop（2垢同時停止）", value: "stop" },
+          { name: "status（2垢同時状態確認）", value: "status" },
         ],
       },
-      { name: "url", description: "YayルームURL（start/start2の時だけ・省略で前回のルーム）", type: 3, required: false, max_length: 500 },
+      { name: "url", description: "YayルームURL（startの時だけ・省略で各垢の前回ルーム）", type: 3, required: false, max_length: 500 },
     ],
   },
   {
@@ -351,13 +347,14 @@ if (process.argv.includes("--self-test")) {
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
   if(!isProtectedChannel({id:YAY_CONTROL_CHANNEL_ID},MAIN_GUILD_ID)) throw new Error("保護チャンネル判定が不正");
-  if(!yayProgressText("login").includes("ログインしています")||!yayProgressText("start").includes("起動しています")||!yayProgressText("stop").includes("停止しています")||!yayProgressText("status").includes("状態を確認しています")) throw new Error("Yay処理中表示が不正");
-  if(!yayProgressText("login2").includes("2垢目")||!yayProgressText("start2").includes("2垢目")||!yayProgressText("stop2").includes("2垢目")||!yayProgressText("status2").includes("2垢目")) throw new Error("Yay2垢目処理中表示が不正");
+  if(!yayProgressText("login-both").includes("ログインしています")||!yayProgressText("start-both").includes("起動しています")||!yayProgressText("stop-both").includes("停止しています")||!yayProgressText("status-both").includes("状態を確認しています")) throw new Error("Yay処理中表示が不正");
+  if(!yayProgressText("login-both").includes("2垢同時")||!yayProgressText("start-both").includes("2垢同時")||!yayProgressText("stop-both").includes("2垢同時")||!yayProgressText("status-both").includes("2垢同時")) throw new Error("Yay2垢同時処理中表示が不正");
+  if(yayBothAction("login")!=="login-both"||yayBothAction("start2")!=="start-both"||yayBothAction("stop-both")!=="stop-both"||yayBothAction("status")!=="status-both") throw new Error("Yay2垢同時命令変換が不正");
   const yayButtons=yayPanelData().components.flatMap(row=>row.components);
-  if(yayButtons.map(b=>b.custom_id).join(",")!=="yay-ui-login,yay-ui-start,yay-ui-stop,yay-ui-status,yay-ui-login2,yay-ui-start2,yay-ui-stop2,yay-ui-status2") throw new Error("Yayパネルのボタンが不正");
-  if(yayButtons.map(b=>b.label).join(",")!=="1 ログイン,2 起動,停止,状態確認,ログイン2,起動2,停止2,状態2") throw new Error("Yayパネルのボタン名が不正");
+  if(yayButtons.map(b=>b.custom_id).join(",")!=="yay-ui-login,yay-ui-start,yay-ui-stop,yay-ui-status") throw new Error("Yayパネルのボタンが不正");
+  if(yayButtons.map(b=>b.label).join(",")!=="ログイン,起動,停止,状態確認") throw new Error("Yayパネルのボタン名が不正");
   const yayChoices=COMMANDS.find(c=>c.name==="yay").options[0].choices.map(c=>c.value);
-  if(!["panel","login","start","stop","status","login2","start2","stop2","status2"].every(v=>yayChoices.includes(v))) throw new Error("/yayのaction選択肢が不正");
+  if(yayChoices.join(",")!=="panel,login,start,stop,status") throw new Error("/yayのaction選択肢が不正");
   const pubPayload=publicProductsPayload({config:{permanentExcludedIds:["b"],paymentText:"SECRET-PAY"},products:{a:{id:"a",name:"あ商品",category:"ゲーム",price:100,stock:-1,deliveryText:"SECRET-DELIVERY",roleId:"SECRET-ROLE"},b:{id:"b",name:"い商品",category:"サービス",price:3500,stock:3,deliveryText:"SECRET-DELIVERY2"}},orders:{o1:{paypayId:"SECRET-ORDER"}}},["サービス","ゲーム","アプリ","SNS","その他"]);
   const pubJson=JSON.stringify(pubPayload);
   if(pubJson.includes("SECRET")||pubJson.includes("deliveryText")||pubJson.includes("roleId")||pubJson.includes("paymentText")) throw new Error("公開APIに非公開情報が含まれている");
@@ -509,13 +506,12 @@ function yayPanelData() {
   return {
     embeds: [{
       title: "Yay bot 制御",
-      description: "Yay botを操作できます（2垢同時稼働可）。\nまず「1 ログイン」を押し、完了したら「2 起動」からルームへ入ってください。2垢目は下段の「ログイン2」→「起動2」です。起動時はルームURLの入力画面が開き、URLを空にすると前回のルームで起動します。",
+      description: "Yay botを2垢まとめて操作できます。\nまず「ログイン」を押し、完了したら「起動」からルームへ入ってください。起動時はルームURLの入力画面が開き、URLを入れると2垢とも同じルーム、空にすると各垢の前回ルームで起動します。",
       color: 0x8F8CC3,
       fields: [
-        { name: "1. ログイン", value: "Yayアカウントへログイン", inline: true },
-        { name: "2. 起動", value: "URL指定・前回ルームで入室", inline: true },
-        { name: "停止 / 状態確認", value: "ボタンからすぐ実行", inline: true },
-        { name: "2垢目", value: "ログイン2 → 起動2（停止2 / 状態2）", inline: true },
+        { name: "ログイン", value: "2垢ともログイン", inline: true },
+        { name: "起動", value: "2垢とも入室（URL指定・各垢の前回ルーム）", inline: true },
+        { name: "停止 / 状態確認", value: "2垢まとめて実行・表示", inline: true },
       ],
       footer: { text: "管理者専用・本店のみ" },
     }],
@@ -523,35 +519,26 @@ function yayPanelData() {
       {
         type: 1,
         components: [
-          { type: 2, style: 1, label: "1 ログイン", custom_id: "yay-ui-login" },
-          { type: 2, style: 3, label: "2 起動", custom_id: "yay-ui-start" },
+          { type: 2, style: 1, label: "ログイン", custom_id: "yay-ui-login" },
+          { type: 2, style: 3, label: "起動", custom_id: "yay-ui-start" },
           { type: 2, style: 4, label: "停止", custom_id: "yay-ui-stop" },
           { type: 2, style: 2, label: "状態確認", custom_id: "yay-ui-status" },
-        ],
-      },
-      {
-        type: 1,
-        components: [
-          { type: 2, style: 1, label: "ログイン2", custom_id: "yay-ui-login2" },
-          { type: 2, style: 3, label: "起動2", custom_id: "yay-ui-start2" },
-          { type: 2, style: 4, label: "停止2", custom_id: "yay-ui-stop2" },
-          { type: 2, style: 2, label: "状態2", custom_id: "yay-ui-status2" },
         ],
       },
     ],
   };
 }
 
+function yayBothAction(action) {
+  const base = String(action || "").replace(/2$/, "").replace(/-both$/, "");
+  return ["login", "start", "stop", "status"].includes(base) ? base + "-both" : action;
+}
 function yayProgressText(action) {
   const labels = {
-    login: "⏳ ログインしています…",
-    start: "⏳ 起動しています…",
-    stop: "⏳ 停止しています…",
-    status: "⏳ 状態を確認しています…",
-    login2: "⏳ 2垢目へログインしています…",
-    start2: "⏳ 2垢目を起動しています…",
-    stop2: "⏳ 2垢目を停止しています…",
-    status2: "⏳ 2垢目の状態を確認しています…",
+    "login-both": "⏳ 2垢同時にログインしています…",
+    "start-both": "⏳ 2垢同時に起動しています…",
+    "stop-both": "⏳ 2垢同時に停止しています…",
+    "status-both": "⏳ 2垢同時に状態を確認しています…",
   };
   return (labels[action] || "⏳ 処理しています…") + "\n結果が出たら、このメッセージを更新します。";
 }
@@ -561,8 +548,9 @@ async function editYayProgress(d, text) {
 }
 const yayDispatchRunning=new Set();
 async function dispatchYayControl(d, action, roomUrl) {
-  // ロックは垢ごと。1垢目の処理中でも2垢目は操作できる。
-  const lockKey=/2$/.test(action)?"2":"1";
+  action = yayBothAction(action);
+  // ロックは2垢まとめて1つ。二重実行しない。
+  const lockKey="both";
   if(yayDispatchRunning.has(lockKey)){ await replyInteraction(d,{content:"Yay制御の処理中だよ。終わってから押してね。"}); return; }
   yayDispatchRunning.add(lockKey);
   try{ await dispatchYayControlInner(d,action,roomUrl); } finally { yayDispatchRunning.delete(lockKey); }
@@ -585,7 +573,7 @@ async function dispatchYayControlInner(d, action, roomUrl) {
   // iPhone側agentの結果を少し待って、このコマンドの返信にも出す。
   // ログインはブラウザ操作で長引くことがあるため、起動より長く待つ。
   // 返事が遅い場合でも結果は制御チャンネルに残る。
-  const waitMs = (action === "login" || action === "login2") ? 8 * 60 * 1000 : (action === "start" || action === "start2") ? 210 * 1000 : 90 * 1000;
+  const waitMs = action === "login-both" ? 8 * 60 * 1000 : action === "start-both" ? 210 * 1000 : 90 * 1000;
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await sleep(3000);
@@ -633,14 +621,14 @@ async function handleYay(d) {
     await installYayPanel(d);
     return;
   }
-  if (!["login", "start", "stop", "status", "login2", "start2", "stop2", "status2"].includes(action)) {
-    await replyInteraction(d, { content: "actionは panel / login / start / stop / status / login2 / start2 / stop2 / status2 のどれかにしてね。省略するとこのチャンネルにボタン付きパネルを設置するよ。" });
+  if (!["login", "start", "stop", "status"].includes(action)) {
+    await replyInteraction(d, { content: "actionは panel / login / start / stop / status のどれかにしてね（login〜statusは2垢同時）。省略するとこのチャンネルにボタン付きパネルを設置するよ。" });
     return;
   }
   let roomUrl = "-";
   if (opts.url) {
-    if (action !== "start" && action !== "start2") {
-      await replyInteraction(d, { content: "urlはstart/start2の時だけ入れてね。" });
+    if (action !== "start") {
+      await replyInteraction(d, { content: "urlはstartの時だけ入れてね。" });
       return;
     }
     roomUrl = normalizeYayRoomUrl(opts.url);
@@ -655,19 +643,19 @@ async function handleYay(d) {
 async function handleYayButton(d) {
   if (!(await requireYayAdmin(d))) return;
   const customId = String(d.data.custom_id || "");
+  // 古いパネルの2垢目ボタンも、2垢同時操作として扱う。
   if (customId === "yay-ui-start" || customId === "yay-ui-start2") {
-    const second = customId === "yay-ui-start2";
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
       type: 9,
       data: {
-        custom_id: second ? "yay-start2-modal" : "yay-start-modal",
-        title: second ? "Yay bot（2垢目）を起動" : "Yay botを起動",
+        custom_id: "yay-start-modal",
+        title: "Yay bot（2垢同時）を起動",
         components: [{
           type: 1,
           components: [{
             type: 4,
             custom_id: "yay_url",
-            label: "ルームURL（空なら前回のルーム）",
+            label: "ルームURL（空なら各垢の前回ルーム）",
             style: 1,
             required: false,
             placeholder: "https://yay.space/...",
@@ -702,7 +690,7 @@ async function handleYayStartModal(d, action) {
       return;
     }
   }
-  await dispatchYayControl(d, action === "start2" ? "start2" : "start", roomUrl);
+  await dispatchYayControl(d, "start", roomUrl);
 }
 
 async function handleDeleteAllChannels(d) {
