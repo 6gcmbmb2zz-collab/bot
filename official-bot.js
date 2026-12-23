@@ -241,7 +241,11 @@ function isProtectedChannel(ch, guildId){
   }catch(e){}
   return false;
 }
-function adminPanelComponents(){return [{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]},{type:1,components:[{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"}]},{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},{type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+function adminPanelComponents(){return [
+{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"}]},
+{type:1,components:[{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"商品説明投稿",custom_id:"admin-post-product"},{type:2,style:3,label:"商品チャンネル作成",custom_id:"admin-create-product"}]},
+{type:1,components:[{type:2,style:1,label:"チャンネル並べ替え",custom_id:"admin-sort-channels"},{type:2,style:1,label:"チケット並べ替え",custom_id:"admin-sort-ticket"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]},
+{type:1,components:[{type:2,style:4,label:"チャンネル削除",custom_id:"admin-delete-channels"}]}];}
 function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
     {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
