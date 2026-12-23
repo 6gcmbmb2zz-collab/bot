@@ -344,6 +344,7 @@ if (process.argv.includes("--self-test")) {
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
+  if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
   if(!isProtectedChannel({id:YAY_CONTROL_CHANNEL_ID},MAIN_GUILD_ID)) throw new Error("保護チャンネル判定が不正");
@@ -432,6 +433,8 @@ function selectRowsPaged(customId, options, placeholder, page, pagePrefix){
   return rows;
 }
 function isStaffRoleName(name){return /^(admin|administrator|staff|運営|スタッフ|管理者)$/i.test(String(name||"").trim());}
+// 装飾付きチャンネル名「〔🛒〕┊自販機」「👑┊運営」から素の名前を取り出す。名前判定は必ずこれを通す。
+function bareChannelName(name){return String(name||"").replace(/^〔[^〕]*〕┊/,"").replace(/^[^┊]{1,4}┊/,"");}
 function roleHasDangerousPerms(role){
   try{ return (BigInt(role&&role.permissions||"0") & DANGEROUS_ROLE_PERMS)!==0n; }catch(e){ return true; }
 }
@@ -1066,7 +1069,7 @@ async function handleRestoreConfirm(d) {
     const sorted = [...backup.channels].sort((a, b) => (a.type === 4 ? 0 : 1) - (b.type === 4 ? 0 : 1) || a.position - b.position);
     let made = 0;
     for (const c of sorted) {
-      const found = existing.find((x) => x.name === c.name && x.type === c.type);
+      const found = existing.find((x) => bareChannelName(x.name) === bareChannelName(c.name) && x.type === c.type);
       if (found) { channelMap[c.id] = found.id; continue; }
       const overwrites = (c.permissionOverwrites || []).map((o) => ({ id: o.type === 0 ? (roleMap[o.id] || o.id) : o.id, type: o.type, allow: o.allow, deny: o.deny }));
       const body = { name: c.name, type: c.type, permission_overwrites: overwrites };
@@ -1268,8 +1271,8 @@ async function handleDeleteChannelsCat(d, catId, page) {
   });
 }
 const deleteChannelsSelections=new Map();
-async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>a.name.localeCompare(b.name,"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); n+=targets.length;} await editDeferred(d,n+"個並べ替えたよ。");}
-async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>a.name.localeCompare(b.name,"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
+async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>bareChannelName(a.name).localeCompare(bareChannelName(b.name),"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); n+=targets.length;} await editDeferred(d,n+"個並べ替えたよ。");}
+async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>bareChannelName(a.name).localeCompare(bareChannelName(b.name),"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
 async function handleDeleteChannelsForm(d,page=0){
  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
  const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
@@ -1336,8 +1339,8 @@ async function handleDeleteChannelsConfirm(d) {
   const allRoles = await api("GET", "/guilds/" + d.guild_id + "/roles").catch(()=>[]);
   for (const id of ids.filter(id=>allCh.some(c=>c.id===id&&!isProtectedChannel(c,d.guild_id)))) {
     try { const ch=allCh.find(c=>c.id===id); await api("DELETE", "/channels/" + id); ok++;
-      if(ch){ const bcfg=guildVendingConfig(d.guild_id); const buyerCatId=bcfg&&bcfg.buyerCategoryId; const buyer=allCh.find(c=>(buyerCatId?c.parent_id===buyerCatId:c.name===ch.name+"-購入者専用")&&(c.name===ch.name||c.name===ch.name+"-購入者専用")&&c.id!==id); if(buyer) await api("DELETE","/channels/"+buyer.id).catch(()=>{});
-        const role=allRoles.find(r=>r.name===ch.name+"-購入者専用購入者"||r.name===ch.name+"購入者専用購入者"||r.name===ch.name+"購入者"); if(role) await api("DELETE","/guilds/"+d.guild_id+"/roles/"+role.id).catch(()=>{}); }
+      if(ch){ const bcfg=guildVendingConfig(d.guild_id); const buyerCatId=bcfg&&bcfg.buyerCategoryId; const buyer=allCh.find(c=>(buyerCatId?c.parent_id===buyerCatId:bareChannelName(c.name)===bareChannelName(ch.name)+"-購入者専用")&&(bareChannelName(c.name)===bareChannelName(ch.name)||bareChannelName(c.name)===bareChannelName(ch.name)+"-購入者専用")&&c.id!==id); if(buyer) await api("DELETE","/channels/"+buyer.id).catch(()=>{});
+        const role=allRoles.find(r=>r.name===bareChannelName(ch.name)+"-購入者専用購入者"||r.name===bareChannelName(ch.name)+"購入者専用購入者"||r.name===bareChannelName(ch.name)+"購入者"); if(role) await api("DELETE","/guilds/"+d.guild_id+"/roles/"+role.id).catch(()=>{}); }
     } catch (e) { failed.push(id); }
   }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original",
@@ -1450,7 +1453,7 @@ async function handleSetupShop(d) {
     }
     lines.push("【" + group.category + "】");
     for (const name of group.channels) {
-      const found = existing.find((c) => c.type === 0 && c.name === name);
+      const found = existing.find((c) => c.type === 0 && bareChannelName(c.name) === bareChannelName(name));
       if (found) {
         skipped++;
         lines.push("- #" + name + "（既にあるのでスキップ）");
@@ -1534,10 +1537,10 @@ function mergeOverwrite(overwrites, id, allowBits, denyBits) {
 }
 
 function isPrivateChannel(ch, channels) {
-  if (ch.type === 4) return PRIVATE_CATEGORY_NAMES.has(ch.name);
-  if (PRIVATE_CHANNEL_NAMES.has(ch.name)) return true;
+  if (ch.type === 4) return PRIVATE_CATEGORY_NAMES.has(bareChannelName(ch.name));
+  if (PRIVATE_CHANNEL_NAMES.has(bareChannelName(ch.name))) return true;
   const parent = channels.find((c) => c.id === ch.parent_id);
-  return !!(parent && PRIVATE_CATEGORY_NAMES.has(parent.name));
+  return !!(parent && PRIVATE_CATEGORY_NAMES.has(bareChannelName(parent.name)));
 }
 
 // もともと非公開だったチャンネルか（@everyone が見えず、客ロールにも閲覧許可が付いていない）
@@ -1556,7 +1559,7 @@ async function handleSetupVerify(d) {
   await deferInteraction(d);
   const role = await getOrCreateVerifyRole(guildId);
   let channels = await api("GET", "/guilds/" + guildId + "/channels");
-  let verifyCh = channels.find((c) => c.type === 0 && c.name === "認証");
+  let verifyCh = channels.find((c) => c.type === 0 && bareChannelName(c.name) === "認証");
   if (!verifyCh) {
     verifyCh = await api("POST", "/guilds/" + guildId + "/channels", { name: "認証", type: 0, position: 0 });
     channels.push(verifyCh);
@@ -1822,10 +1825,10 @@ async function handleSetupBuyerChannels(d) {
     await replyInteraction(d, { content: "チャンネル／ロール一覧の取得に失敗: " + e.message });
     return;
   }
-  const catExists = channels.some((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+  const catExists = channels.some((c) => c.type === 4 && bareChannelName(c.name) === BUYER_CATEGORY_NAME);
   const lines = BUYER_APPS.map((app) => {
     const roleExists = roles.some((r) => r.name === buyerRoleName(app));
-    const chExists = channels.some((c) => c.type === 0 && c.name === buyerChannelName(app));
+    const chExists = channels.some((c) => c.type === 0 && bareChannelName(c.name) === buyerChannelName(app));
     const mark = (roleExists && chExists) ? "既にあるので権限だけ整える" : "作成";
     return "- " + buyerRoleName(app) + " / #" + buyerChannelName(app) + "（" + mark + "）";
   });
@@ -1877,7 +1880,7 @@ async function handleSetupBuyerConfirm(d) {
     // カテゴリは最初 @everyone 閲覧不可だけで作る。全購入者ロールの閲覧許可は、
     // 各チャンネルを非同期化した後で fixBuyerCategory が最後に付ける
     // （先にカテゴリを変えると同期中チャンネルへ伝播してしまうため）。
-    let cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+    let cat = channels.find((c) => c.type === 4 && bareChannelName(c.name) === BUYER_CATEGORY_NAME);
     if (!cat) {
       cat = await api("POST", "/guilds/" + guildId + "/channels", {
         name: BUYER_CATEGORY_NAME,
@@ -1906,7 +1909,7 @@ async function handleSetupBuyerConfirm(d) {
         // @everyone: 閲覧・発言不可 / 対応ロールのみ閲覧＋履歴 / bot・運営: 閲覧・発言可
         const buildOverwrites = (base) =>
           buildBuyerChannelOverwrites(base, guildId, role, me.id, staffRole, roles);
-        const existingCh = channels.find((c) => c.type === 0 && c.name === buyerChannelName(app));
+        const existingCh = channels.find((c) => c.type === 0 && bareChannelName(c.name) === buyerChannelName(app));
         if (!existingCh) {
           const ch = await api("POST", "/guilds/" + guildId + "/channels", {
             name: buyerChannelName(app),
@@ -1971,14 +1974,14 @@ async function handleFixBuyerPermissions(d) {
     const channels = await api("GET", "/guilds/" + guildId + "/channels");
     const roles = await api("GET", "/guilds/" + guildId + "/roles");
     const staffRole = roles.find((r) => r.name === "運営") || null;
-    const cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME) || null;
+    const cat = channels.find((c) => c.type === 4 && bareChannelName(c.name) === BUYER_CATEGORY_NAME) || null;
 
     let fixedChannels = 0, fixedRoles = 0;
     const missing = [];
     const failed = [];
     for (const app of BUYER_APPS) {
       const role = roles.find((r) => r.name === buyerRoleName(app));
-      const ch = channels.find((c) => c.type === 0 && c.name === buyerChannelName(app));
+      const ch = channels.find((c) => c.type === 0 && bareChannelName(c.name) === buyerChannelName(app));
       if (!role || !ch) {
         missing.push(app + "（" + (!role ? "ロールなし" : "") + (!role && !ch ? "・" : "") + (!ch ? "チャンネルなし" : "") + "）");
         // チャンネルが無くても、既存の購入者ロール自体には VIEW_CHANNEL を足す
@@ -2020,8 +2023,8 @@ async function handleFixBuyerPermissions(d) {
     const handledChannelNames = new Set(BUYER_APPS.map((app) => buyerChannelName(app)));
     const handledRoleNames = new Set(BUYER_APPS.map((app) => buyerRoleName(app)));
     for (const ch of channels) {
-      if (ch.type !== 0 || !ch.name.endsWith("-購入者専用") || handledChannelNames.has(ch.name)) continue;
-      const prefix = ch.name.slice(0, -"-購入者専用".length);
+      if (ch.type !== 0 || !bareChannelName(ch.name).endsWith("-購入者専用") || handledChannelNames.has(ch.name)) continue;
+      const prefix = bareChannelName(ch.name).slice(0, -"-購入者専用".length);
       const topicMatch = String(ch.topic || "").match(/^(.+?)購入者専用/);
       const role = roles.find((r) => r.name.endsWith("購入者") && (
         (topicMatch && r.name === topicMatch[1] + "購入者") ||
@@ -2183,7 +2186,7 @@ async function handleBuyerFormModal(d) {
     }
 
     // 2. カテゴリ（無ければ @everyone 閲覧拒否だけで作る。全購入者ロールの許可は最後）
-    let cat = channels.find((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+    let cat = channels.find((c) => c.type === 4 && bareChannelName(c.name) === BUYER_CATEGORY_NAME);
     if (!cat) {
       cat = await api("POST", "/guilds/" + guildId + "/channels", {
         name: BUYER_CATEGORY_NAME,
@@ -2199,7 +2202,7 @@ async function handleBuyerFormModal(d) {
     //    他の購入者ロール・客ロールは閲覧拒否
     const buildOverwrites = (base) =>
       buildBuyerChannelOverwrites(base, guildId, role, me.id, staffRole, roles);
-    let ch = channels.find((c) => c.type === 0 && c.name === channelName);
+    let ch = channels.find((c) => c.type === 0 && bareChannelName(c.name) === bareChannelName(channelName));
     let channelNote;
     if (!ch) {
       ch = await api("POST", "/guilds/" + guildId + "/channels", {
@@ -2415,9 +2418,9 @@ function scanPermissions(guildId, channels, roles) {
   const customerRoles = buyerCustomerRoles(roles);
   const buyerRoles = roles.filter((r) => r.name.endsWith("購入者"));
   const buyerChannels = channels.filter(
-    (c) => c.type !== 4 && c.type !== 11 && c.type !== 12 && c.name.endsWith("-購入者専用")
+    (c) => c.type !== 4 && c.type !== 11 && c.type !== 12 && bareChannelName(c.name).endsWith("-購入者専用")
   );
-  const buyerCats = channels.filter((c) => c.type === 4 && c.name === BUYER_CATEGORY_NAME);
+  const buyerCats = channels.filter((c) => c.type === 4 && bareChannelName(c.name) === BUYER_CATEGORY_NAME);
   const buyerCat = buyerCats[0] || null;
 
   const owFor = (ch, id) => (ch.permission_overwrites || []).find((o) => o.id === id && o.type === 0) || null;
@@ -2460,7 +2463,7 @@ function scanPermissions(guildId, channels, roles) {
 
   // 対応ロール候補（/fix-buyer-permissions と同じ対応付け）
   const buyerRoleCandidates = (ch) => {
-    const prefix = ch.name.slice(0, -"-購入者専用".length);
+    const prefix = bareChannelName(ch.name).slice(0, -"-購入者専用".length);
     const topicMatch = String(ch.topic || "").match(/^(.+?)購入者専用/);
     return buyerRoles.filter((r) =>
       r.name === prefix + "購入者" ||
@@ -2551,7 +2554,7 @@ function scanPermissions(guildId, channels, roles) {
 
   // 3. 運営・チケットなど非公開エリア（購入者専用は上のセクションで確認済み）
   const privateCatIds = new Set(
-    channels.filter((c) => c.type === 4 && (c.name === "運営" || c.name === "チケット")).map((c) => c.id)
+    channels.filter((c) => c.type === 4 && (bareChannelName(c.name) === "運営" || bareChannelName(c.name) === "チケット")).map((c) => c.id)
   );
   for (const ch of channels) {
     if (ch.type === 11 || ch.type === 12) continue;
@@ -2576,7 +2579,7 @@ function scanPermissions(guildId, channels, roles) {
   }
   for (const ch of channels) {
     if (ch.type === 11 || ch.type === 12) continue;
-    if (ch.type === 0 && ch.name === "認証") continue;
+    if (ch.type === 0 && bareChannelName(ch.name) === "認証") continue;
     if (canView(ch, [])) add(3, label(ch));
   }
 
@@ -2646,7 +2649,7 @@ function scanPermissions(guildId, channels, roles) {
   if (buyerCat) {
     for (const ch of channels) {
       if (ch.type === 4 || ch.type === 11 || ch.type === 12) continue;
-      if (ch.parent_id !== buyerCat.id || ch.name.endsWith("-購入者専用")) continue;
+      if (ch.parent_id !== buyerCat.id || bareChannelName(ch.name).endsWith("-購入者専用")) continue;
       if (overwritesEqual(ch.permission_overwrites, buyerCat.permission_overwrites)) {
         add(6, label(ch) + ": 購入者専用カテゴリと同期したまま（全購入者に見える恐れ）");
       }
@@ -2735,7 +2738,7 @@ async function handleCloneCategory(d) {
     return;
   }
   const overwriteCount = (source.permission_overwrites || []).length;
-  const sameNameExists = channels.some((c) => c.type === 4 && c.name === name);
+  const sameNameExists = channels.some((c) => c.type === 4 && bareChannelName(c.name) === bareChannelName(name));
   const key = Math.random().toString(36).slice(2, 10);
   pendingCloneCategories.set(key, {
     guildId,
@@ -2933,10 +2936,10 @@ async function handleFixBuyer(d){
  const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
  const roles=await api("GET","/guilds/"+d.guild_id+"/roles");
  let n=0;
- const buyerCatId=(guildVendingConfig(d.guild_id)||{}).buyerCategoryId || (channels.find(c=>c.type===4&&c.name==="購入者専用")||{}).id;
+ const buyerCatId=(guildVendingConfig(d.guild_id)||{}).buyerCategoryId || (channels.find(c=>c.type===4&&bareChannelName(c.name)==="購入者専用")||{}).id;
  if(!buyerCatId){await editDeferred(d,"購入者専用カテゴリが見つからなかったよ。/vending-setup の buyer_category_id で設定してね。");return;}
  for(const ch of channels.filter(c=>c.parent_id===buyerCatId&&c.type===0)){
-  const base=ch.name.replace(/-購入者専用$/,""); let role=roles.find(r=>r.name===base+"-購入者専用購入者"||r.name===base+"購入者専用購入者"||r.name===base+"購入者"||r.name===ch.name+"-購入者専用購入者");
+  const base=bareChannelName(ch.name).replace(/-購入者専用$/,""); let role=roles.find(r=>r.name===base+"-購入者専用購入者"||r.name===base+"購入者専用購入者"||r.name===base+"購入者"||r.name===ch.name+"-購入者専用購入者");
   if(!role){role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:base+"-購入者専用購入者",color:0x8F8CC3,permissions:"1024"});roles.push(role);}
   const cat=channels.find(c=>c.id===buyerCatId);
   const overwrites=explicitBuyerOverwrites(d.guild_id,role.id,roles);
@@ -2987,7 +2990,7 @@ async function handleCreateProductModal(d, catId) {
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const cat = channels.find((c) => c.id === catId && c.type === 4);
   const buyerCatId = (guildVendingConfig(d.guild_id) || {}).buyerCategoryId;
-  const buyerCat = channels.find((c) => c.type === 4 && (buyerCatId ? c.id === buyerCatId : c.name === "購入者専用"));
+  const buyerCat = channels.find((c) => c.type === 4 && (buyerCatId ? c.id === buyerCatId : bareChannelName(c.name) === "購入者専用"));
   if (!cat) { await editDeferred(d, "カテゴリが見つからなかったよ。"); return; }
   if (!buyerCat) { await editDeferred(d, "購入者専用カテゴリが見つからなかったよ。先にカテゴリを作って /vending-setup の buyer_category_id で設定してね。"); return; }
   const product = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, parent_id: catId, permission_overwrites: cat.permission_overwrites || [] });
@@ -3036,7 +3039,7 @@ async function handleProductModal(d) {
   await deferInteraction(d);
   const channels = await api("GET", "/guilds/" + d.guild_id + "/channels");
   const productCategoryId = (guildVendingConfig(d.guild_id) || {}).productCategoryId || null;
-  let ch = channels.find((c) => c.parent_id === productCategoryId && c.name === name);
+  let ch = channels.find((c) => c.parent_id === productCategoryId && bareChannelName(c.name) === bareChannelName(name));
   if (!ch) ch = await api("POST", "/guilds/" + d.guild_id + "/channels", { name, type: 0, ...(productCategoryId ? { parent_id: productCategoryId } : {}), topic: values.app_name + " " + values.version + "｜" + values.price + "円" });
   const lines = String(values.description || "").split("\n").map((x) => x.trim()).filter(Boolean);
   const summary = lines[0] || "";
@@ -3978,7 +3981,7 @@ async function handleVendingAddModal(d) {
   vending.products[id] = { id, name: fullName, version: f.version || null, price, stock: -1,
     category: cats.includes(f.category) ? f.category : "その他",
     deliveryText: f.delivery || VENDING_DEFAULT_DELIVERY, roleId: null };
-  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=normalizeRoleBase(f.name); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>c.name===norm||c.name===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=[ch.name+"-購入者専用購入者",ch.name+"購入者専用購入者",...buyerRoleNameCandidates(f.name)].map(name=>roles.find(r=>r.name===name)).find(Boolean); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:ch.name+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id; vending.products[id].roleIdsByGuild={[d.guild_id]:role.id};}}catch(e){}
+  try{const chs=await api("GET","/guilds/"+d.guild_id+"/channels"); const norm=normalizeRoleBase(f.name); const alias={"ポケモンgo":"pokemogo","youtube-music":"yt-music","discord-phoenix":"discordphoenix","twitter-x":"twitter-x"}[norm]||norm; const ch=chs.find(c=>bareChannelName(c.name)===norm||bareChannelName(c.name)===alias); if(ch){const roles=await api("GET","/guilds/"+d.guild_id+"/roles"); let role=[bareChannelName(ch.name)+"-購入者専用購入者",bareChannelName(ch.name)+"購入者専用購入者",...buyerRoleNameCandidates(f.name)].map(name=>roles.find(r=>r.name===name)).find(Boolean); if(!role) role=await api("POST","/guilds/"+d.guild_id+"/roles",{name:bareChannelName(ch.name)+"購入者専用購入者",color:0x8F8CC3,permissions:"1024"}); vending.products[id].roleId=role.id; vending.products[id].roleIdsByGuild={[d.guild_id]:role.id};}}catch(e){}
   saveVending();
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "商品「" + fullName + "」を追加したよ（" + price + "円 / " + vending.products[id].category + "）。" });
