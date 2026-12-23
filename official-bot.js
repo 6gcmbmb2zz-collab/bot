@@ -345,6 +345,7 @@ if (process.argv.includes("--self-test")) {
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
+  if(["〔🎵〕┊spotify","〔⚡〕┊ポケモンgo","〔💚〕┊line","〔🍿〕┊原神"].sort(channelSortCompare).map(bareChannelName).join(",")!=="ポケモンgo,原神,line,spotify") throw new Error("チャンネル並べ替え順が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
   if(!isProtectedChannel({id:YAY_CONTROL_CHANNEL_ID},MAIN_GUILD_ID)) throw new Error("保護チャンネル判定が不正");
@@ -435,6 +436,8 @@ function selectRowsPaged(customId, options, placeholder, page, pagePrefix){
 function isStaffRoleName(name){return /^(admin|administrator|staff|運営|スタッフ|管理者)$/i.test(String(name||"").trim());}
 // 装飾付きチャンネル名「〔🛒〕┊自販機」「👑┊運営」から素の名前を取り出す。名前判定は必ずこれを通す。
 function bareChannelName(name){return String(name||"").replace(/^〔[^〕]*〕┊/,"").replace(/^[^┊]{1,4}┊/,"");}
+// 並べ替えは五十音（日本語）からアルファベット順。
+function channelSortCompare(a,b){const x=bareChannelName(a),y=bareChannelName(b);const gx=/^[A-Za-z0-9]/.test(x)?1:0,gy=/^[A-Za-z0-9]/.test(y)?1:0;return gx-gy||x.localeCompare(y,"ja",{numeric:true,sensitivity:"base"});}
 function roleHasDangerousPerms(role){
   try{ return (BigInt(role&&role.permissions||"0") & DANGEROUS_ROLE_PERMS)!==0n; }catch(e){ return true; }
 }
@@ -1271,8 +1274,8 @@ async function handleDeleteChannelsCat(d, catId, page) {
   });
 }
 const deleteChannelsSelections=new Map();
-async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>bareChannelName(a.name).localeCompare(bareChannelName(b.name),"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); n+=targets.length;} await editDeferred(d,n+"個並べ替えたよ。");}
-async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>bareChannelName(a.name).localeCompare(bareChannelName(b.name),"ja")); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
+async function handleSortChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const cfg=guildVendingConfig(d.guild_id)||{}; const protectedCats=new Set([cfg.categoryId,cfg.buyerCategoryId,"1581252779140325427","1581570613988818984"].filter(Boolean)); let n=0; for(const cat of channels.filter(c=>c.type===4&&!protectedCats.has(c.id))){const targets=channels.filter(c=>c.parent_id===cat.id).sort((a,b)=>channelSortCompare(a.name,b.name)); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); n+=targets.length;} await editDeferred(d,n+"個並べ替えたよ。");}
+async function handleSortTicketChannels(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} const cfg=guildVendingConfig(d.guild_id); if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは先に /vending-setup でチケットカテゴリを設定してね。"});return;} await deferInteraction(d); const channels=await api("GET","/guilds/"+d.guild_id+"/channels"); const targets=channels.filter(c=>c.parent_id===cfg.categoryId).sort((a,b)=>channelSortCompare(a.name,b.name)); if(targets.length) await api("PATCH","/guilds/"+d.guild_id+"/channels",targets.map((c,i)=>({id:c.id,position:i}))).catch(()=>{}); await editDeferred(d,targets.length+"個並べ替えたよ。");}
 async function handleDeleteChannelsForm(d,page=0){
  if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
  const channels=await api("GET","/guilds/"+d.guild_id+"/channels");
