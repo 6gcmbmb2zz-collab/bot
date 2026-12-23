@@ -169,6 +169,12 @@ const COMMANDS = [
     ],
   },
   {
+    name: "saku",
+    description: "このチャンネルを消す（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -5162,6 +5168,29 @@ function connect() {
         try { await handlePurgeConfirm(d); } catch (e) { console.error("purge確認に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "purge-word") {
         try { await handlePurgeWord(d); } catch (e) { console.error("purge-wordに失敗:", e.message); try { await editDeferred(d, "削除に失敗: " + e.message); } catch (e2) {} }
+      } else if (d.type === 2 && d.data && d.data.name === "saku") {
+        try {
+          if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
+          else {
+            await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+              type: 4,
+              data: { flags: 64, content: "このチャンネルを消す？ 元に戻せないよ。",
+                components: [{ type: 1, components: [
+                  { type: 2, style: 4, label: "消す", custom_id: "saku-confirm" },
+                ] }] },
+            });
+          }
+        } catch (e) { console.error("sakuに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "saku-confirm") {
+        try {
+          if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
+          else {
+            const orphan = Object.values(vending.orders).find((o) => o.channelId === d.channel_id && (o.status === "waiting"||o.status==="confirming"));
+            if (orphan) { if(orphan.everPaid) revertPendingOrder(orphan); else {orphan.status="cancelled";orphan.pendingAmount=0;} saveVending(); }
+            await replyInteraction(d, { content: "消すね。" });
+            await api("DELETE", "/channels/" + d.channel_id);
+          }
+        } catch (e) { console.error("saku削除に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ticket-delete") {
         try {
           if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); }
