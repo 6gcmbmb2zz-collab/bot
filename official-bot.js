@@ -3303,7 +3303,7 @@ function syncGuildIds(){ normalizeVending(); return vending.config.syncGuildIds.
 // どちらかで「実績数-数字」に変えたら、もう片方も同じ名前にする。
 async function syncJissekiChannelName(d){
   try{
-    if(!d||!d.guild_id||!/^実績数-\d+$/.test(String(d.name||""))) return;
+    if(!d||!d.guild_id||!/^実績数-\d+$/.test(bareChannelName(d.name))) return;
     const src=guildVendingConfig(d.guild_id);
     if(!src||String(src.logChannelId||"")!==String(d.id)) return;
     for(const gid of syncGuildIds()){
