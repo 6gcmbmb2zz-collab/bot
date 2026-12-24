@@ -68,6 +68,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "vending-seed-renewal",
+    description: "リニューアル商品をカテゴリごとに自販機へ登録する（管理者のみ）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "vending-clear-products",
     description: "自販機の商品を全部削除する（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -2943,7 +2949,8 @@ async function expireWaitingOrders(){
   }
   if(changed) saveVending();
 }
-const VENDING_CAT_ORDER = ["サービス", "ゲーム", "アプリ", "SNS", "その他"];
+const VENDING_CAT_ORDER = ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス", "SNS", "その他"];
+const VENDING_CATEGORIES = ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス"];
 function vendingSortCats(cats) {
   return [...cats].sort((a, b) => {
     const ia = VENDING_CAT_ORDER.indexOf(a), ib = VENDING_CAT_ORDER.indexOf(b);
@@ -2955,8 +2962,8 @@ function vendingSortedProducts(items) {
   return [...items].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
 }
 function vendingPanelEmbed() { return vendingPanelMessages()[0].embeds[0]; }
-function vendingPanelMessages() {
-  const items = vendingSortedProducts(Object.values(vending.products));
+function vendingPanelMessages(catFilter) {
+  const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!catFilter || (x.category||"その他")===catFilter));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   const fields=[];
   for(const c of cats){
@@ -2976,12 +2983,12 @@ function vendingPanelMessages() {
   for(const f of fields){
     const len=f.name.length+f.value.length;
     if(curFields.length && (curFields.length>=25 || curChars+len>5500)){
-      messages.push({embeds:[{title:messages.length?"自販機（続き）":"自販機",color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
+      messages.push({embeds:[{title:messages.length?"自販機（続き）":(catFilter?catFilter+"自販機":"自販機"),color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
       curFields=[]; curChars=100;
     }
     curFields.push(f); curChars+=len;
   }
-  messages.push({embeds:[{title:messages.length?"自販機（続き）":"自販機",color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
+  messages.push({embeds:[{title:messages.length?"自販機（続き）":(catFilter?catFilter+"自販機":"自販機"),color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
   messages[0].components=vendingPanelComponents();
   return messages;
 }
@@ -3036,6 +3043,21 @@ async function vendingRefreshPanel() {
     const primary=primaryByChannel.get(cfg.panelChannelId);
     if(primary.panelMessageIds && JSON.stringify(cfg.panelMessageIds||[])!==JSON.stringify(primary.panelMessageIds)){
       cfg.panelMessageIds=[...primary.panelMessageIds]; cfg.panelMessageId=primary.panelMessageId; changed=true;
+    }
+  }
+  for(const cfg of Object.values(vending.guilds)){
+    if(!cfg.panelChannels) continue;
+    for(const [cat,pc] of Object.entries(cfg.panelChannels)){
+      if(!pc || !pc.channelId) continue;
+      const catMessages=vendingPanelMessages(cat);
+      const ids=[...(pc.messageIds||[])]; const newIds=[];
+      for(let i=0;i<catMessages.length;i++){
+        const body={content:"",embeds:catMessages[i].embeds,components:catMessages[i].components||[]};
+        if(ids[i]){ try{ await api("PATCH","/channels/"+pc.channelId+"/messages/"+ids[i],body); newIds.push(ids[i]); continue; }catch(e){ if(!/-> 404/.test(e.message)){ newIds.push(ids[i]); continue; } } }
+        try{ const m=await api("POST","/channels/"+pc.channelId+"/messages",body); newIds.push(m.id); }catch(e){}
+      }
+      for(const extra of ids.slice(catMessages.length)) await api("DELETE","/channels/"+pc.channelId+"/messages/"+extra).catch(()=>{});
+      if(newIds.length && JSON.stringify(newIds)!==JSON.stringify(ids)){ pc.messageIds=newIds; changed=true; }
     }
   }
   if(changed){ mirrorMainGuildConfig(); saveVending(); }
@@ -3154,16 +3176,46 @@ async function handleVendingAdd(d) {
   await replyInteraction(d, { content: "商品「" + name + "」を登録したよ（" + vending.products[id].price + "円 / 在庫" +
     (vending.products[id].stock < 0 ? "無制限" : vending.products[id].stock) + "）。パネルがあれば自動で更新されるよ。" });
 }
+
+async function handleVendingSeedRenewal(d) {
+  if (!(await vendingAdminOnly(d))) return;
+  const P=[
+    ["sns・サブスク","Discord改造版",300],["sns・サブスク","Spotify改造版",300],["sns・サブスク","Telegram改造版",300],
+    ["sns・サブスク","TikTok改造版",300],["sns・サブスク","Twitch改造版",300],["sns・サブスク","Twitter（X）改造版",300],
+    ["sns・サブスク","YouTube改造版",300],["sns・サブスク","YouTube Music改造版",300],["sns・サブスク","Instagram改造版",300],
+    ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
+    ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
+    ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],
+    ["エミュレータ","Andarium（Androidエミュレータ）",300],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
+    ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
+    ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
+    ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
+    ["サービス","アプリ複製（1種類）",100,1],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
+    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],
+  ];
+  const excluded=new Set(vending.config.permanentExcludedIds||[]);
+  for(const [category,name,price,ex] of P){
+    const id=name.toLowerCase().replace(/\s+/g,"-").slice(0,60);
+    vending.products[id]={id,name,category,price,stock:-1,deliveryText:(vending.products[id]&&vending.products[id].deliveryText)||VENDING_DEFAULT_DELIVERY,roleId:(vending.products[id]&&vending.products[id].roleId)||null};
+    if(ex) excluded.add(id);
+  }
+  vending.config.permanentExcludedIds=[...excluded];
+  saveVending(); await vendingRefreshPanel();
+  await replyInteraction(d,{content:"リニューアル商品"+P.length+"件をカテゴリごとに登録したよ。各カテゴリ自販機チャンネルで /vending-panel を打ってね。"});
+}
 async function handleVendingPanel(d) {
   if (!(await vendingAdminOnly(d))) return;
   const cfg = guildVendingConfig(d.guild_id);
   if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "先にこのサーバーで /vending-setup をやってね。" }); return; }
+  let catFilter=null;
+  try{ const ch=await api("GET","/channels/"+d.channel_id); const bare=bareChannelName(ch.name||""); catFilter=VENDING_CATEGORIES.find(c=>bare===c+"自販機")||null; }catch(e){}
   const ids=[];
-  for(const msgBody of vendingPanelMessages()){
+  for(const msgBody of vendingPanelMessages(catFilter)){
     const msg=await api("POST","/channels/"+d.channel_id+"/messages",msgBody);
     ids.push(msg.id);
   }
-  cfg.panelChannelId=d.channel_id; cfg.panelMessageIds=ids; cfg.panelMessageId=ids[0];
+  if(catFilter){ if(!cfg.panelChannels) cfg.panelChannels={}; cfg.panelChannels[catFilter]={channelId:d.channel_id,messageIds:ids}; }
+  else { cfg.panelChannelId=d.channel_id; cfg.panelMessageIds=ids; cfg.panelMessageId=ids[0]; }
   mirrorMainGuildConfig(); saveVending();
   await replyInteraction(d,{content:"自販機パネルを投稿したよ。"});
 }
@@ -4421,7 +4473,7 @@ function connect() {
       } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("vending-")) {
         const handlers = {
           "vending-setup": handleVendingSetup,
-          "vending-panel": handleVendingPanel, "vending-permanent-excluded": handleVendingPermanentExcluded, "vending-import": handleVendingImport, "vending-clear-products": handleVendingClearProducts,
+          "vending-panel": handleVendingPanel, "vending-seed-renewal": handleVendingSeedRenewal, "vending-permanent-excluded": handleVendingPermanentExcluded, "vending-import": handleVendingImport, "vending-clear-products": handleVendingClearProducts,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-panel-update") {
