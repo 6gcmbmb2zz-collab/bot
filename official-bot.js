@@ -2749,6 +2749,32 @@ async function syncJissekiChannelName(d){
     }
   }catch(e){ console.error("実績数チャンネル名の同期に失敗:",e.message); }
 }
+let jissekiCountTimer=null;
+function scheduleJissekiCount(){
+  if(jissekiCountTimer) return;
+  jissekiCountTimer=setTimeout(async()=>{
+    jissekiCountTimer=null;
+    try{
+      const mainCfg=vending.guilds[MAIN_GUILD_ID];
+      const cid=mainCfg&&mainCfg.logChannelId;
+      if(!cid) return;
+      let count=0,before=null;
+      while(true){
+        const msgs=await api("GET","/channels/"+cid+"/messages?limit=100"+(before?"&before="+before:""));
+        if(!Array.isArray(msgs)||!msgs.length) break;
+        count+=msgs.length; before=msgs[msgs.length-1].id;
+        if(msgs.length<100) break;
+      }
+      const name="〔🏆〕┊実績数-"+count;
+      for(const gid of syncGuildIds()){
+        const c=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
+        if(!c) continue;
+        const ch=await api("GET","/channels/"+c).catch(()=>null);
+        if(ch&&ch.name!==name) await api("PATCH","/channels/"+c,{name}).catch(e=>console.error("実績数更新に失敗:",e.message));
+      }
+    }catch(e){ console.error("実績数更新に失敗:",e.message); }
+  },30000);
+}
 function storeNameFor(guildId){ const c=vending.guilds[String(guildId)]; return (c&&c.storeName)||(String(guildId)===MAIN_GUILD_ID?"本店":String(guildId)===SECOND_GUILD_ID?"2号店":"店舗"); }
 function saveVending() {
   try {
@@ -4102,6 +4128,7 @@ async function handleJissekiModal(d){
     {name:"💬 感想",value:v.comment.slice(0,1024)},
     {name:"⭐ 評価",value:"⭐".repeat(rating)+" ("+rating+"/5) 😄"},
   ],timestamp:new Date().toISOString()}]},d.guild_id);
+  scheduleJissekiCount();
   // 古い記録を掃除
   for(const [uid,x] of Object.entries(vending.config.jissekiLast)) if(now-(x.at||0)>7*24*3600*1000) delete vending.config.jissekiLast[uid];
   saveVending();
@@ -4532,6 +4559,7 @@ function connect() {
       ticketChannelParents.delete(d.id);
     } else if (op === 0 && t === "MESSAGE_CREATE") {
       const mcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
+      if (mcfg && String(d.channel_id) === String(mcfg.logChannelId || "")) scheduleJissekiCount();
       if (d.author && !d.author.bot && d.author.id !== botUserId && !(mcfg && String(d.author.id) === String(mcfg.notifyUserId))) {
         if (!ticketChannelParents.has(d.channel_id) && d.guild_id) await refreshTicketChannelParents(d.guild_id);
         if (mcfg && ticketChannelParents.get(d.channel_id) === mcfg.categoryId) await notifyTicketOwner("チケットでメッセージだよ：<#" + d.channel_id + "> " + (d.author.username || "") + " さん");
