@@ -3614,6 +3614,40 @@ async function handleVendingPermanentExcluded(d) {
     : "対象外の商品はないよ。";
   await replyInteraction(d, { content: "永久更新の対象外一覧\n\n" + body });
 }
+
+function xmlEsc(t){return String(t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+async function sendTicketScreenshotDM(channelId){
+  try{
+    const order=Object.values(vending.orders).find((o)=>o.channelId===channelId);
+    if(!order||!order.userId) return;
+    const msgs=await api("GET","/channels/"+channelId+"/messages?limit=100");
+    const list=(Array.isArray(msgs)?msgs:[]).slice().reverse();
+    const lines=[];
+    for(const m of list){
+      const name=(m.author&&(m.member&&m.member.nick||m.author.global_name||m.author.username))||"unknown";
+      const when=m.timestamp?new Date(m.timestamp).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}):"";
+      lines.push({head:true,text:name+"  "+when});
+      const body=[m.content||"",...((m.embeds||[]).map(e=>[e.title,e.description].filter(Boolean).join("\n"))),...((m.attachments||[]).map(a=>"[添付] "+a.filename))].filter(Boolean).join("\n")||"(内容なし)";
+      for(const para of body.split("\n")){
+        let rest=para||" ";
+        while(rest.length>44){lines.push({text:rest.slice(0,44)});rest=rest.slice(44);}
+        lines.push({text:rest});
+      }
+      lines.push({text:""});
+    }
+    const shown=lines.slice(-220);
+    const H=90+shown.length*26+30;
+    let y=80; let texts="";
+    for(const l of shown){texts+='<text x="36" y="'+y+'" font-size="'+(l.head?19:18)+'" font-weight="'+(l.head?"700":"400")+'" fill="'+(l.head?"#ffffff":"#dbdee1")+'">'+xmlEsc(l.text)+"</text>";y+=26;}
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="900" height="'+H+'"><rect width="900" height="'+H+'" fill="#313338"/><text x="36" y="44" font-size="26" font-weight="700" fill="#ffffff">注文チケット #'+xmlEsc(order.id||"")+'</text><g font-family="sans-serif">'+texts+"</g></svg>";
+    const dm=await api("POST","/users/@me/channels",{recipient_id:order.userId});
+    const form=new FormData();
+    form.append("files[0]",new Blob([svg],{type:"image/svg+xml"}),"ticket.svg");
+    form.append("payload_json",JSON.stringify({content:"注文チケットを閉じました。記録のスクリーンショットを送ります。\nご利用ありがとうございました。",allowed_mentions:{parse:[]}}));
+    const res=await fetch(API+"/channels/"+dm.id+"/messages",{method:"POST",headers:{Authorization:"Bot "+token},body:form,signal:AbortSignal.timeout(15000)});
+    if(!res.ok) console.error("チケットDM送信に失敗:",res.status);
+  }catch(e){console.error("チケットDM送信に失敗:",e.message);}
+}
 async function handleVendingOpen(d) {
   const cfg = guildVendingConfig(d.guild_id);
   if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "このサーバーでは自販機はまだ設定されていないよ。運営に /vending-setup を頼んでね。" }); return; }
@@ -4735,6 +4769,7 @@ function connect() {
           else {
             const orphan = Object.values(vending.orders).find((o) => o.channelId === d.channel_id && (o.status === "waiting"||o.status==="confirming"));
             if (orphan) { if(orphan.everPaid) revertPendingOrder(orphan); else {orphan.status="cancelled";orphan.pendingAmount=0;} saveVending(); }
+            await sendTicketScreenshotDM(d.channel_id);
             await replyInteraction(d, { content: "消すね。" });
             await api("DELETE", "/channels/" + d.channel_id);
           }
@@ -4779,6 +4814,7 @@ function connect() {
             // 在庫予約と「入金待ちが残って再注文できない」状態を残さない
             const orphan = Object.values(vending.orders).find((o) => o.channelId === d.channel_id && (o.status === "waiting"||o.status==="confirming"));
             if (orphan) { if(orphan.everPaid) revertPendingOrder(orphan); else {orphan.status="cancelled";orphan.pendingAmount=0;} saveVending(); }
+            await sendTicketScreenshotDM(d.channel_id);
             await replyInteraction(d, { content: "消すね。" });
             await api("DELETE", "/channels/" + d.channel_id);
           }
