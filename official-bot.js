@@ -2975,8 +2975,7 @@ function vendingPanelMessages(catFilter) {
     }
     if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
   }
-  const statusText = currentSupportStatus().message + "\n\n";
-  const desc=statusText + (items.length
+  const desc=(items.length
       ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. 表示されるリンクから合計金額を入金する\n\n運営が入金を確認したら、商品をお渡しします。"
       : "商品はまだ登録されていません。");
   const messages=[]; let curFields=[], curChars=desc.length+100;
