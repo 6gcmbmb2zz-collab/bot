@@ -2976,7 +2976,7 @@ function vendingOptionsFor(productIds) {
   for (const id of productIds) {
     const p = vending.products[id]; if (!p) continue;
     for (const n of VENDING_OPTION_NAMES[p.name] || []) if (!names.includes(n)) names.push(n);
-    if (["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category)) {
+    if (["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category) || p.name === "アプリ複製（1種類）") {
       for (const n of ["導入サポート", "完全サポート"]) if (!names.includes(n)) names.push(n);
     }
   }
@@ -2984,7 +2984,7 @@ function vendingOptionsFor(productIds) {
 }
 const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート"]);
 function vendingHasOptions(p) {
-  return !!(VENDING_OPTION_NAMES[p.name] || ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category));
+  return !!(VENDING_OPTION_NAMES[p.name] || ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category) || p.name === "アプリ複製（1種類）");
 }
 const VENDING_DESCRIPTIONS = {
   "Discord改造版": "プラグイン追加・テーマ変更・既読高速化ができるDiscordです。",
