@@ -3643,15 +3643,10 @@ async function sendTicketScreenshotDM(channelId){
     let fileData=svg,fileType="image/svg+xml",fileName="ticket.svg";
     try{
       const {Resvg}=require("@resvg/resvg-js");
-      const chars=[...new Set(svg.replace(/<[^>]+>/g,""))];
-      const bufs=[];
-      for(let i=0;i<chars.length;i+=150){
-        const chunk=chars.slice(i,i+150).join("");
-        const css=await (await fetch("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&text="+encodeURIComponent(chunk),{headers:{"User-Agent":"Mozilla/5.0 Chrome/120"},signal:AbortSignal.timeout(15000)})).text();
-        const urls=[...css.matchAll(/url\((https:[^)]+)\)/g)].map(m=>m[1]);
-        for(const u of urls) bufs.push(Buffer.from(await (await fetch(u,{signal:AbortSignal.timeout(15000)})).arrayBuffer()));
+      if(!global.__ticketFont){
+        global.__ticketFont=Buffer.from(await (await fetch("https://github.com/google/fonts/raw/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",{signal:AbortSignal.timeout(30000)})).arrayBuffer());
       }
-      if(!bufs.length) throw new Error("フォント取得失敗");
+      const bufs=[global.__ticketFont];
       const png=new Resvg(svg.replace('font-family="sans-serif"','font-family="Noto Sans JP"'),{font:{fontBuffers:bufs,loadSystemFonts:false,defaultFontFamily:"Noto Sans JP"}}).render().asPng();
       fileData=png;fileType="image/png";fileName="ticket.png";
     }catch(e){console.error("PNG化に失敗、SVGで送ります:",e.message);}
