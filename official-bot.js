@@ -4899,7 +4899,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
 
 (async () => {
   try { loadVending();
-    for(const [nm,cat,pr] of [["ブロスタ改造版","ゲーム",500],["Netflix","sns・サブスク",300]]){
+    if(vending.products["Netflix"] && !vending.products["Netflix改造版"]){ const o=vending.products["Netflix"]; delete vending.products["Netflix"]; o.id="Netflix改造版"; o.name="Netflix改造版"; vending.products["Netflix改造版"]=o; saveVending(); }
+    for(const [nm,cat,pr] of [["ブロスタ改造版","ゲーム",500],["Netflix改造版","sns・サブスク",300]]){
       const exist=Object.values(vending.products).find(x=>x.name===nm);
       if(exist && exist.price!==pr){ exist.price=pr; saveVending(); }
       if(!exist){
