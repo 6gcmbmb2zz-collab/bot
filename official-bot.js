@@ -3904,7 +3904,7 @@ function rankingEntries(){
   const eventsStartedAt=(vending.config&&vending.config.rankingEventsStartedAt)||(events.length?Math.min(...events.map(e=>e.at||Infinity)):0);
   for(const e of events){
     eventOrderIds.add(String(e.orderId));
-    if(e.at>resetAt && !excluded.has(String(e.userId))) entries.push(e);
+    if(e.at>resetAt && !excluded.has(String(e.userId))) entries.push({...e,guildId:e.guildId||(vending.orders[e.orderId]&&vending.orders[e.orderId].guildId)});
   }
   // 旧データ（イベント記録前）の入金済み注文
   for(const o of Object.values(vending.orders)){
@@ -3913,7 +3913,7 @@ function rankingEntries(){
     if(eventOrderIds.has(String(o.id))) continue;
     const at=o.paidAt||o.createdAt||0;
     if(eventsStartedAt && at>=eventsStartedAt) continue;
-    if(at>resetAt && !excluded.has(String(o.userId))) entries.push({orderId:o.id,userId:o.userId,amount:o.paidAmount||o.price||0,at,productName:o.productName});
+    if(at>resetAt && !excluded.has(String(o.userId))) entries.push({orderId:o.id,userId:o.userId,amount:o.paidAmount||o.price||0,at,productName:o.productName,guildId:o.guildId});
   }
   return entries.sort((a,b)=>(b.amount||0)-(a.amount||0)).filter((e,i,arr)=>arr.findIndex(x=>String(x.userId)===String(e.userId))===i);
 }
@@ -3939,7 +3939,7 @@ async function updateRankingInner(onlyGuildId) {
   const embeds=await Promise.all(top.map(async (o,i)=>{
     let avatar=null;
     try{ avatar=await rankingAvatar(o.userId); }catch(e){}
-    return {title:(i+1)+"位　"+o.amount+"円",description:"<@"+o.userId+">\n"+String(o.productName||"").slice(0,500),color:0x8F8CC3,thumbnail:avatar?{url:avatar}:undefined};
+    return {title:(i+1)+"位　"+o.amount+"円",description:"<@"+o.userId+">\n購入店舗："+(o.guildId?storeNameFor(o.guildId):"不明")+"\n"+String(o.productName||"").slice(0,500),color:0x8F8CC3,thumbnail:avatar?{url:avatar}:undefined};
   }));
   if(!embeds.length) embeds.push({title:"購入金額ランキング",description:"まだ購入がありません。",color:0x8F8CC3});
   const body={content:"# 購入金額ランキング（1回の購入金額・上位5人）",embeds,allowed_mentions:{parse:[]},components:[{type:1,components:[{type:2,style:4,label:"ランキング初期化（運営のみ）",custom_id:"ranking-reset"},{type:2,style:2,label:"選んで削除（運営のみ）",custom_id:"ranking-del-open"},{type:2,style:1,label:"更新",custom_id:"ranking-update"}]}]};
@@ -4215,7 +4215,7 @@ async function handleVendingConfirm(d) {
     if(!vending.config)vending.config={};
     if(!Array.isArray(vending.config.rankingEvents))vending.config.rankingEvents=[];
     if(!vending.config.rankingEventsStartedAt) vending.config.rankingEventsStartedAt=Date.now();
-    vending.config.rankingEvents.push({orderId:o.id,userId:o.userId,amount:pendingAmount,at:Date.now(),productName:o.productName});
+    vending.config.rankingEvents.push({orderId:o.id,userId:o.userId,amount:pendingAmount,at:Date.now(),productName:o.productName,guildId:o.guildId});
     vending.config.rankingEvents=vending.config.rankingEvents.slice(-1000);
   }
   saveVending();
