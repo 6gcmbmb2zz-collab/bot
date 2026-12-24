@@ -4895,7 +4895,12 @@ process.on("SIGTERM", () => { stopped = true; process.exit(0); });
 process.on("SIGINT", () => { stopped = true; process.exit(0); });
 
 (async () => {
-  try { loadVending(); }
+  try { loadVending();
+    if(!Object.values(vending.products).some(x=>x.name==="ブロスタ改造版")){
+      vending.products["ブロスタ改造版"]={id:"ブロスタ改造版",name:"ブロスタ改造版",price:300,stock:-1,category:"ゲーム",deliveryText:"# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。",roleId:null};
+      saveVending(); console.log("ブロスタ改造版を追加したよ");
+    }
+  }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
   try { startPublicProductsServer(); } catch (e) { console.error("公開API起動失敗（botは続行）:", e.message); }
