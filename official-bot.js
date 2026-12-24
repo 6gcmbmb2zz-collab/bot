@@ -4533,7 +4533,7 @@ function connect() {
         op: 2, // Identify
         d: {
           token,
-          intents: 1 | 2 | 512 | 32768, // Guilds + GuildMembers + GuildMessages + MessageContent
+          intents: 1 | 512 | 32768, // Guilds + GuildMessages + MessageContent（purge-word用）
           properties: { os: "linux", browser: "official-bot-starter", device: "official-bot-starter" },
         },
       }));
@@ -4558,18 +4558,6 @@ function connect() {
     } else if (op === 0 && t === "CHANNEL_UPDATE") {
       ticketChannelParents.set(d.id, d.parent_id || null);
       await syncJissekiChannelName(d);
-    } else if (op === 0 && t === "GUILD_MEMBER_REMOVE") {
-      try {
-        const chs = await api("GET", "/guilds/" + d.guild_id + "/channels");
-        const ch = Array.isArray(chs) && chs.find((c) => bareChannelName(c.name) === "退出ログ");
-        if (ch) {
-          const u = d.user || {};
-          await api("POST", "/channels/" + ch.id + "/messages", { embeds: [{ title: "🚪 メンバーが退出しました", color: 0xED4245,
-            description: "**" + (u.global_name || u.username || "unknown") + "**（@" + (u.username || "unknown") + "）\nID: `" + (u.id || "") + "`",
-            thumbnail: u.avatar ? { url: "https://cdn.discordapp.com/avatars/" + u.id + "/" + u.avatar + ".png?size=128" } : undefined,
-            timestamp: new Date().toISOString() }] });
-        }
-      } catch (e) { console.error("退出ログに失敗:", e.message); }
     } else if (op === 0 && t === "CHANNEL_DELETE") {
       ticketChannelParents.delete(d.id);
     } else if (op === 0 && t === "MESSAGE_CREATE") {
