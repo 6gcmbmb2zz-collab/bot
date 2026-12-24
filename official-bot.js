@@ -2982,6 +2982,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware"]);
 function vendingHasOptions(p) {
   return !!(VENDING_OPTION_NAMES[p.name] || ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category));
 }
@@ -3024,7 +3025,7 @@ const VENDING_DESCRIPTIONS = {
   "完全サポート": "1つのIPAの使い方を動画とファイルで完全サポートします。",
 };
 function vendingPanelMessages(catFilter) {
-  const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!catFilter || (x.category||"その他")===catFilter));
+  const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   const fields=[];
   for(const c of cats){
@@ -3627,7 +3628,7 @@ async function handleVendingOpen(d) {
     return;
   }
   const waitingCounts = vendingWaitingCounts();
-  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => vendingAvailable(p, waitingCounts) > 0);
+  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
   if (!all.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   const cats = vendingSortCats([...new Set(all.map((p) => p.category).filter(Boolean))]);
   if (cats.length > 1) {
@@ -3648,7 +3649,7 @@ async function handleVendingOpen(d) {
 async function handleVendingCat(d, catArg, page=0) {
   const cat = catArg || (d.data.values || [])[0];
   const waitingCounts = vendingWaitingCounts();
-  const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && vendingAvailable(p, waitingCounts) > 0);
+  const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
   if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
