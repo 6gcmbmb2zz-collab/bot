@@ -1329,7 +1329,7 @@ async function handleSetupTalk(d) {
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
 const BUYER_APPS = [
-  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "サブスク見放題アドオン", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "androidエミュレータ", "pspエミュレータ", "psp-rom（ソフト）", "psvita・3dsエミュレータ", "psvita・3ds-rom（ソフト）", "3ds-seed＆key", "3ds-firmware", "switchエミュレータ", "switch-rom（ソフト）", "switch-firmware", "アプリ複製（1種類）",
+  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "サブスク見放題アドオン", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "androidエミュレータ", "pspエミュレータ", "psvita・3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）",
 ];
 const BUYER_CATEGORY_NAME = "購入者専用";
 const PERM_READ_HISTORY = 65536n; // 1<<16
@@ -3247,10 +3247,10 @@ async function handleVendingSeedRenewal(d) {
     ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
     ["アプリ","サブスク見放題アドオン",100],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],
-    ["エミュレータ","Androidエミュレータ",300],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100],
-    ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100],
-    ["エミュレータ","3DS seed＆key",100],["エミュレータ","3DS firmware",100],
-    ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200],["エミュレータ","Switch firmware",200],
+    ["エミュレータ","Androidエミュレータ",300],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
+    ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
+    ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
+    ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],
   ];
