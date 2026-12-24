@@ -2963,16 +2963,76 @@ function vendingSortedProducts(items) {
   return [...items].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
 }
 function vendingPanelEmbed() { return vendingPanelMessages()[0].embeds[0]; }
+
+const VENDING_OPTION_NAMES = {
+  "PSPエミュレータ": ["PSP ROM（ソフト）"],
+  "PSVita・3DSエミュレータ": ["PSVita・3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
+  "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware"],
+  "サブスク見放題・画面共有可": ["サブスク見放題アドオン"],
+};
+function vendingOptionsFor(productIds) {
+  const inCart = new Set(productIds);
+  const names = [];
+  for (const id of productIds) {
+    const p = vending.products[id]; if (!p) continue;
+    for (const n of VENDING_OPTION_NAMES[p.name] || []) if (!names.includes(n)) names.push(n);
+    if (["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category)) {
+      for (const n of ["導入サポート", "完全サポート"]) if (!names.includes(n)) names.push(n);
+    }
+  }
+  return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
+}
+function vendingHasOptions(p) {
+  return !!(VENDING_OPTION_NAMES[p.name] || ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category));
+}
+const VENDING_DESCRIPTIONS = {
+  "Discord改造版": "プラグイン追加・テーマ変更・既読高速化ができるDiscordです。",
+  "Spotify改造版": "Premium解放・広告なし・オフライン再生ができるSpotifyです。",
+  "Telegram改造版": "Premium解放・ゴーストモード・削除メッセージ保存ができるTelegramです。",
+  "TikTok改造版": "広告なし・透かしなし保存ができるTikTokです。",
+  "Twitch改造版": "広告ブロックで快適に見られるTwitchです。",
+  "Twitter（X）改造版": "広告なし・動画保存ができるTwitter（X）です。",
+  "YouTube改造版": "広告なし・バックグラウンド再生・ダウンロードができるYouTubeです。",
+  "YouTube Music改造版": "広告なし・バックグラウンド再生ができるYouTube Musicです。",
+  "Instagram改造版": "広告なし・保存・既読を付けずに見られるInstagramです。",
+  "App StoreのIPAを入手できる": "App StoreのIPAや古いバージョンを入手できるIPAです。",
+  "署名・JIT用VPN": "署名・更新とJITに必要なVPNのIPAです。",
+  "サブスク見放題・画面共有可": "色々なサブスクが見られて画面共有もできるIPAです。アドオンが必要です。",
+  "サブスク見放題アドオン": "サブスク見放題を見るために必要なアドオンです。",
+  "JIT・エミュレータの高速化": "JITでエミュレータを高速化できるIPAです。",
+  "iPhoneでDiscord bot起動": "iPhoneでDiscord botを起動できるIPAです。",
+  "iPhoneを軽くする": "キャッシュを一括削除してiPhoneを軽くできるIPAです。",
+  "ポケモンGO改造版": "位置変更・自動歩行・自動捕獲ができるポケモンGOです。",
+  "Roblox改造版": "スクリプトで様々な機能が使えるRobloxです。",
+  "Minecraft": "App Storeより安く買えます。",
+  "妖怪ウォッチ1": "App Storeより安く買えます。",
+  "Apexモバイル": "iPhoneで遊べます。",
+  "Andarium（Androidエミュレータ）": "iPhoneでAndroidが使えるエミュレータです。",
+  "PSPエミュレータ": "セーブ・早送り・チートができるPSPエミュレータです。",
+  "PSP ROM（ソフト）": "PSPのROM（ソフト）1つ分です。",
+  "PSVita・3DSエミュレータ": "PSVitaと3DSどちらも遊べるエミュレータです。",
+  "PSVita・3DS ROM（ソフト）": "PSVita・3DSのROM（ソフト）1つ分です。",
+  "3DS seed＆key": "3DSで必須のseed＆keyです。",
+  "3DS firmware": "3DSで必須のfirmwareです。",
+  "Switchエミュレータ": "セーブ・画面やボタンの並び替えができるSwitchエミュレータです。",
+  "Switch ROM（ソフト）": "SwitchのROM（ソフト）1つ分です。",
+  "Switch firmware": "Switchで必須のfirmwareです。",
+  "アプリ複製（1種類）": "同じアプリを2つ以上入れて別アカウントで使えます。",
+  "仕入れ先（1つ）": "安く仕入れられる仕入れ先1つ分です。",
+  "導入サポート": "動画とファイルで導入を説明します。",
+  "脱獄プロンプト（各）": "AI用の脱獄プロンプト1つ分です。",
+  "完全サポート": "1つのIPAの使い方を動画とファイルで完全サポートします。",
+};
 function vendingPanelMessages(catFilter) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!catFilter || (x.category||"その他")===catFilter));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   const fields=[];
   for(const c of cats){
-    const lines=items.filter(x=>(x.category||"その他")===c).map(x=>"・"+x.name+"　**"+x.price+"円**");
+    const lines=items.filter(x=>(x.category||"その他")===c).map(x=>"**"+x.name+"**　[商品]\n> "+(VENDING_DESCRIPTIONS[x.name]||"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。")+"\n価格:"+x.price+"円 | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(vendingHasOptions(x)?"あり":"なし")+" | 最大注文数:99個");
     let chunk="", part=1;
     for(const line of lines){
-      if(chunk && (chunk+"\n"+line).length>1000){ fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false}); chunk=line; part++; }
-      else chunk=chunk?chunk+"\n"+line:line;
+      if(chunk && (chunk+"\n\n"+line).length>1000){ fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false}); chunk=line; part++; }
+      else chunk=chunk?chunk+"\n\n"+line:line;
     }
     if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
   }
@@ -3612,7 +3672,31 @@ async function handleVendingSelect(d) {
   const productIds = [...new Set([...(prev && prev.expires > Date.now()
     ? prev.productIds.filter((id) => vending.products[id]) : []), ...picked])];
   const payType = prev && prev.payType ? prev.payType : "money";
-  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
+  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, optionsAsked: !!(prev && prev.optionsAsked && picked.every((id) => prev.productIds.includes(id))), generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
+  const sel = vendingSelections.get(userId);
+  const options = vendingOptionsFor(productIds);
+  if (options.length && !(sel && sel.optionsAsked)) {
+    if (sel) sel.optionsAsked = true;
+    await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
+      type: 4,
+      data: { flags: 64,
+        content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
+          "\n\nオプションを付けますか？付けるものを選んでください。付けない場合は「付けない」を押してください。",
+        components: [
+          { type: 1, components: [{ type: 3, custom_id: "vending-option-select", placeholder: "オプションを選択", min_values: 1, max_values: options.length,
+            options: options.map((p) => ({ label: p.name.slice(0, 100), value: p.id, description: ("+" + p.price + "円").slice(0, 100) })) }] },
+          { type: 1, components: [{ type: 2, style: 2, label: "付けない", custom_id: "vending-option-skip" }] },
+        ] },
+    });
+    return;
+  }
+  await showVendingCart(d, userId);
+}
+async function showVendingCart(d, userId) {
+  const sel = vendingSelections.get(userId);
+  if (!sel || !sel.productIds.length) { await replyInteraction(d, { content: "カートが空だよ。" }); return; }
+  const productIds = sel.productIds;
+  const payType = sel.payType || "money";
   const baseTotal = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
   const total = payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
@@ -3626,6 +3710,22 @@ async function handleVendingSelect(d) {
         { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
       ] }] },
   });
+}
+async function handleVendingOptionSelect(d) {
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
+  const allowed = new Set(vendingOptionsFor(sel.productIds).map((p) => p.id));
+  sel.productIds = [...new Set([...sel.productIds, ...(d.data.values || []).filter((id) => allowed.has(id))])];
+  sel.expires = Date.now() + 10 * 60 * 1000;
+  await showVendingCart(d, userId);
+}
+async function handleVendingOptionSkip(d) {
+  const userId = d.member && d.member.user ? d.member.user.id : null;
+  const sel = userId ? vendingSelections.get(userId) : null;
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
+  sel.expires = Date.now() + 10 * 60 * 1000;
+  await showVendingCart(d, userId);
 }
 async function openQtyModal(d, sel, offset){
   const batch=sel.productIds.slice(offset,offset+4);
@@ -4563,6 +4663,10 @@ function connect() {
         const uid = d.member && d.member.user ? d.member.user.id : null;
         if (uid) vendingSelections.delete(uid);
         try { await replyInteraction(d, { content: "カートを空にしたよ。" }); } catch (e) {}
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-option-select") {
+        try { await handleVendingOptionSelect(d); } catch (e) { console.error("オプション選択に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-option-skip") {
+        try { await handleVendingOptionSkip(d); } catch (e) { console.error("オプション選択に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-select") {
         try { await handleVendingSelect(d); } catch (e) { console.error("商品選択に失敗:", e.message); }
       } else if (d.type === 5 && d.data && String(d.data.custom_id||"").startsWith("vending-pay-modal")) {
