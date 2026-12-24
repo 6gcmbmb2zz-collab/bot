@@ -98,6 +98,12 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "vending-clear-products",
+    description: "自販機の商品を全部削除する（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "vending-permanent-excluded",
     description: "永久更新の対象外商品一覧を見る（管理者のみ）",
     type: 1,
@@ -341,6 +347,7 @@ if (process.argv.includes("--self-test")) {
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
   if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク") throw new Error("ガイドパネルのボタンが不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
+  if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
   const statusButtons=["available","unavailable","bath","errand","sleep"];
@@ -3871,6 +3878,27 @@ async function handleVendingDelConfirm(d) {
   await vendingRefreshPanel();
   await replyInteraction(d, { content: "消したよ：" + names.join("、") });
 }
+async function handleVendingClearProducts(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
+  const count = Object.keys(vending.products || {}).length;
+  await replyInteraction(d, {
+    content: "自販機の商品" + count + "個を全部消す？ 注文履歴・ランキング・購入者専用・ロールは消えないよ。",
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, label: "全部消す", custom_id: "vending-clear-confirm" },
+      { type: 2, style: 2, label: "やめる", custom_id: "vending-clear-cancel" },
+    ] }],
+  });
+}
+async function handleVendingClearConfirm(d) {
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
+  const count = Object.keys(vending.products || {}).length;
+  try { if (fs.existsSync(VENDING_FILE)) fs.copyFileSync(VENDING_FILE, VENDING_FILE + ".before-clear-products-" + Date.now()); } catch (e) {}
+  vending.products = {};
+  if (vending.config) vending.config.permanentExcludedIds = [];
+  if (!saveVending()) { await replyInteraction(d, { content: "保存に失敗したよ。" }); return; }
+  await vendingRefreshPanel();
+  await replyInteraction(d, { content: "自販機の商品" + count + "個を全部消したよ。" });
+}
 async function handleVendingDelCancel(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   if (userId) vendingDeleteSelections.delete(userId);
@@ -5049,7 +5077,7 @@ function connect() {
       } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("vending-")) {
         const handlers = {
           "vending-setup": handleVendingSetup,
-          "vending-panel": handleVendingPanel, "vending-permanent-excluded": handleVendingPermanentExcluded, "vending-import": handleVendingImport,
+          "vending-panel": handleVendingPanel, "vending-permanent-excluded": handleVendingPermanentExcluded, "vending-import": handleVendingImport, "vending-clear-products": handleVendingClearProducts,
         };
         try { await handlers[d.data.name](d); } catch (e) { console.error("自販機コマンドに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-panel-update") {
@@ -5093,6 +5121,10 @@ function connect() {
         try { await handleVendingDelOpen(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-confirm") {
         try { await handleVendingDelConfirm(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-clear-confirm") {
+        try { await withVendingLock(()=>handleVendingClearConfirm(d)); } catch (e) { console.error("全商品削除に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-clear-cancel") {
+        try { await replyInteraction(d, { content: "削除をやめたよ。" }); } catch (e) {}
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-del-cancel") {
         try { await handleVendingDelCancel(d); } catch (e) { console.error("商品削除に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-price-open") {
