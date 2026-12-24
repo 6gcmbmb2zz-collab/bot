@@ -3782,8 +3782,12 @@ async function vendingFinalConfirm(d, sel) {
   const payLink="https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr"; const paymentText=cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : payLink;
   const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
   for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
-  const tail="\n\n**合計："+total+"円**"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
-    "\n下の案内から、合計金額を入金してください。\n"+paymentText+"\n入金できたら「支払い完了」を押してください。\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
+  const tail="\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
+    "\n\n**1. 下のリンクをタップしてください**\n"+paymentText+
+    "\n\n**2. 金額に「"+total+"」と入力して送金してください**"+
+    "\n※金額を間違えると確認に時間がかかります。"+
+    "\n\n**3. 送金できたら、下の「支払い完了」ボタンを押してください**"+
+    "\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
   const embeds=[]; let chunk="注文内容を確認してください。\n\n";
   for(const line of lines){
     if((chunk+"\n"+line).length>1700){ embeds.push({description:chunk,color:0x8F8CC3}); chunk=line; }
