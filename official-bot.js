@@ -95,6 +95,12 @@ const COMMANDS = [
     ],
   },
   {
+    name: "setup-buyer-channels",
+    description: "購入者専用カテゴリ・チャンネル・ロールを作る（管理者のみ・確認ボタン付き）",
+    type: 1,
+    default_member_permissions: "8",
+  },
+  {
     name: "admin-panel",
     description: "運営ボタン（対応状況・お知らせ）を投稿する（管理者のみ）",
     type: 1,
@@ -1323,12 +1329,7 @@ async function handleSetupTalk(d) {
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
 const BUYER_APPS = [
-  "アプリ複製", "nuvio", "wqfiles", "stremio", "ppsspp", "palladium",
-  "swipterm", "swipt", "hinoki", "stikdebug", "ipadn", "reynard",
-  "pokemogo", "roblox", "discordphoenix", "telegram", "bitchord",
-  "yt-music", "spotify", "facebook-plus", "ryukgram", "regram",
-  "twitter-x", "threads", "turrit", "reddit", "twitch", "youtube",
-  "messenger-plus", "tiktok",
+  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "サブスク見放題アドオン", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "andarium（androidエミュレータ）", "pspエミュレータ", "psp-rom（ソフト）", "psvita・3dsエミュレータ", "psvita・3ds-rom（ソフト）", "3ds-seed＆key", "3ds-firmware", "switchエミュレータ", "switch-rom（ソフト）", "switch-firmware", "アプリ複製（1種類）",
 ];
 const BUYER_CATEGORY_NAME = "購入者専用";
 const PERM_READ_HISTORY = 65536n; // 1<<16
