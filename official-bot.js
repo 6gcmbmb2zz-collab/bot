@@ -3074,6 +3074,8 @@ function vendingPanelComponents() {
   return [
     { type: 1, components: [
       { type: 2, style: 1, label: "購入する", custom_id: "vending-open", disabled: !items.length },
+      { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
+      { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
     ] },
   ];
 }
