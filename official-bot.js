@@ -3636,8 +3636,10 @@ async function handleVendingOpen(d) {
     });
     return;
   }
+  const lockedCat = cfg.panelChannels ? (Object.entries(cfg.panelChannels).find(([,pc]) => pc && pc.channelId === d.channel_id) || [])[0] : null;
+  if (lockedCat && sel0) sel0.lockedCat = lockedCat;
   const waitingCounts = vendingWaitingCounts();
-  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
+  const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => (!lockedCat || p.category === lockedCat) && !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
   if (!all.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
   const cats = vendingSortCats([...new Set(all.map((p) => p.category).filter(Boolean))]);
   if (cats.length > 1) {
@@ -3682,7 +3684,7 @@ async function handleVendingSelect(d) {
   const productIds = [...new Set([...(prev && prev.expires > Date.now()
     ? prev.productIds.filter((id) => vending.products[id]) : []), ...picked])];
   const payType = prev && prev.payType ? prev.payType : "money";
-  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, optionsAsked: !!(prev && prev.optionsAsked && picked.every((id) => prev.productIds.includes(id))), generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
+  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, lockedCat: prev && prev.lockedCat, optionsAsked: !!(prev && prev.optionsAsked && picked.every((id) => prev.productIds.includes(id))), generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
   const sel = vendingSelections.get(userId);
   const options = vendingOptionsFor(productIds);
   if (options.length && !(sel && sel.optionsAsked)) {
