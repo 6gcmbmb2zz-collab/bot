@@ -2966,6 +2966,7 @@ function vendingPanelEmbed() { return vendingPanelMessages()[0].embeds[0]; }
 
 const VENDING_OPTION_NAMES = {
   "Androidエミュレータ": ["APK（アプリ）"],
+  "有料証明書": ["1年保証"],
   "PSPエミュレータ": ["PSP ROM（ソフト）"],
   "PSVita・3DSエミュレータ": ["PSVita・3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
   "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware"],
@@ -2983,7 +2984,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証"]);
 function vendingOptionLabels(p) {
   const labels = [];
   for (const n of VENDING_OPTION_NAMES[p.name] || []) labels.push(n.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題",""));
@@ -3033,8 +3034,8 @@ const VENDING_DESCRIPTIONS = {
   "導入サポート": "動画とファイルで導入を説明します。",
   "脱獄プロンプト（各）": "AI用の脱獄プロンプト1つ分です。",
   "完全サポート": "1つのIPAの使い方を動画とファイルで完全サポートします。",
-  "有料証明書（1年保証）": "1年保証付きの有料証明書です。",
-  "有料証明書（補償なし）": "補償なしの有料証明書です。",
+  "有料証明書": "署名が安定する有料証明書です。",
+  "1年保証": "有料証明書の1年保証です。",
 };
 function vendingPanelMessages(catFilter) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
@@ -3267,10 +3268,10 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
-    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書（1年保証）",3500,1],["サービス","有料証明書（補償なし）",1500,1],
+    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2000,1],
   ];
   const excluded=new Set();
-  for(const old of Object.values(vending.products)) if(old.name==="Andarium（Androidエミュレータ）") delete vending.products[old.id];
+  for(const old of Object.values(vending.products)) if(["Andarium（Androidエミュレータ）","有料証明書（1年保証）","有料証明書（補償なし）"].includes(old.name)) delete vending.products[old.id];
   for(const [category,name,price,ex] of P){
     const id=name.toLowerCase().replace(/\s+/g,"-").slice(0,60);
     vending.products[id]={id,name,category,price,stock:-1,deliveryText:(vending.products[id]&&vending.products[id].deliveryText)||VENDING_DEFAULT_DELIVERY,roleId:(vending.products[id]&&vending.products[id].roleId)||null};
