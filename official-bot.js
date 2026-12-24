@@ -3754,10 +3754,11 @@ async function handleVendingSelect(d) {
   const productIds = [...new Set([...(prev && prev.expires > Date.now()
     ? prev.productIds.filter((id) => vending.products[id]) : []), ...picked])];
   const payType = prev && prev.payType ? prev.payType : "money";
-  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, lockedCat: prev && prev.lockedCat, optionsAsked: !!(prev && prev.optionsAsked && picked.every((id) => prev.productIds.includes(id))), generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
+  vendingSelections.set(userId, { productIds, payType, guildId: d.guild_id, fromChannelId: prev && prev.fromChannelId, lockedCat: prev && prev.lockedCat, optionsAsked: !!(prev && prev.optionsAsked && picked.every((id) => prev.productIds.includes(id))), permanentIds: (prev && prev.permanentIds || []).filter((id) => productIds.includes(id)), generation: ((prev&&prev.generation)||0)+1, checkoutId: Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
   const sel = vendingSelections.get(userId);
   const options = vendingOptionsFor(productIds);
-  if (options.length && !(sel && sel.optionsAsked)) {
+  const permEligible = permanentEligibleIds(sel, userId).filter((id) => !(sel.permanentIds || []).includes(id));
+  if ((options.length || permEligible.length) && !(sel && sel.optionsAsked)) {
     if (sel) sel.optionsAsked = true;
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
       type: 4,
@@ -3765,8 +3766,8 @@ async function handleVendingSelect(d) {
         content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
           "\n\nオプションを付けますか？付けるものを選んでください。付けない場合は「付けない」を押してください。",
         components: [
-          { type: 1, components: [{ type: 3, custom_id: "vending-option-select", placeholder: "オプションを選択", min_values: 1, max_values: options.length,
-            options: options.map((p) => ({ label: p.name.slice(0, 100), value: p.id, description: ("+" + p.price + "円").slice(0, 100) })) }] },
+          { type: 1, components: [{ type: 3, custom_id: "vending-option-select", placeholder: "オプションを選択", min_values: 1, max_values: Math.min(25, options.length + permEligible.length),
+            options: [...options.map((p) => ({ label: p.name.slice(0, 100), value: p.id, description: ("+" + p.price + "円").slice(0, 100) })), ...permEligible.map((id) => ({ label: (vending.products[id].name + " 永久更新").slice(0, 100), value: "perm:" + id, description: "永久更新 +" + Math.round(vending.products[id].price * 2.5) + "円（商品価格の250%）" }))].slice(0, 25) }] },
           { type: 1, components: [{ type: 2, style: 2, label: "付けない", custom_id: "vending-option-skip" }] },
         ] },
     });
@@ -3779,13 +3780,13 @@ async function showVendingCart(d, userId) {
   if (!sel || !sel.productIds.length) { await replyInteraction(d, { content: "カートが空だよ。" }); return; }
   const productIds = sel.productIds;
   const payType = sel.payType || "money";
-  const baseTotal = productIds.reduce((sum, id) => sum + vending.products[id].price, 0);
+  const baseTotal = productIds.reduce((sum, id) => sum + vending.products[id].price, 0) + (sel.permanentIds || []).filter((id) => productIds.includes(id)).reduce((sum, id) => sum + Math.round(vending.products[id].price * 2.5), 0);
   const total = payType === "lite" ? Math.ceil(baseTotal * 1.2) : baseTotal;
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64,
       content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
-        "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + "\n\n他のカテゴリも追加できるよ。",
+        ((sel.permanentIds || []).filter((id) => productIds.includes(id)).length ? "\n永久更新：" + sel.permanentIds.filter((id) => productIds.includes(id)).map((id) => vending.products[id].name).join("、") : "") + "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + "\n\n他のカテゴリも追加できるよ。",
       components: [{ type: 1, components: [
         { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-more" },
         { type: 2, style: 1, label: "購入手続きへ", custom_id: "vending-checkout" },
@@ -3798,6 +3799,8 @@ async function handleVendingOptionSelect(d) {
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
   const allowed = new Set(vendingOptionsFor(sel.productIds).map((p) => p.id));
+  const permAllowed = new Set(permanentEligibleIds(sel, userId));
+  sel.permanentIds = [...new Set([...(sel.permanentIds || []), ...(d.data.values || []).filter((v) => String(v).startsWith("perm:")).map((v) => String(v).slice(5)).filter((id) => permAllowed.has(id))])];
   sel.productIds = [...new Set([...sel.productIds, ...(d.data.values || []).filter((id) => allowed.has(id))])];
   sel.expires = Date.now() + 10 * 60 * 1000;
   await showVendingCart(d, userId);
@@ -3824,7 +3827,7 @@ async function handleVendingCheckout(d) {
   }
   sel.productIds = sel.productIds.filter((id) => vending.products[id]);
   if (!sel.productIds.length) { vendingSelections.delete(userId); await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"}); return; }
-  sel.quantities=[]; sel.permanentIds=[]; sel.permanentOffset=0; sel.permanentConfirmed=false;
+  sel.quantities=[]; sel.permanentIds=(sel.permanentIds||[]).filter((id)=>sel.productIds.includes(id)); sel.permanentConfirmed=false;
   await openQtyModal(d,sel,0);
 }
 
@@ -3940,8 +3943,8 @@ async function handleVendingQtyModal(d) {
   sel.expires=Date.now()+10*60*1000;
   if(offset+4<sel.productIds.length){ await openQtyModal(d,sel,offset+4); return; }
   sel.unitPrices=sel.productIds.map(id=>vending.products[id].price);
-  sel.permanentIds=[]; sel.permanentOffset=0;
-  await showPermanentBatch(d,sel,userId);
+  sel.permanentIds=(sel.permanentIds||[]).filter(id=>sel.productIds.includes(id));
+  await vendingFinalConfirm(d,sel);
 }
 async function handleVendingPayOpen(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
