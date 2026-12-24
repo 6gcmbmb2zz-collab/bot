@@ -2965,6 +2965,7 @@ function vendingSortedProducts(items) {
 function vendingPanelEmbed() { return vendingPanelMessages()[0].embeds[0]; }
 
 const VENDING_OPTION_NAMES = {
+  "Androidエミュレータ": ["APK（アプリ）"],
   "PSPエミュレータ": ["PSP ROM（ソフト）"],
   "PSVita・3DSエミュレータ": ["PSVita・3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
   "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware"],
@@ -2982,7 +2983,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）"]);
 function vendingHasOptions(p) {
   return !!(VENDING_OPTION_NAMES[p.name] || ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category) || p.name === "アプリ複製（1種類）");
 }
@@ -3009,6 +3010,7 @@ const VENDING_DESCRIPTIONS = {
   "妖怪ウォッチ1": "App Storeより安く買えます。",
   "Apexモバイル": "iPhoneで遊べます。",
   "Androidエミュレータ": "iPhoneでAndroidが使えるエミュレータです。",
+  "APK（アプリ）": "AndroidアプリのAPK1つ分です。",
   "PSPエミュレータ": "セーブ・早送り・チートができるPSPエミュレータです。",
   "PSP ROM（ソフト）": "PSPのROM（ソフト）1つ分です。",
   "PSVita・3DSエミュレータ": "PSVitaと3DSどちらも遊べるエミュレータです。",
@@ -3247,7 +3249,7 @@ async function handleVendingSeedRenewal(d) {
     ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
     ["アプリ","サブスク見放題アドオン",100],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],
-    ["エミュレータ","Androidエミュレータ",300],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
+    ["エミュレータ","Androidエミュレータ",300],["エミュレータ","APK（アプリ）",100,1],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
     ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
