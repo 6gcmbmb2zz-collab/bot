@@ -4899,9 +4899,11 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
 
 (async () => {
   try { loadVending();
-    if(!Object.values(vending.products).some(x=>x.name==="ブロスタ改造版")){
-      vending.products["ブロスタ改造版"]={id:"ブロスタ改造版",name:"ブロスタ改造版",price:300,stock:-1,category:"ゲーム",deliveryText:"# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。",roleId:null};
-      saveVending(); console.log("ブロスタ改造版を追加したよ");
+    for(const [nm,cat] of [["ブロスタ改造版","ゲーム"],["Netflix","sns・サブスク"]]){
+      if(!Object.values(vending.products).some(x=>x.name===nm)){
+        vending.products[nm]={id:nm,name:nm,price:300,stock:-1,category:cat,deliveryText:"# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。",roleId:null};
+        saveVending(); console.log(nm+"を追加したよ");
+      }
     }
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
