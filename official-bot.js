@@ -3054,7 +3054,7 @@ function vendingPanelMessages(catFilter) {
     if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
   }
   const desc=(items.length
-      ? "-# 買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\n-# マネーライトは＋20%。入金確認後に商品をお渡しします。"
+      ? "**IPAを入れたことがない方は、導入サポートを必ずご購入ください。**\n-# 買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\n-# マネーライトは＋20%。入金確認後に商品をお渡しします。"
       : "商品はまだ登録されていません。");
   const messages=[]; let curFields=[], curChars=desc.length+100;
   for(const f of fields){
