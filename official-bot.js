@@ -153,28 +153,6 @@ const COMMANDS = [
     ],
   },
   {
-    name: "yay",
-    description: "Yay botの制御パネルを設置する（管理者のみ）",
-    type: 1,
-    default_member_permissions: "8",
-    options: [
-      {
-        name: "action",
-        description: "省略するとこのチャンネルにボタン付きパネルを設置",
-        type: 3,
-        required: false,
-        choices: [
-          { name: "panel（パネル設置）", value: "panel" },
-          { name: "login（2垢同時ログイン）", value: "login" },
-          { name: "start（2垢同時起動）", value: "start" },
-          { name: "stop（2垢同時停止）", value: "stop" },
-          { name: "status（2垢同時状態確認）", value: "status" },
-        ],
-      },
-      { name: "url", description: "YayルームURL（startの時だけ・省略で各垢の前回ルーム）", type: 3, required: false, max_length: 500 },
-    ],
-  },
-  {
     name: "saku",
     description: "このチャンネルを消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -196,7 +174,6 @@ const SECOND_GUILD_ID_EARLY = "1582929983246967015";
 const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
 const DANGEROUS_ROLE_PERMS = 8n|2n|4n|16n|32n|8192n|131072n|268435456n|536870912n|1099511627776n;
-const YAY_CONTROL_CHANNEL_ID = "1583179472301985864";
 const MAIN_GUILD_DEFAULTS = {
   categoryId: "1581252779140325427",
   logChannelId: "1581248595582124046",
@@ -236,7 +213,7 @@ function currentSupportStatus() {
   const key = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
   return { key, label: SUPPORT_STATUS_LABELS[key], message: SUPPORT_STATUS_MESSAGES[key], updatedAt: (st && st.updatedAt) || null };
 }
-const PROTECTED_CHANNEL_IDS = new Set([YAY_CONTROL_CHANNEL_ID,
+const PROTECTED_CHANNEL_IDS = new Set([
   ...ANNOUNCEMENT_TARGETS.map(t=>t.channelId), ...SUPPORT_STATUS_TARGETS.map(t=>t.channelId),
   MAIN_GUILD_DEFAULTS.logChannelId, MAIN_GUILD_DEFAULTS.rankingChannelId]);
 function protectedCategoryIds(guildId){
@@ -365,15 +342,6 @@ if (process.argv.includes("--self-test")) {
   if(["〔🎵〕┊spotify","〔⚡〕┊ポケモンgo","〔💚〕┊line","〔🍿〕┊原神"].sort(channelSortCompare).map(bareChannelName).join(",")!=="ポケモンgo,原神,line,spotify") throw new Error("チャンネル並べ替え順が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
-  if(!isProtectedChannel({id:YAY_CONTROL_CHANNEL_ID},MAIN_GUILD_ID)) throw new Error("保護チャンネル判定が不正");
-  if(!yayProgressText("login-both").includes("ログインしています")||!yayProgressText("start-both").includes("起動しています")||!yayProgressText("stop-both").includes("停止しています")||!yayProgressText("status-both").includes("状態を確認しています")) throw new Error("Yay処理中表示が不正");
-  if(!yayProgressText("login-both").includes("2垢同時")||!yayProgressText("start-both").includes("2垢同時")||!yayProgressText("stop-both").includes("2垢同時")||!yayProgressText("status-both").includes("2垢同時")) throw new Error("Yay2垢同時処理中表示が不正");
-  if(yayBothAction("login")!=="login-both"||yayBothAction("start2")!=="start-both"||yayBothAction("stop-both")!=="stop-both"||yayBothAction("status")!=="status-both") throw new Error("Yay2垢同時命令変換が不正");
-  const yayButtons=yayPanelData().components.flatMap(row=>row.components);
-  if(yayButtons.map(b=>b.custom_id).join(",")!=="yay-ui-login,yay-ui-start,yay-ui-stop,yay-ui-status") throw new Error("Yayパネルのボタンが不正");
-  if(yayButtons.map(b=>b.label).join(",")!=="ログイン,起動,停止,状態確認") throw new Error("Yayパネルのボタン名が不正");
-  const yayChoices=COMMANDS.find(c=>c.name==="yay").options[0].choices.map(c=>c.value);
-  if(yayChoices.join(",")!=="panel,login,start,stop,status") throw new Error("/yayのaction選択肢が不正");
   const pubPayload=publicProductsPayload({config:{permanentExcludedIds:["b"],paymentText:"SECRET-PAY"},products:{a:{id:"a",name:"あ商品",category:"ゲーム",price:100,stock:-1,deliveryText:"SECRET-DELIVERY",roleId:"SECRET-ROLE"},b:{id:"b",name:"い商品",category:"サービス",price:3500,stock:3,deliveryText:"SECRET-DELIVERY2"}},orders:{o1:{paypayId:"SECRET-ORDER"}}},["サービス","ゲーム","アプリ","SNS","その他"]);
   const pubJson=JSON.stringify(pubPayload);
   if(pubJson.includes("SECRET")||pubJson.includes("deliveryText")||pubJson.includes("roleId")||pubJson.includes("paymentText")) throw new Error("公開APIに非公開情報が含まれている");
@@ -503,219 +471,6 @@ async function replyInteraction(d, data) {
   const body=Object.assign({ flags: 64, allowed_mentions:{parse:[]} }, data);
   if(typeof body.content==="string"&&body.content.length>2000) body.content=body.content.slice(0,1990)+"…";
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 4, data: body });
-}
-
-function normalizeYayRoomUrl(raw) {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  let u;
-  try { u = new URL(value); } catch (e) { return null; }
-  const host = u.hostname.toLowerCase();
-  if (u.protocol !== "https:" || u.username || u.password || (u.port && u.port !== "443")) return null;
-  if (host !== "yay.space" && !host.endsWith(".yay.space")) return null;
-  return u.href;
-}
-
-async function requireYayAdmin(d) {
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return false; }
-  if (String(d.guild_id || "") !== MAIN_GUILD_ID) {
-    await replyInteraction(d, { content: "Yay botの制御は本店でだけできるよ。" });
-    return false;
-  }
-  return true;
-}
-
-function yayPanelData() {
-  return {
-    embeds: [{
-      title: "Yay bot 制御",
-      description: "Yay botを2垢まとめて操作できます。\nまず「ログイン」を押し、完了したら「起動」からルームへ入ってください。起動時はルームURLの入力画面が開き、URLを入れると2垢とも同じルーム、空にすると各垢の前回ルームで起動します。",
-      color: 0x8F8CC3,
-      fields: [
-        { name: "ログイン", value: "2垢ともログイン", inline: true },
-        { name: "起動", value: "2垢とも入室（URL指定・各垢の前回ルーム）", inline: true },
-        { name: "停止 / 状態確認", value: "2垢まとめて実行・表示", inline: true },
-      ],
-      footer: { text: "管理者専用・本店のみ" },
-    }],
-    components: [
-      {
-        type: 1,
-        components: [
-          { type: 2, style: 1, label: "ログイン", custom_id: "yay-ui-login" },
-          { type: 2, style: 3, label: "起動", custom_id: "yay-ui-start" },
-          { type: 2, style: 4, label: "停止", custom_id: "yay-ui-stop" },
-          { type: 2, style: 2, label: "状態確認", custom_id: "yay-ui-status" },
-        ],
-      },
-    ],
-  };
-}
-
-function yayBothAction(action) {
-  const base = String(action || "").replace(/2$/, "").replace(/-both$/, "");
-  return ["login", "start", "stop", "status"].includes(base) ? base + "-both" : action;
-}
-function yayProgressText(action) {
-  const labels = {
-    "login-both": "⏳ 2垢同時にログインしています…",
-    "start-both": "⏳ 2垢同時に起動しています…",
-    "stop-both": "⏳ 2垢同時に停止しています…",
-    "status-both": "⏳ 2垢同時に状態を確認しています…",
-  };
-  return (labels[action] || "⏳ 処理しています…") + "\n結果が出たら、このメッセージを更新します。";
-}
-async function editYayProgress(d, text) {
-  try { await editDeferred(d, text); }
-  catch (e) { console.error("yay結果表示の更新に失敗:", e.message); }
-}
-const yayDispatchRunning=new Set();
-async function dispatchYayControl(d, action, roomUrl) {
-  action = yayBothAction(action);
-  // 状態確認と停止はログイン等の処理中でも割り込める（待たされないため）。
-  if(action==="status-both"||action==="stop-both"){ await dispatchYayControlInner(d,action,roomUrl); return; }
-  // ロックは2垢まとめて1つ。二重実行しない。
-  const lockKey="both";
-  if(yayDispatchRunning.has(lockKey)){ await replyInteraction(d,{content:"Yay制御の処理中だよ。終わってから押してね。"}); return; }
-  yayDispatchRunning.add(lockKey);
-  try{ await dispatchYayControlInner(d,action,roomUrl); } finally { yayDispatchRunning.delete(lockKey); }
-}
-async function dispatchYayControlInner(d, action, roomUrl) {
-  // defer（thinking）ではなく即時返信し、結果は同じメッセージを編集して出す。
-  await replyInteraction(d, { content: yayProgressText(action) });
-  const requestId = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-  let control;
-  try {
-    control = await api("POST", "/channels/" + YAY_CONTROL_CHANNEL_ID + "/messages", {
-      content: "YAY_CONTROL_V1 " + requestId + " " + action + " " + roomUrl,
-      allowed_mentions: { parse: [] },
-    });
-  } catch (e) {
-    await editYayProgress(d, "Yay制御メッセージの送信に失敗したよ: " + e.message);
-    return;
-  }
-
-  // iPhone側agentの結果を少し待って、このコマンドの返信にも出す。
-  // ログインはブラウザ操作で長引くことがあるため、起動より長く待つ。
-  // 返事が遅い場合でも結果は制御チャンネルに残る。
-  const waitMs = action === "login-both" ? 210 * 1000 : action === "start-both" ? 150 * 1000 : 90 * 1000;
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    await sleep(3000);
-    let messages;
-    try {
-      messages = await api("GET", "/channels/" + YAY_CONTROL_CHANNEL_ID + "/messages?limit=50&after=" + control.id);
-    } catch (e) {
-      continue;
-    }
-    const prefix = "YAY_RESULT_V1 " + requestId + " ";
-    const result = (messages || []).find((m) => m.author && m.author.bot && (!botUserId || String(m.author.id)===String(botUserId)) && String(m.content || "").startsWith(prefix));
-    if (result) {
-      const text = String(result.content).slice(prefix.length).trim() || "結果が空だったよ。";
-      await editYayProgress(d, text.slice(0, 1900));
-      return;
-    }
-  }
-  await editYayProgress(d, "Yay制御メッセージは送ったよ。iPhone側agentから" + Math.round(waitMs / 1000) + "秒以内に返事がなかったから、agentが起動しているか確認してね。結果が来たら制御チャンネルに出るよ。");
-}
-
-async function installYayPanel(d) {
-  const channelId = String(d.channel_id || "");
-  if (!/^\d+$/.test(channelId)) {
-    await replyInteraction(d, { content: "パネルを設置するチャンネルが分からなかったよ。サーバー内のチャンネルで実行してね。" });
-    return;
-  }
-  await deferInteraction(d);
-  try {
-    await api("POST", "/channels/" + channelId + "/messages", Object.assign({}, yayPanelData(), {
-      allowed_mentions: { parse: [] },
-    }));
-  } catch (e) {
-    await editDeferred(d, "Yay bot制御パネルの設置に失敗したよ: " + e.message);
-    return;
-  }
-  await editDeferred(d, "Yay bot制御パネルをこのチャンネルに設置したよ。");
-}
-
-async function handleYay(d) {
-  if (!(await requireYayAdmin(d))) return;
-  const opts = {};
-  for (const o of (d.data.options || [])) opts[o.name] = o.value;
-  const action = String(opts.action || "");
-  if ((!action || action === "panel") && !opts.url) {
-    await installYayPanel(d);
-    return;
-  }
-  if (!["login", "start", "stop", "status"].includes(action)) {
-    await replyInteraction(d, { content: "actionは panel / login / start / stop / status のどれかにしてね（login〜statusは2垢同時）。省略するとこのチャンネルにボタン付きパネルを設置するよ。" });
-    return;
-  }
-  let roomUrl = "-";
-  if (opts.url) {
-    if (action !== "start") {
-      await replyInteraction(d, { content: "urlはstartの時だけ入れてね。" });
-      return;
-    }
-    roomUrl = normalizeYayRoomUrl(opts.url);
-    if (!roomUrl) {
-      await replyInteraction(d, { content: "YayのルームURL（https://yay.space系）だけ受け付けるよ。" });
-      return;
-    }
-  }
-  await dispatchYayControl(d, action, roomUrl);
-}
-
-async function handleYayButton(d) {
-  if (!(await requireYayAdmin(d))) return;
-  const customId = String(d.data.custom_id || "");
-  // 古いパネルの2垢目ボタンも、2垢同時操作として扱う。
-  if (customId === "yay-ui-start" || customId === "yay-ui-start2") {
-    await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
-      type: 9,
-      data: {
-        custom_id: "yay-start-modal",
-        title: "Yay bot（2垢同時）を起動",
-        components: [{
-          type: 1,
-          components: [{
-            type: 4,
-            custom_id: "yay_url",
-            label: "ルームURL（空なら各垢の前回ルーム）",
-            style: 1,
-            required: false,
-            placeholder: "https://yay.space/...",
-            max_length: 500,
-          }],
-        }],
-      },
-    });
-    return;
-  }
-  if (customId === "yay-ui-login") { await dispatchYayControl(d, "login", "-"); return; }
-  if (customId === "yay-ui-stop") { await dispatchYayControl(d, "stop", "-"); return; }
-  if (customId === "yay-ui-status") { await dispatchYayControl(d, "status", "-"); return; }
-  if (customId === "yay-ui-login2") { await dispatchYayControl(d, "login2", "-"); return; }
-  if (customId === "yay-ui-stop2") { await dispatchYayControl(d, "stop2", "-"); return; }
-  if (customId === "yay-ui-status2") { await dispatchYayControl(d, "status2", "-"); return; }
-}
-
-async function handleYayStartModal(d, action) {
-  if (!(await requireYayAdmin(d))) return;
-  const values = {};
-  for (const row of (d.data.components || [])) {
-    if (row.component) values[row.component.custom_id] = row.component.value;
-    for (const c of (row.components || [])) values[c.custom_id] = c.value;
-  }
-  const rawUrl = String(values.yay_url || "").trim();
-  let roomUrl = "-";
-  if (rawUrl) {
-    roomUrl = normalizeYayRoomUrl(rawUrl);
-    if (!roomUrl) {
-      await replyInteraction(d, { content: "YayのルームURL（https://yay.space系）だけ受け付けるよ。" });
-      return;
-    }
-  }
-  await dispatchYayControl(d, "start", roomUrl);
 }
 
 async function handleDeleteAllChannels(d) {
@@ -5267,12 +5022,6 @@ function connect() {
             await api("DELETE", "/channels/" + d.channel_id);
           }
         } catch (e) { console.error("チケット削除に失敗:", e.message); }
-      } else if (d.type === 3 && d.data && ["yay-ui-login", "yay-ui-start", "yay-ui-stop", "yay-ui-status", "yay-ui-login2", "yay-ui-start2", "yay-ui-stop2", "yay-ui-status2"].includes(d.data.custom_id)) {
-        try { await handleYayButton(d); } catch (e) { console.error("yayボタンに失敗:", e.message); }
-      } else if (d.type === 5 && d.data && (d.data.custom_id === "yay-start-modal" || d.data.custom_id === "yay-start2-modal")) {
-        try { await handleYayStartModal(d, d.data.custom_id === "yay-start2-modal" ? "start2" : "start"); } catch (e) { console.error("yayモーダルに失敗:", e.message); }
-      } else if (d.type === 2 && d.data && d.data.name === "yay") {
-        try { await handleYay(d); } catch (e) { console.error("yayに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ping") {
         const pong = heartbeatPingMs === null ? "Pong!" : "Pong!（" + heartbeatPingMs + "ms）";
         try {
