@@ -259,7 +259,7 @@ function startPublicProductsServer() {
   const server = http.createServer((req, res) => {
     const headers = {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS, POST",
       "Access-Control-Allow-Headers": "Content-Type",
       "Cache-Control": "public, max-age=30",
       "Content-Type": "application/json; charset=utf-8",
@@ -272,6 +272,39 @@ function startPublicProductsServer() {
     };
     try {
       if (req.method === "OPTIONS") { res.writeHead(204, headers); res.end(); return; }
+      if (req.method === "POST") {
+        let pathname2 = "/";
+        try { pathname2 = new URL(req.url || "/", "http://localhost").pathname; } catch (e) {}
+        if (pathname2 !== "/order") { send(404, { error: "not found" }); return; }
+        let raw = "";
+        req.on("data", (c) => { raw += c; if (raw.length > 20000) req.destroy(); });
+        req.on("end", async () => {
+          try {
+            const body = JSON.parse(raw || "{}");
+            const items = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+            const discordName = String(body.discordName || "").slice(0, 60).trim();
+            const paypayName = String(body.paypayName || "").slice(0, 60).trim();
+            const payType = body.payType === "lite" ? "lite" : "money";
+            if (!items.length || !discordName || !paypayName) { send(400, { error: "入力が足りません" }); return; }
+            let total = 0; const lines = [];
+            for (const it of items) {
+              const prod = Object.values(vending.products).find((x) => x.name === String(it.name || ""));
+              const qty = Math.max(1, Math.min(10, Number(it.qty) || 1));
+              if (!prod) { send(400, { error: "商品が見つかりません: " + String(it.name || "") }); return; }
+              total += prod.price * qty;
+              lines.push("・" + prod.name + " ×" + qty + "（" + prod.price + "円）");
+            }
+            if (payType === "lite") total = Math.ceil(total * 1.2);
+            const orderId = "site-" + Date.now().toString(36);
+            const ch = await api("POST", "/guilds/1582929983246967015/channels", { name: orderId, type: 0, parent_id: "1582970756902559765" });
+            const cfg = (vending.guilds && vending.guilds["1582929983246967015"]) || {};
+            const payLink = cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr";
+            await api("POST", "/channels/" + ch.id + "/messages", { content: "# 🛒 サイト注文 " + orderId + "\n\n**Discord名**：" + discordName + "\n**PayPay名**：" + paypayName + "\n**支払い方法**：" + (payType === "lite" ? "マネーライト（+20%）" : "マネー") + "\n\n**注文内容**\n" + lines.join("\n") + "\n\n### 合計：" + total + "円\n\n> サイトから注文されました。入金を確認してください。", allowed_mentions: { parse: [] } });
+            send(200, { ok: true, orderId, total, payLink });
+          } catch (e) { console.error("サイト注文に失敗:", e.message); send(500, { error: "注文に失敗しました" }); }
+        });
+        return;
+      }
       if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
       const now = Date.now();
       const ip = String((req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "unknown");
