@@ -3411,9 +3411,9 @@ async function handleVendingDelSelect(d) {
   vendingDeleteSelections.set(userId, { guildId:d.guild_id, ids, expires: Date.now() + 10 * 60 * 1000 });
   await replyInteraction(d, {
     content: "消す候補：" + ids.map((id) => vending.products[id].name).join("、") +
-      "\nまだ消してないよ。他のカテゴリも追加できるよ。",
+      "\nまだ消してないよ。他の商品も追加できるよ。",
     components: [{ type: 1, components: [
-      { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-del-more" },
+      { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-del-more" },
       { type: 2, style: 4, label: "この商品を消す", custom_id: "vending-del-confirm" },
       { type: 2, style: 2, label: "やめる", custom_id: "vending-del-cancel" },
     ] }],
@@ -3491,9 +3491,9 @@ async function handleVendingPriceSelect(d) {
   vendingPriceSelections.set(userId, { guildId:d.guild_id, ids, expires: Date.now() + 10 * 60 * 1000 });
   await replyInteraction(d, {
     content: "価格を変える商品：" + ids.map((id) => vending.products[id].name + "（現在" + vending.products[id].price + "円）").join("、") +
-      "\n他のカテゴリも追加できるよ。",
+      "\n他の商品も追加できるよ。",
     components: [{ type: 1, components: [
-      { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-price-more" },
+      { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-price-more" },
       { type: 2, style: 1, label: "価格を入力", custom_id: "vending-price-input" },
     ] }],
   });
@@ -3786,9 +3786,9 @@ async function showVendingCart(d, userId) {
     type: 4,
     data: { flags: 64,
       content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
-        ((sel.permanentIds || []).filter((id) => productIds.includes(id)).length ? "\n永久更新：" + sel.permanentIds.filter((id) => productIds.includes(id)).map((id) => vending.products[id].name).join("、") : "") + "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + "\n\n他のカテゴリも追加できるよ。",
+        ((sel.permanentIds || []).filter((id) => productIds.includes(id)).length ? "\n永久更新：" + sel.permanentIds.filter((id) => productIds.includes(id)).map((id) => vending.products[id].name).join("、") : "") + "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + "\n\n他の商品も追加できるよ。",
       components: [{ type: 1, components: [
-        { type: 2, style: 2, label: "他のカテゴリも追加", custom_id: "vending-more" },
+        { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-more" },
         { type: 2, style: 1, label: "購入手続きへ", custom_id: "vending-checkout" },
         { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
       ] }] },
