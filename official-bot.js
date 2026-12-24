@@ -3033,6 +3033,8 @@ const VENDING_DESCRIPTIONS = {
   "導入サポート": "動画とファイルで導入を説明します。",
   "脱獄プロンプト（各）": "AI用の脱獄プロンプト1つ分です。",
   "完全サポート": "1つのIPAの使い方を動画とファイルで完全サポートします。",
+  "有料証明書（1年保証）": "1年保証付きの有料証明書です。",
+  "有料証明書（補償なし）": "補償なしの有料証明書です。",
 };
 function vendingPanelMessages(catFilter) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
@@ -3265,7 +3267,7 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
-    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],
+    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書（1年保証）",3500,1],["サービス","有料証明書（補償なし）",1500,1],
   ];
   const excluded=new Set();
   for(const old of Object.values(vending.products)) if(old.name==="Andarium（Androidエミュレータ）") delete vending.products[old.id];
