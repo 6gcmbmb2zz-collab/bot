@@ -3193,7 +3193,7 @@ async function handleVendingSeedRenewal(d) {
     ["サービス","アプリ複製（1種類）",100,1],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],
   ];
-  const excluded=new Set(vending.config.permanentExcludedIds||[]);
+  const excluded=new Set();
   for(const [category,name,price,ex] of P){
     const id=name.toLowerCase().replace(/\s+/g,"-").slice(0,60);
     vending.products[id]={id,name,category,price,stock:-1,deliveryText:(vending.products[id]&&vending.products[id].deliveryText)||VENDING_DEFAULT_DELIVERY,roleId:(vending.products[id]&&vending.products[id].roleId)||null};
