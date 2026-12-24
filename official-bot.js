@@ -2984,6 +2984,14 @@ function vendingOptionsFor(productIds) {
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
 const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）"]);
+function vendingOptionLabels(p) {
+  const labels = [];
+  for (const n of VENDING_OPTION_NAMES[p.name] || []) labels.push(n.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題",""));
+  if (["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category) || p.name === "アプリ複製（1種類）") labels.push("導入サポート", "完全サポート");
+  const excluded = (vending.config && vending.config.permanentExcludedIds) || [];
+  if (!excluded.includes(p.id)) labels.push("永久更新");
+  return labels;
+}
 function vendingHasOptions(p) {
   return !!(VENDING_OPTION_NAMES[p.name] || ["sns・サブスク", "アプリ", "ゲーム", "エミュレータ"].includes(p.category) || p.name === "アプリ複製（1種類）");
 }
@@ -3031,7 +3039,10 @@ function vendingPanelMessages(catFilter) {
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   const fields=[];
   for(const c of cats){
-    const lines=items.filter(x=>(x.category||"その他")===c).map(x=>"**"+x.name+"**　[商品]\n> "+(VENDING_DESCRIPTIONS[x.name]||"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。")+"\n価格:"+x.price+"円 | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(vendingHasOptions(x)?"あり":"なし")+" | 最大注文数:99個");
+    const lines=items.filter(x=>(x.category||"その他")===c).map(x=>{
+      const opts=vendingOptionLabels(x);
+      return "**"+x.name+"**　[商品]\n> "+(VENDING_DESCRIPTIONS[x.name]||"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。")+"\n**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
+    });
     let chunk="", part=1;
     for(const line of lines){
       if(chunk && (chunk+"\n\n"+line).length>1000){ fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false}); chunk=line; part++; }
@@ -3040,7 +3051,7 @@ function vendingPanelMessages(catFilter) {
     if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
   }
   const desc=(items.length
-      ? "**買い方**\n1. 「購入する」を押す\n2. お支払い方法を選ぶ（マネーライトは＋20%）\n3. カテゴリと商品を選ぶ（複数OK・カテゴリ横断OK）\n4. 個数を選んで、合計を確認\n5. 表示されるリンクから合計金額を入金する\n\n運営が入金を確認したら、商品をお渡しします。"
+      ? "-# 買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\n-# マネーライトは＋20%。入金確認後に商品をお渡しします。"
       : "商品はまだ登録されていません。");
   const messages=[]; let curFields=[], curChars=desc.length+100;
   for(const f of fields){
