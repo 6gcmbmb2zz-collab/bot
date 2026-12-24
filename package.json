@@ -1,6 +1,13 @@
 {
   "name": "official-bot",
   "private": true,
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node --experimental-websocket official-bot.js" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node --experimental-websocket official-bot.js"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
 }

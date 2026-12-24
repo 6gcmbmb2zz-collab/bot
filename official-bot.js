@@ -3640,9 +3640,20 @@ async function sendTicketScreenshotDM(channelId){
     let y=80; let texts="";
     for(const l of shown){texts+='<text x="36" y="'+y+'" font-size="'+(l.head?19:18)+'" font-weight="'+(l.head?"700":"400")+'" fill="'+(l.head?"#ffffff":"#dbdee1")+'">'+xmlEsc(l.text)+"</text>";y+=26;}
     const svg='<svg xmlns="http://www.w3.org/2000/svg" width="900" height="'+H+'"><rect width="900" height="'+H+'" fill="#313338"/><text x="36" y="44" font-size="26" font-weight="700" fill="#ffffff">注文チケット #'+xmlEsc(order.id||"")+'</text><g font-family="sans-serif">'+texts+"</g></svg>";
+    let fileData=svg,fileType="image/svg+xml",fileName="ticket.svg";
+    try{
+      const {Resvg}=require("@resvg/resvg-js");
+      const allText=[...new Set(svg.replace(/<[^>]+>/g,""))].join("");
+      const css=await (await fetch("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&text="+encodeURIComponent(allText),{headers:{"User-Agent":"Mozilla/5.0 Chrome/120"},signal:AbortSignal.timeout(15000)})).text();
+      const urls=[...css.matchAll(/url\((https:[^)]+)\)/g)].map(m=>m[1]);
+      const bufs=[];
+      for(const u of urls) bufs.push(Buffer.from(await (await fetch(u,{signal:AbortSignal.timeout(15000)})).arrayBuffer()));
+      const png=new Resvg(svg.replace('font-family="sans-serif"','font-family="Noto Sans JP"'),{font:{fontBuffers:bufs,loadSystemFonts:false,defaultFontFamily:"Noto Sans JP"}}).render().asPng();
+      fileData=png;fileType="image/png";fileName="ticket.png";
+    }catch(e){console.error("PNG化に失敗、SVGで送ります:",e.message);}
     const dm=await api("POST","/users/@me/channels",{recipient_id:order.userId});
     const form=new FormData();
-    form.append("files[0]",new Blob([svg],{type:"image/svg+xml"}),"ticket.svg");
+    form.append("files[0]",new Blob([fileData],{type:fileType}),fileName);
     form.append("payload_json",JSON.stringify({content:"注文チケットを閉じました。記録のスクリーンショットを送ります。\nご利用ありがとうございました。",allowed_mentions:{parse:[]}}));
     const res=await fetch(API+"/channels/"+dm.id+"/messages",{method:"POST",headers:{Authorization:"Bot "+token},body:form,signal:AbortSignal.timeout(15000)});
     if(!res.ok) console.error("チケットDM送信に失敗:",res.status);
