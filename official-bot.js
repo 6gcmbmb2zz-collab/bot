@@ -201,8 +201,9 @@ function isProtectedChannel(ch, guildId){
   return false;
 }
 function adminPanelComponents(){return [
-{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"},{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"}]},
-{type:1,components:[{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"},{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+{type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
+{type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
+{type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
     {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
