@@ -1329,7 +1329,7 @@ async function handleSetupTalk(d) {
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
 const BUYER_APPS = [
-  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "サブスク見放題アドオン", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "andarium（androidエミュレータ）", "pspエミュレータ", "psp-rom（ソフト）", "psvita・3dsエミュレータ", "psvita・3ds-rom（ソフト）", "3ds-seed＆key", "3ds-firmware", "switchエミュレータ", "switch-rom（ソフト）", "switch-firmware", "アプリ複製（1種類）",
+  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "サブスク見放題アドオン", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "androidエミュレータ", "pspエミュレータ", "psp-rom（ソフト）", "psvita・3dsエミュレータ", "psvita・3ds-rom（ソフト）", "3ds-seed＆key", "3ds-firmware", "switchエミュレータ", "switch-rom（ソフト）", "switch-firmware", "アプリ複製（1種類）",
 ];
 const BUYER_CATEGORY_NAME = "購入者専用";
 const PERM_READ_HISTORY = 65536n; // 1<<16
@@ -3008,7 +3008,7 @@ const VENDING_DESCRIPTIONS = {
   "Minecraft": "App Storeより安く買えます。",
   "妖怪ウォッチ1": "App Storeより安く買えます。",
   "Apexモバイル": "iPhoneで遊べます。",
-  "Andarium（Androidエミュレータ）": "iPhoneでAndroidが使えるエミュレータです。",
+  "Androidエミュレータ": "iPhoneでAndroidが使えるエミュレータです。",
   "PSPエミュレータ": "セーブ・早送り・チートができるPSPエミュレータです。",
   "PSP ROM（ソフト）": "PSPのROM（ソフト）1つ分です。",
   "PSVita・3DSエミュレータ": "PSVitaと3DSどちらも遊べるエミュレータです。",
@@ -3247,7 +3247,7 @@ async function handleVendingSeedRenewal(d) {
     ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
     ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],
-    ["エミュレータ","Andarium（Androidエミュレータ）",300],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
+    ["エミュレータ","Androidエミュレータ",300],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
     ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
@@ -3255,6 +3255,7 @@ async function handleVendingSeedRenewal(d) {
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],
   ];
   const excluded=new Set();
+  for(const old of Object.values(vending.products)) if(old.name==="Andarium（Androidエミュレータ）") delete vending.products[old.id];
   for(const [category,name,price,ex] of P){
     const id=name.toLowerCase().replace(/\s+/g,"-").slice(0,60);
     vending.products[id]={id,name,category,price,stock:-1,deliveryText:(vending.products[id]&&vending.products[id].deliveryText)||VENDING_DEFAULT_DELIVERY,roleId:(vending.products[id]&&vending.products[id].roleId)||null};
