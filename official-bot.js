@@ -221,7 +221,7 @@ function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
     {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
     {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
-    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]}];}
+    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"}]}];}
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -3676,6 +3676,7 @@ async function handleVendingPermanentExcluded(d) {
 
 function xmlEsc(t){return String(t||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
 async function sendTicketScreenshotDM(channelId){
+  return; // チケログ機能停止中
   try{
     const order=Object.values(vending.orders).find((o)=>o.channelId===channelId);
     if(!order||!order.userId) return;
@@ -4292,7 +4293,7 @@ async function handleGuideFile(d, fileName) {
   try{ await handleGuideFileInner(d,fileName); } finally { guideRunning.delete(guideKey); }
 }
 async function handleGuideFileInner(d, fileName) {
-  const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html"];
+  const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html","05_Zeus.html"];
   if (!allowed.includes(fileName)) { await replyInteraction(d, { content: "そのファイルはないよ。" }); return; }
   await deferInteraction(d);
   if(!vending.config) vending.config={};
