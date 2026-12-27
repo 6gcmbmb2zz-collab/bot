@@ -3319,7 +3319,7 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
-    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2000,1],
+    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",4000,1],["サービス","1年保証",2000,1],
   ];
   const excluded=new Set();
   for(const old of Object.values(vending.products)) if(["Andarium（Androidエミュレータ）","有料証明書（1年保証）","有料証明書（補償なし）"].includes(old.name)) delete vending.products[old.id];
@@ -4934,13 +4934,18 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
 (async () => {
   try { loadVending();
     if(vending.products["Netflix"] && !vending.products["Netflix改造版"]){ const o=vending.products["Netflix"]; delete vending.products["Netflix"]; o.id="Netflix改造版"; o.name="Netflix改造版"; vending.products["Netflix改造版"]=o; saveVending(); }
-    for(const [nm,cat,pr] of [["ブロスタ改造版","ゲーム",500],["Netflix改造版","sns・サブスク",300]]){
+    for(const [nm,cat,pr] of [["ブロスタ改造版","ゲーム",500],["Netflix改造版","sns・サブスク",300],["有料証明書","サービス",4000]]){
       const exist=Object.values(vending.products).find(x=>x.name===nm);
       if(exist && exist.price!==pr){ exist.price=pr; saveVending(); }
       if(!exist){
         vending.products[nm]={id:nm,name:nm,price:pr,stock:-1,category:cat,deliveryText:"# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。",roleId:null};
         saveVending(); console.log(nm+"を追加したよ");
       }
+    }
+    const certProduct=Object.values(vending.products).find(x=>x.name==="有料証明書");
+    if(certProduct){
+      if(!Array.isArray(vending.config.permanentExcludedIds)) vending.config.permanentExcludedIds=[];
+      if(!vending.config.permanentExcludedIds.includes(certProduct.id)){ vending.config.permanentExcludedIds.push(certProduct.id); saveVending(); }
     }
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
