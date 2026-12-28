@@ -4651,6 +4651,38 @@ function connect() {
     } else if (op === 0 && t === "CHANNEL_DELETE") {
       ticketChannelParents.delete(d.id);
     } else if (op === 0 && t === "MESSAGE_CREATE") {
+      // 自分自身が制御チャンネルへ投稿した命令だけ受け付ける（PayPayリンク差し替え用）
+      if (d.author && String(d.author.id) === String(botUserId) && String(d.channel_id) === "1586354538422603818"
+          && typeof d.content === "string" && d.content.startsWith("OFFICIAL_CONTROL_V1 ")) {
+        try {
+          const cmd = JSON.parse(d.content.slice("OFFICIAL_CONTROL_V1 ".length));
+          let result = "unknown action";
+          if (cmd.action === "paypay-set") {
+            const link = String(cmd.link || "").trim();
+            let ok = link.length > 0 && link.length <= 500;
+            try {
+              const u = new URL(link);
+              ok = ok && u.protocol === "https:" && (u.hostname === "paypay.ne.jp" || u.hostname.endsWith(".paypay.ne.jp")) && !u.username && !u.password && !u.port;
+            } catch { ok = false; }
+            if (!ok) throw new Error("invalid paypay link");
+            normalizeVending();
+            for (const gid of [MAIN_GUILD_ID, SECOND_GUILD_ID]) {
+              if (!vending.guilds[gid]) vending.guilds[gid] = {};
+              vending.guilds[gid].paymentText = link;
+            }
+            mirrorMainGuildConfig();
+            if (!saveVending()) throw new Error("save failed");
+            result = "paypay set";
+          } else if (cmd.action === "paypay-status") {
+            normalizeVending();
+            const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
+            result = "main=" + (has(MAIN_GUILD_ID) ? "set" : "unset") + " second=" + (has(SECOND_GUILD_ID) ? "set" : "unset");
+          }
+          await api("POST", "/channels/" + d.channel_id + "/messages", { content: "OFFICIAL_RESULT_V1 " + (cmd.requestId || "-") + " " + result, allowed_mentions: { parse: [] } });
+        } catch (e) {
+          await api("POST", "/channels/" + d.channel_id + "/messages", { content: "OFFICIAL_RESULT_V1 - error " + e.message, allowed_mentions: { parse: [] } }).catch(() => {});
+        }
+      }
       const mcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
       if (mcfg && String(d.channel_id) === String(mcfg.logChannelId || "")) scheduleJissekiCount();
       if (d.author && !d.author.bot && d.author.id !== botUserId && !(mcfg && String(d.author.id) === String(mcfg.notifyUserId))) {
