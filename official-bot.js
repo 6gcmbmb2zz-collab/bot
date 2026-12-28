@@ -3037,6 +3037,22 @@ const VENDING_OPTION_NAMES = {
   "Fortnite Crew 1ヶ月": ["Fortnite Crew 3ヶ月", "Fortnite Crew 6ヶ月"],
   "ポケモンGO ポケコイン 1,200個": ["ポケモンGO ポケコイン 2,500個", "ポケモンGO ポケコイン 5,600個", "ポケモンGO ポケコイン 15,500個", "ポケモンGO ポケコイン 31,000個", "ポケモンGO ポケコイン 46,500個", "ポケモンGO ポケコイン 62,000個"],
 };
+// 課金・サブスク代行の差額オプションは、同じ商品につき1つだけ（例: Spotify 6ヶ月と12ヶ月は両方選べない）
+const VENDING_EXCLUSIVE_OPTION_BASES = ["Spotify Premium 3ヶ月", "Nintendo Switch Online 個人 12ヶ月", "Nintendo Switch Online ファミリー 12ヶ月", "フォートナイト V-Bucks 4,500個", "Fortnite Crew 1ヶ月", "ポケモンGO ポケコイン 1,200個"];
+function vendingExclusiveOptionGroups() {
+  return VENDING_EXCLUSIVE_OPTION_BASES.map((base) => VENDING_OPTION_NAMES[base] || []).filter((g) => g.length);
+}
+function vendingApplyExclusiveOptions(existingIds, chosenIds) {
+  const nameOf = (id) => (vending.products[id] || {}).name;
+  let kept = [...chosenIds];
+  for (const group of vendingExclusiveOptionGroups()) {
+    const inGroup = kept.filter((id) => group.includes(nameOf(id)));
+    if (inGroup.length > 1) kept = kept.filter((id) => !group.includes(nameOf(id)) || id === inGroup[0]);
+  }
+  const chosenGroups = vendingExclusiveOptionGroups().filter((group) => kept.some((id) => group.includes(nameOf(id))));
+  const existing = existingIds.filter((id) => !chosenGroups.some((group) => group.includes(nameOf(id)) && !kept.includes(id)));
+  return [...new Set([...existing, ...kept])];
+}
 function vendingOptionsFor(productIds) {
   const inCart = new Set(productIds);
   const names = [];
@@ -3842,7 +3858,8 @@ async function handleVendingSelect(d) {
       type: 4,
       data: { flags: 64,
         content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
-          "\n\nオプションを付けますか？付けるものを選んでください。付けない場合は「付けない」を押してください。",
+          "\n\nオプションを付けますか？付けるものを選んでください。付けない場合は「付けない」を押してください。" +
+          (options.some((p) => vendingExclusiveOptionGroups().some((g) => g.includes(p.name))) ? "\n※プラン・個数の変更オプションは、同じ商品につき1つだけ選べます（複数選んだ場合は最初の1つだけ付けます）。" : ""),
         components: [
           { type: 1, components: [{ type: 3, custom_id: "vending-option-select", placeholder: "オプションを選択", min_values: 1, max_values: Math.min(25, options.length + permEligible.length),
             options: [...options.map((p) => ({ label: vendingOptionShortLabel((productIds.map((id)=>vending.products[id]).find((b)=>(VENDING_OPTION_NAMES[b.name]||[]).includes(p.name))||{}).name, p.name).slice(0, 100), value: p.id, description: ("+" + p.price + "円").slice(0, 100) })), ...permEligible.map((id) => ({ label: (vending.products[id].name + " 永久更新").slice(0, 100), value: "perm:" + id, description: "永久更新 +" + Math.round(vending.products[id].price * 2.5) + "円（商品価格の250%）" }))].slice(0, 25) }] },
@@ -3879,7 +3896,7 @@ async function handleVendingOptionSelect(d) {
   const allowed = new Set(vendingOptionsFor(sel.productIds).map((p) => p.id));
   const permAllowed = new Set(permanentEligibleIds(sel, userId));
   sel.permanentIds = [...new Set([...(sel.permanentIds || []), ...(d.data.values || []).filter((v) => String(v).startsWith("perm:")).map((v) => String(v).slice(5)).filter((id) => permAllowed.has(id))])];
-  sel.productIds = [...new Set([...sel.productIds, ...(d.data.values || []).filter((id) => allowed.has(id))])];
+  sel.productIds = vendingApplyExclusiveOptions(sel.productIds, (d.data.values || []).filter((id) => allowed.has(id)));
   sel.expires = Date.now() + 10 * 60 * 1000;
   await showVendingCart(d, userId);
 }
