@@ -3031,6 +3031,8 @@ const VENDING_OPTION_NAMES = {
   "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware"],
   "サブスク見放題・画面共有可": ["サブスク見放題アドオン"],
   "Spotify Premium 3ヶ月": ["Spotify Premium 6ヶ月", "Spotify Premium 12ヶ月"],
+  "Nintendo Switch Online 個人 12ヶ月": ["Nintendo Switch Online 個人＋追加パック 12ヶ月"],
+  "Nintendo Switch Online ファミリー 12ヶ月": ["Nintendo Switch Online ファミリー＋追加パック 12ヶ月"],
   "フォートナイト V-Bucks 4,500個": ["フォートナイト V-Bucks 9,000個", "フォートナイト V-Bucks 12,500個", "フォートナイト V-Bucks 25,000個", "フォートナイト V-Bucks 50,000個", "フォートナイト V-Bucks 62,500個", "フォートナイト V-Bucks 125,000個"],
   "Fortnite Crew 1ヶ月": ["Fortnite Crew 3ヶ月", "Fortnite Crew 6ヶ月"],
   "ポケモンGO ポケコイン 1,200個": ["ポケモンGO ポケコイン 2,500個", "ポケモンGO ポケコイン 5,600個", "ポケモンGO ポケコイン 15,500個", "ポケモンGO ポケコイン 31,000個", "ポケモンGO ポケコイン 46,500個", "ポケモンGO ポケコイン 62,000個"],
@@ -3047,9 +3049,10 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 9,000個","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 3ヶ月","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 2,500個","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 9,000個","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 3ヶ月","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 2,500個","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個"]);
 function vendingOptionShortLabel(baseName, optionName) {
   let s = optionName.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題","");
+  if (s.includes("＋追加パック")) return "追加パック";
   const basePrefix = String(baseName||"").replace(/\s*[0-9,]+(ヶ月|個|日).*$/,"").trim();
   if (basePrefix && s.startsWith(basePrefix)) s = s.slice(basePrefix.length).trim();
   return s || optionName;
@@ -3342,8 +3345,8 @@ async function handleVendingSeedRenewal(d) {
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",3600,1],
       ["課金・サブスク代行-sns・サブスク","ChatGPT Go 1ヶ月",1800,1],["課金・サブスク代行-sns・サブスク","ChatGPT Pro 1ヶ月",20100,1],
       ["課金・サブスク代行-sns・サブスク","Prime Video 12ヶ月",2300,1],
-      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",3100,1],
-      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",3500,1],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",900,1],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",1300,1],
       ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100,1],
       ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個",2900,1],
       ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個",4400,1],
@@ -4997,8 +5000,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",3600],
       ["課金・サブスク代行-sns・サブスク","ChatGPT Go 1ヶ月",1800],["課金・サブスク代行-sns・サブスク","ChatGPT Pro 1ヶ月",20100],
       ["課金・サブスク代行-sns・サブスク","Prime Video 12ヶ月",2300],
-      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",3100],
-      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",3500],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",900],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",1300],
       ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100],
       ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個",2900],
       ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個",4400],
