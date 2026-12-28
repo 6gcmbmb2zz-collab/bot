@@ -4963,12 +4963,56 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
         if(!vending.config.permanentExcludedIds.includes(certProduct.id)){ vending.config.permanentExcludedIds.push(certProduct.id); saveVending(); }
       }
     }
+    // 課金・サブスク代行商品を起動時に自動登録（既存は価格・カテゴリだけ同期）
+    const KAKIN=[
+      ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600],["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月",4100],["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",5200],
+      ["課金・サブスク代行-sns・サブスク","ChatGPT Go 1ヶ月",1800],["課金・サブスク代行-sns・サブスク","ChatGPT Pro 1ヶ月",20100],
+      ["課金・サブスク代行-sns・サブスク","Prime Video 12ヶ月",2300],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",3100],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",3500],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個",7000],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個",8500],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 25,000個",15900],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 50,000個",29600],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 62,500個",35800],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 125,000個",70100],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 1ヶ月",1200],["課金・サブスク代行-ゲーム","Fortnite Crew 3ヶ月",2200],["課金・サブスク代行-ゲーム","Fortnite Crew 6ヶ月",2500],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 1,200個",1300],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 2,500個",1700],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 5,600個",2600],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 15,500個",5400],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 31,000個",10000],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 46,500個",15000],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 62,000個",19800],
+    ];
+    let kakinChanged=false;
+    if(!Array.isArray(vending.config.permanentExcludedIds)) vending.config.permanentExcludedIds=[];
+    for(const [cat,nm,pr] of KAKIN){
+      const id=nm.toLowerCase().replace(/\s+/g,"-").slice(0,60);
+      const exist=vending.products[id]||Object.values(vending.products).find(x=>x.name===nm);
+      if(exist){ if(exist.price!==pr||exist.category!==cat){ exist.price=pr; exist.category=cat; kakinChanged=true; } }
+      else { vending.products[id]={id,name:nm,price:pr,stock:-1,category:cat,deliveryText:VENDING_DEFAULT_DELIVERY,roleId:null}; kakinChanged=true; }
+      const pid=(exist&&exist.id)||id;
+      if(!vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds.push(pid); kakinChanged=true; }
+    }
+    if(kakinChanged){ saveVending(); console.log("課金・サブスク代行商品を同期したよ"); }
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
   try { startPublicProductsServer(); } catch (e) { console.error("公開API起動失敗（botは続行）:", e.message); }
   try { await registerCommands(); }
   catch (e) { console.error("コマンド登録に失敗（botは起動を続けるよ）:", e.message); }
+  // 課金・サブスク代行自販機パネルを起動時に自動設置・更新
+  setTimeout(()=>withVendingLock(async()=>{
+    const targets=[["1543966492549320707","課金・サブスク代行-sns・サブスク","1586932424615395400"],["1543966492549320707","課金・サブスク代行-ゲーム","1586932429875183697"],["1582929983246967015","課金・サブスク代行-sns・サブスク","1586932437529919499"],["1582929983246967015","課金・サブスク代行-ゲーム","1586932441765912757"]];
+    for(const [gid,cat,channelId] of targets){
+      const cfg=vending.guilds[gid]; if(!cfg) continue;
+      if(!cfg.panelChannels) cfg.panelChannels={};
+      if(cfg.panelChannels[cat]&&cfg.panelChannels[cat].channelId===channelId&&(cfg.panelChannels[cat].messageIds||[]).length) continue;
+      try{
+        const ids=[];
+        for(const msgBody of vendingPanelMessages(cat)){ const msg=await api("POST","/channels/"+channelId+"/messages",msgBody); ids.push(msg.id); }
+        cfg.panelChannels[cat]={channelId,messageIds:ids}; mirrorMainGuildConfig(); saveVending();
+        console.log("課金自販機パネル設置: "+cat+" "+channelId);
+      }catch(e){ console.error("課金自販機パネル設置失敗:",e.message); }
+    }
+    try{ await vendingRefreshPanel(); }catch(e){}
+  }).catch(()=>{}),15000);
   withVendingLock(()=>expireWaitingOrders()).catch(()=>{});
   setInterval(()=>withVendingLock(()=>expireWaitingOrders()).catch(()=>{}),10*60*1000);
   setInterval(()=>{
