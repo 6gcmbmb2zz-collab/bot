@@ -3353,10 +3353,10 @@ async function handleVendingSeedRenewal(d) {
   const P=[
     ["sns・サブスク","Discord改造版",300],["sns・サブスク","Spotify改造版",300],["sns・サブスク","Telegram改造版",300],
     ["sns・サブスク","TikTok改造版",300],["sns・サブスク","Twitch改造版",300],["sns・サブスク","Twitter（X）改造版",300],
-    ["sns・サブスク","YouTube改造版",300],["sns・サブスク","YouTube Music改造版",300],["sns・サブスク","Instagram改造版",300],
+    ["sns・サブスク","YouTube改造版",300],["sns・サブスク","YouTube Music改造版",300],["sns・サブスク","Instagram改造版",300],["sns・サブスク","Netflix改造版",300],
     ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
     ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
-    ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],
+    ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],["ゲーム","ブロスタ改造版",500],
     ["エミュレータ","Androidエミュレータ",300],["エミュレータ","APK（アプリ）",100,1],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
     ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
@@ -3963,7 +3963,8 @@ async function vendingFinalConfirm(d, sel) {
   if(sel.checkoutId) stockReservations.set(sel.checkoutId,{items:sel.productIds.map((id,i)=>({id,qty:sel.quantities[i]})),expires:Date.now()+10*60*1000});
   const total = vendingOrderTotal(sel);
   const cfg=guildVendingConfig(d.guild_id)||{};
-  const payLink="https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr"; const paymentText=cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : payLink;
+  const paymentText=cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : "";
+  if(!paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定だよ。入金する前に止めたよ。運営に連絡してね。"}); return; }
   const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
   for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
   const tail="\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
@@ -4921,7 +4922,7 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-update") {
         try { await handleRankingUpdate(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "paypay-link-post") {
-        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; await api("POST", "/channels/" + d.channel_id + "/messages", { content: (pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : "https://qr.paypay.ne.jp/p2p01_9JZaO7hbR3Iua5nr", allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
+        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; const payText2=(pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : ""; if(!payText2){ await editDeferred(d, "支払いリンクが未設定だよ。古いリンクは投稿してないよ。"); } else { await api("POST", "/channels/" + d.channel_id + "/messages", { content: payText2, allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
