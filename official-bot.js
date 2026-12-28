@@ -3125,7 +3125,7 @@ function vendingPanelMessages(catFilter) {
     curFields.push(f); curChars+=len;
   }
   messages.push({embeds:[{title:messages.length?"自販機（続き）":(catFilter?catFilter+"自販機":"自販機"),color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
-  messages[0].components=vendingPanelComponents();
+  for(const m of messages) m.components=vendingPanelComponents();
   return messages;
 }
 function vendingPanelComponents() {
@@ -3140,6 +3140,12 @@ function vendingPanelComponents() {
 }
 async function vendingRefreshPanel() {
   normalizeVending();
+  // カテゴリ別パネルと同じチャンネルを指す全体パネル設定は壊れているので無効化する
+  for(const cfg of Object.values(vending.guilds)){
+    if(cfg.panelChannelId && cfg.panelChannels && Object.values(cfg.panelChannels).some(pc=>pc&&pc.channelId===cfg.panelChannelId)){
+      cfg.panelChannelId=null; cfg.panelMessageId=null; cfg.panelMessageIds=[];
+    }
+  }
   const messages=vendingPanelMessages();
   // 同じパネルチャンネルを指す設定が重複していても競合しないよう1つに絞り、鯖同士は並行更新する
   const primaryByChannel=new Map(), duplicateCfgs=[];
