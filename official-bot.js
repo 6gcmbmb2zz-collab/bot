@@ -3009,8 +3009,8 @@ async function expireWaitingOrders(){
   }
   if(changed) saveVending();
 }
-const VENDING_CAT_ORDER = ["課金・サブスク代行-sns・サブスク", "課金・サブスク代行-ゲーム", "sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス", "SNS", "その他"];
-const VENDING_CATEGORIES = ["課金・サブスク代行-sns・サブスク", "課金・サブスク代行-ゲーム", "sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス"];
+const VENDING_CAT_ORDER = ["課金・サブスク代行-sns・サブスク", "課金・サブスク代行-ゲーム", "Discord系", "sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス", "SNS", "その他"];
+const VENDING_CATEGORIES = ["課金・サブスク代行-sns・サブスク", "課金・サブスク代行-ゲーム", "Discord系", "sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス"];
 function vendingSortCats(cats) {
   return [...cats].sort((a, b) => {
     const ia = VENDING_CAT_ORDER.indexOf(a), ib = VENDING_CAT_ORDER.indexOf(b);
@@ -3159,7 +3159,7 @@ function vendingPanelMessages(catFilter) {
     if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
   }
   const desc=(items.length
-      ? "**IPAを入れたことがない方は、導入サポートを必ずご購入ください。**\n-# 買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\n-# マネーライトは＋20%。入金確認後に商品をお渡しします。"
+      ? (catFilter==="Discord系"?"":"**IPAを入れたことがない方は、導入サポートを必ずご購入ください。**\n")+"-# 買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\n-# マネーライトは＋20%。入金確認後に商品をお渡しします。"
       : "商品はまだ登録されていません。");
   const messages=[]; let curFields=[], curChars=desc.length+100;
   for(const f of fields){
@@ -3372,11 +3372,11 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
-    ["サービス","ツムツム貸出",500,1],["サービス","ツムツムソスコ",500,1],
-    ["サービス","ぷにぷに貸出",500,1],["サービス","ぷにぷにソスコ",500,1],
-    ["サービス","プロスピ貸出",500,1],["サービス","プロスピソスコ",500,1],
-    ["サービス","にゃんこ貸出",500,1],["サービス","にゃんこソスコ",500,1],
-    ["サービス","自販機BOT貸出",0,1],["サービス","自販機BOTソスコ",1000,1],
+    ["Discord系","ツムツム貸出",500,1],["Discord系","ツムツムソスコ",500,1],
+    ["Discord系","ぷにぷに貸出",500,1],["Discord系","ぷにぷにソスコ",500,1],
+    ["Discord系","プロスピ貸出",500,1],["Discord系","プロスピソスコ",500,1],
+    ["Discord系","にゃんこ貸出",500,1],["Discord系","にゃんこソスコ",500,1],
+    ["Discord系","自販機BOT貸出",0,1],["Discord系","自販機BOTソスコ",1000,1],
 ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600,1],
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月",2500,1],
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",3600,1],
@@ -3418,7 +3418,7 @@ async function handleVendingPanel(d) {
   const cfg = guildVendingConfig(d.guild_id);
   if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "先にこのサーバーで /vending-setup をやってね。" }); return; }
   let catFilter=null;
-  try{ const ch=await api("GET","/channels/"+d.channel_id); const bare=bareChannelName(ch.name||""); catFilter=VENDING_CATEGORIES.find(c=>bare===c+"自販機")||null; }catch(e){}
+  try{ const ch=await api("GET","/channels/"+d.channel_id); const bare=bareChannelName(ch.name||""); catFilter=VENDING_CATEGORIES.find(c=>bare.toLowerCase()===(c+"自販機").toLowerCase())||null; }catch(e){}
   const ids=[];
   for(const msgBody of vendingPanelMessages(catFilter)){
     const msg=await api("POST","/channels/"+d.channel_id+"/messages",msgBody);
@@ -5075,11 +5075,11 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     if(kakinChanged){ saveVending(); console.log("課金・サブスク代行商品を同期したよ"); }
     // ゲーム系・自販機BOTの貸出／ソスコを起動時に自動登録（既存は価格・カテゴリだけ同期）
     const RENTAL=[
-      ["サービス","ツムツム貸出",500],["サービス","ツムツムソスコ",500],
-      ["サービス","ぷにぷに貸出",500],["サービス","ぷにぷにソスコ",500],
-      ["サービス","プロスピ貸出",500],["サービス","プロスピソスコ",500],
-      ["サービス","にゃんこ貸出",500],["サービス","にゃんこソスコ",500],
-      ["サービス","自販機BOT貸出",0],["サービス","自販機BOTソスコ",1000],
+      ["Discord系","ツムツム貸出",500],["Discord系","ツムツムソスコ",500],
+      ["Discord系","ぷにぷに貸出",500],["Discord系","ぷにぷにソスコ",500],
+      ["Discord系","プロスピ貸出",500],["Discord系","プロスピソスコ",500],
+      ["Discord系","にゃんこ貸出",500],["Discord系","にゃんこソスコ",500],
+      ["Discord系","自販機BOT貸出",0],["Discord系","自販機BOTソスコ",1000],
     ];
     let rentalChanged=false;
     for(const [cat,nm,pr] of RENTAL){
@@ -5097,9 +5097,9 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   try { startPublicProductsServer(); } catch (e) { console.error("公開API起動失敗（botは続行）:", e.message); }
   try { await registerCommands(); }
   catch (e) { console.error("コマンド登録に失敗（botは起動を続けるよ）:", e.message); }
-  // 課金・サブスク代行自販機パネルを起動時に自動設置・更新
+  // 課金・サブスク代行／Discord系自販機パネルを起動時に自動設置・更新
   setTimeout(()=>withVendingLock(async()=>{
-    const targets=[["1543966492549320707","課金・サブスク代行-sns・サブスク","1586932424615395400"],["1543966492549320707","課金・サブスク代行-ゲーム","1586932429875183697"],["1582929983246967015","課金・サブスク代行-sns・サブスク","1586932437529919499"],["1582929983246967015","課金・サブスク代行-ゲーム","1586932441765912757"]];
+    const targets=[["1543966492549320707","課金・サブスク代行-sns・サブスク","1586932424615395400"],["1543966492549320707","課金・サブスク代行-ゲーム","1586932429875183697"],["1582929983246967015","課金・サブスク代行-sns・サブスク","1586932437529919499"],["1582929983246967015","課金・サブスク代行-ゲーム","1586932441765912757"],["1543966492549320707","Discord系","1587001852271009937"],["1582929983246967015","Discord系","1587001857476268114"]];
     for(const [gid,cat,channelId] of targets){
       const cfg=vending.guilds[gid]; if(!cfg) continue;
       if(!cfg.panelChannels) cfg.panelChannels={};
@@ -5108,8 +5108,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
         const ids=[];
         for(const msgBody of vendingPanelMessages(cat)){ const msg=await api("POST","/channels/"+channelId+"/messages",msgBody); ids.push(msg.id); }
         cfg.panelChannels[cat]={channelId,messageIds:ids}; mirrorMainGuildConfig(); saveVending();
-        console.log("課金自販機パネル設置: "+cat+" "+channelId);
-      }catch(e){ console.error("課金自販機パネル設置失敗:",e.message); }
+        console.log("カテゴリ自販機パネル設置: "+cat+" "+channelId);
+      }catch(e){ console.error("カテゴリ自販機パネル設置失敗:",e.message); }
     }
     try{ await vendingRefreshPanel(); }catch(e){}
   }).catch(()=>{}),15000);
