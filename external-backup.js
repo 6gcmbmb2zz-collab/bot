@@ -15,6 +15,7 @@ const zlib = require("zlib");
 
 const BOT_NAME = "official-bot";
 const BACKUP_PATH = "backups/official-bot/latest.json.enc";
+const VERIFY_PATH = "backups/official-bot/verify.json";
 const MAX_FILE_BYTES = 32 * 1024 * 1024; // これより大きいファイルは除外して警告する
 const MAX_ENVELOPE_BYTES = 64 * 1024 * 1024; // GitHub Contents API の上限に収めるための安全側の上限
 const MAX_TIMER_MS = 2147483647;
@@ -204,6 +205,25 @@ function decryptBackupEnvelope(envelope, key) {
   return archive.files;
 }
 
+// 復号結果の要約（ファイル数と合計バイト数だけ。中身・パスは含めない）
+function summarizeFiles(files) {
+  let totalBytes = 0;
+  for (const f of files) {
+    if (!f || typeof f.path !== "string" || typeof f.contentBase64 !== "string") {
+      throw new Error("バックアップアーカイブが不正です");
+    }
+    totalBytes += Buffer.from(f.contentBase64, "base64").length;
+  }
+  return { fileCount: files.length, totalBytes };
+}
+
+// 封筒をメモリ上で復号して要約だけ返す検証（本番データは触らない）
+function verifyBackupEnvelope(envelope, key) {
+  if (envelope && envelope.bot && envelope.bot !== BOT_NAME) throw new Error("別のBOTのバックアップです");
+  const files = decryptBackupEnvelope(envelope, key);
+  return { ok: true, bot: BOT_NAME, backupCreatedAt: envelope.createdAt || null, ...summarizeFiles(files) };
+}
+
 function githubHeaders(token) {
   return {
     Authorization: "Bearer " + token,
@@ -254,6 +274,57 @@ async function uploadBackupEnvelope(envelope, config, fetchImpl) {
     if ((putRes.status === 409 || putRes.status === 422) && attempt === 0) continue;
     throw new Error("GitHub Contents API PUT が失敗しました（HTTP " + putRes.status + "）");
   }
+}
+
+async function writeVerifyResult(config, result, fetchImpl) {
+  const doFetch = fetchImpl || fetch;
+  const url = "https://api.github.com/repos/" + config.repo + "/contents/" + VERIFY_PATH;
+  const body = {
+    message: "verify " + BOT_NAME + " " + result.checkedAt,
+    content: Buffer.from(JSON.stringify(result), "utf8").toString("base64"),
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const getRes = await doFetch(url, { method: "GET", headers: githubHeaders(config.token), signal: AbortSignal.timeout(30000) });
+    if (getRes.status === 200) {
+      const data = await getRes.json().catch(() => null);
+      if (!data || typeof data.sha !== "string" || !data.sha) throw new Error("検証結果の既存shaを取得できませんでした");
+      body.sha = data.sha;
+    } else if (getRes.status === 404) {
+      delete body.sha;
+    } else {
+      throw new Error("検証結果の確認に失敗しました（HTTP " + getRes.status + "）");
+    }
+    const putRes = await doFetch(url, {
+      method: "PUT",
+      headers: Object.assign({ "Content-Type": "application/json" }, githubHeaders(config.token)),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (putRes.status === 200 || putRes.status === 201) return;
+    if ((putRes.status === 409 || putRes.status === 422) && attempt === 0) continue;
+    throw new Error("検証結果の保存に失敗しました（HTTP " + putRes.status + "）");
+  }
+}
+
+// 自分の latest.json.enc を取得して復号検証し、要約だけを verify.json へ書く
+async function verifyBackupOnce(config, fetchImpl) {
+  const doFetch = fetchImpl || fetch;
+  const checkedAt = new Date().toISOString();
+  let result;
+  try {
+    const url = "https://api.github.com/repos/" + config.repo + "/contents/" + BACKUP_PATH;
+    const res = await doFetch(url, { method: "GET", headers: githubHeaders(config.token), signal: AbortSignal.timeout(30000) });
+    if (res.status !== 200) throw new Error("バックアップ取得に失敗しました（HTTP " + res.status + "）");
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data.content !== "string") throw new Error("バックアップ取得結果が不正です");
+    const raw = Buffer.from(data.content.replace(/\s/g, ""), "base64");
+    const envelope = JSON.parse(raw.toString("utf8"));
+    result = Object.assign(verifyBackupEnvelope(envelope, config.key), { envelopeBytes: raw.length, checkedAt });
+  } catch (e) {
+    result = { ok: false, bot: BOT_NAME, checkedAt, error: sanitizeError(e, config) };
+  }
+  await writeVerifyResult(config, result, fetchImpl);
+  return result;
 }
 
 function sanitizeError(error, config) {
@@ -337,6 +408,19 @@ function startExternalBackup(options) {
     "外部バックアップ有効: 初回は約" + Math.round(config.initialDelayMs / 60000) +
     "分後、以後約" + Math.round(config.intervalMs / 3600000) + "時間ごと"
   );
+  // 起動直後に既存バックアップの復号検証を1回行い、要約だけを verify.json へ残す
+  const verifyTimer = setTimeout(async () => {
+    if (stopped) return;
+    try {
+      const r = await verifyBackupOnce(config, opts.fetchImpl);
+      logger.log(r.ok
+        ? "外部バックアップ検証OK: " + r.fileCount + "ファイル 合計" + r.totalBytes + "バイト"
+        : "外部バックアップ検証NG: " + r.error);
+    } catch (e) {
+      logger.error("外部バックアップ検証結果の保存に失敗: " + sanitizeError(e, config));
+    }
+  }, 20000);
+  if (verifyTimer && typeof verifyTimer.unref === "function") verifyTimer.unref();
   schedule(config.initialDelayMs, run);
 
   startedHandle = {
@@ -353,6 +437,10 @@ function startExternalBackup(options) {
 module.exports = {
   BOT_NAME,
   BACKUP_PATH,
+  VERIFY_PATH,
+  summarizeFiles,
+  verifyBackupEnvelope,
+  verifyBackupOnce,
   parseEncryptionKey,
   parseBackupConfig,
   collectBackupFiles,
