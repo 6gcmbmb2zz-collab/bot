@@ -8,6 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
+const { startExternalBackup, parseEncryptionKey, createBackupEnvelope, decryptBackupEnvelope } = require("./external-backup");
 // 多重起動防止：古いbotが残ってたら止めてから起動する
 try {
   if (!process.argv.includes("--self-test")) {
@@ -328,6 +329,12 @@ if (process.argv.includes("--self-test")) {
   const pubJson=JSON.stringify(pubPayload);
   if(pubJson.includes("SECRET")||pubJson.includes("deliveryText")||pubJson.includes("roleId")||pubJson.includes("paymentText")) throw new Error("公開APIに非公開情報が含まれている");
   if(pubPayload.products.map(x=>x.id).join(",")!=="b,a"||pubPayload.products[0].permanentExcluded!==true||pubPayload.products[1].stock!==-1||pubPayload.products[1].permanentExcluded!==false) throw new Error("公開APIの並び・対象外・在庫が不正");
+  const backupTestKey=parseEncryptionKey(Buffer.alloc(32,7).toString("base64"));
+  if(!backupTestKey||backupTestKey.length!==32||!parseEncryptionKey(Buffer.alloc(32,7).toString("hex")).equals(backupTestKey)||parseEncryptionKey("invalid")!==null) throw new Error("バックアップ鍵の解析が不正");
+  const backupTestFiles=[{path:"vending.json",contentBase64:Buffer.from("{}","utf8").toString("base64")}];
+  const backupEnvelope=createBackupEnvelope(backupTestFiles,backupTestKey,"2026-01-01T00:00:00.000Z");
+  if(backupEnvelope.version!==1||backupEnvelope.bot!=="official-bot"||backupEnvelope.algorithm!=="AES-256-GCM") throw new Error("バックアップ封筒が不正");
+  if(JSON.stringify(decryptBackupEnvelope(backupEnvelope,backupTestKey))!==JSON.stringify(backupTestFiles)) throw new Error("バックアップ暗号化・復号の往復が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
@@ -5062,6 +5069,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
   try { startPublicProductsServer(); } catch (e) { console.error("公開API起動失敗（botは続行）:", e.message); }
+  try { startExternalBackup({ dataDir: DATA_DIR, appDir: __dirname }); } catch (e) { console.error("外部バックアップ起動失敗（botは続行）:", e.message); }
   try { await registerCommands(); }
   catch (e) { console.error("コマンド登録に失敗（botは起動を続けるよ）:", e.message); }
   // 課金・サブスク代行／Discord系自販機パネルを起動時に自動設置・更新

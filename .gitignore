@@ -28,3 +28,20 @@ node_modules/
 vending.json
 .official-bot.pid
 .official-bot-node.pid
+
+# 永続データ・バックアップ（誤ってpushしない）
+*.bak
+*.bak2
+*.bak3
+guilds.json
+backup-*.json
+vending.json.before-*
+vending.json.corrupt-*
+data/
+*.db
+*.sqlite*
+*.enc
+*.tmp
+*.tmp-*
+.env
+.env.*
