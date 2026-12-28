@@ -3036,6 +3036,11 @@ const VENDING_OPTION_NAMES = {
   "フォートナイト V-Bucks 4,500個": ["フォートナイト V-Bucks 9,000個", "フォートナイト V-Bucks 12,500個", "フォートナイト V-Bucks 25,000個", "フォートナイト V-Bucks 50,000個", "フォートナイト V-Bucks 62,500個", "フォートナイト V-Bucks 125,000個"],
   "Fortnite Crew 1ヶ月": ["Fortnite Crew 3ヶ月", "Fortnite Crew 6ヶ月"],
   "ポケモンGO ポケコイン 1,200個": ["ポケモンGO ポケコイン 2,500個", "ポケモンGO ポケコイン 5,600個", "ポケモンGO ポケコイン 15,500個", "ポケモンGO ポケコイン 31,000個", "ポケモンGO ポケコイン 46,500個", "ポケモンGO ポケコイン 62,000個"],
+  "ツムツム貸出": ["ツムツムソスコ"],
+  "ぷにぷに貸出": ["ぷにぷにソスコ"],
+  "プロスピ貸出": ["プロスピソスコ"],
+  "にゃんこ貸出": ["にゃんこソスコ"],
+  "自販機BOT貸出": ["自販機BOTソスコ"],
 };
 // 課金・サブスク代行の差額オプションは、同じ商品につき1つだけ（例: Spotify 6ヶ月と12ヶ月は両方選べない）
 const VENDING_EXCLUSIVE_OPTION_BASES = ["Spotify Premium 3ヶ月", "Nintendo Switch Online 個人 12ヶ月", "Nintendo Switch Online ファミリー 12ヶ月", "フォートナイト V-Bucks 4,500個", "Fortnite Crew 1ヶ月", "ポケモンGO ポケコイン 1,200個"];
@@ -3065,10 +3070,11 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 9,000個","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 3ヶ月","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 2,500個","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 9,000個","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 3ヶ月","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 2,500個","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
 function vendingOptionShortLabel(baseName, optionName) {
   let s = optionName.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題","");
   if (s.includes("＋追加パック")) return "追加パック";
+  if (s.endsWith("ソスコ")) return "ソスコ";
   const basePrefix = String(baseName||"").replace(/\s*[0-9,]+(ヶ月|個|日).*$/,"").trim();
   if (basePrefix && s.startsWith(basePrefix)) s = s.slice(basePrefix.length).trim();
   return s || optionName;
@@ -3124,6 +3130,16 @@ const VENDING_DESCRIPTIONS = {
   "完全サポート": "1つのIPAの使い方を動画とファイルで完全サポートします。",
   "有料証明書": "署名が安定する有料証明書です。",
   "1年保証": "有料証明書の1年保証です。",
+  "ツムツム貸出": "ツムツム代行BOTを貸し出します。ソスコはオプションで付けられます。",
+  "ツムツムソスコ": "ツムツムBOTのソスコです。",
+  "ぷにぷに貸出": "ぷにぷに代行BOTを貸し出します。ソスコはオプションで付けられます。",
+  "ぷにぷにソスコ": "ぷにぷにBOTのソスコです。",
+  "プロスピ貸出": "プロスピ代行BOTを貸し出します。ソスコはオプションで付けられます。",
+  "プロスピソスコ": "プロスピBOTのソスコです。",
+  "にゃんこ貸出": "にゃんこ代行BOTを貸し出します。ソスコはオプションで付けられます。",
+  "にゃんこソスコ": "にゃんこBOTのソスコです。",
+  "自販機BOT貸出": "自販機BOTを無料で貸し出します。ソスコはオプションで付けられます。",
+  "自販機BOTソスコ": "自販機BOTのソスコです。",
 };
 function vendingPanelMessages(catFilter) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
@@ -3356,6 +3372,11 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
+    ["サービス","ツムツム貸出",500,1],["サービス","ツムツムソスコ",500,1],
+    ["サービス","ぷにぷに貸出",500,1],["サービス","ぷにぷにソスコ",500,1],
+    ["サービス","プロスピ貸出",500,1],["サービス","プロスピソスコ",500,1],
+    ["サービス","にゃんこ貸出",500,1],["サービス","にゃんこソスコ",500,1],
+    ["サービス","自販機BOT貸出",0,1],["サービス","自販機BOTソスコ",1000,1],
 ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600,1],
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月",2500,1],
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",3600,1],
@@ -5052,6 +5073,24 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
       if(!vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds.push(pid); kakinChanged=true; }
     }
     if(kakinChanged){ saveVending(); console.log("課金・サブスク代行商品を同期したよ"); }
+    // ゲーム系・自販機BOTの貸出／ソスコを起動時に自動登録（既存は価格・カテゴリだけ同期）
+    const RENTAL=[
+      ["サービス","ツムツム貸出",500],["サービス","ツムツムソスコ",500],
+      ["サービス","ぷにぷに貸出",500],["サービス","ぷにぷにソスコ",500],
+      ["サービス","プロスピ貸出",500],["サービス","プロスピソスコ",500],
+      ["サービス","にゃんこ貸出",500],["サービス","にゃんこソスコ",500],
+      ["サービス","自販機BOT貸出",0],["サービス","自販機BOTソスコ",1000],
+    ];
+    let rentalChanged=false;
+    for(const [cat,nm,pr] of RENTAL){
+      const id=nm.toLowerCase().replace(/\s+/g,"-").slice(0,60);
+      const exist=vending.products[id]||Object.values(vending.products).find(x=>x.name===nm);
+      if(exist){ if(exist.price!==pr||exist.category!==cat){ exist.price=pr; exist.category=cat; rentalChanged=true; } }
+      else { vending.products[id]={id,name:nm,price:pr,stock:-1,category:cat,deliveryText:VENDING_DEFAULT_DELIVERY,roleId:null}; rentalChanged=true; }
+      const pid=(exist&&exist.id)||id;
+      if(!vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds.push(pid); rentalChanged=true; }
+    }
+    if(rentalChanged){ saveVending(); console.log("貸出・ソスコ商品を同期したよ"); }
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
