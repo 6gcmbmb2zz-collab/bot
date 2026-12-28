@@ -156,6 +156,20 @@ const MAIN_GUILD_ID = "1543966492549320707";
 const SECOND_GUILD_ID_EARLY = "1582929983246967015";
 const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
+// 管理者権限なしで公式botが各チャンネルで作業するための上書き許可。
+// チャンネル側で@everyoneが閲覧・発言拒否になっているため、bot本人への
+// 上書きが無いと自販機パネル・お知らせ・ランキング・注文チケット等が壊れる。
+const BOT_CHANNEL_ALLOW = 16n|64n|1024n|2048n|8192n|16384n|32768n|65536n|131072n|262144n|17179869184n|34359738368n|68719476736n|274877906944n;
+const BOT_OVERWRITE_SKIP_CATEGORY_IDS = new Set(["1581570613988818984", "1581252779140325427"]);
+function withBotChannelOverwrite(overwrites, botId){
+  const ow=(overwrites||[]).map(o=>({id:String(o.id),type:o.type,allow:String(o.allow||"0"),deny:String(o.deny||"0")}));
+  if(!botId) return ow;
+  let mine=ow.find(o=>o.id===String(botId)&&o.type===1);
+  if(!mine){ mine={id:String(botId),type:1,allow:"0",deny:"0"}; ow.push(mine); }
+  mine.allow=String(BigInt(mine.allow)|BOT_CHANNEL_ALLOW);
+  mine.deny=String(BigInt(mine.deny)&~BOT_CHANNEL_ALLOW);
+  return ow;
+}
 const DANGEROUS_ROLE_PERMS = 8n|2n|4n|16n|32n|8192n|131072n|268435456n|536870912n|1099511627776n;
 const MAIN_GUILD_DEFAULTS = {
   categoryId: "1581252779140325427",
@@ -325,6 +339,9 @@ if (process.argv.includes("--self-test")) {
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
   if(redactRoute("/interactions/123/SECRET/callback").includes("SECRET")) throw new Error("token伏字が不正");
+  const botOwTest=withBotChannelOverwrite([{id:"g",type:0,allow:"0",deny:"3072"}],"bot1");
+  const botOwMine=botOwTest.find(o=>o.id==="bot1");
+  if(!botOwMine||(BigInt(botOwMine.allow)&3072n)!==3072n||BigInt(botOwMine.deny)!==0n) throw new Error("botチャンネル上書きが不正");
   const pubPayload=publicProductsPayload({config:{permanentExcludedIds:["b"],paymentText:"SECRET-PAY"},products:{a:{id:"a",name:"あ商品",category:"ゲーム",price:100,stock:-1,deliveryText:"SECRET-DELIVERY",roleId:"SECRET-ROLE"},b:{id:"b",name:"い商品",category:"サービス",price:3500,stock:3,deliveryText:"SECRET-DELIVERY2"}},orders:{o1:{paypayId:"SECRET-ORDER"}}},["サービス","ゲーム","アプリ","SNS","その他"]);
   const pubJson=JSON.stringify(pubPayload);
   if(pubJson.includes("SECRET")||pubJson.includes("deliveryText")||pubJson.includes("roleId")||pubJson.includes("paymentText")) throw new Error("公開APIに非公開情報が含まれている");
@@ -4147,7 +4164,7 @@ async function handleVendingPayModal(d) {
   let ch;
   try{
     const roles=await api("GET","/guilds/"+d.guild_id+"/roles").catch(()=>[]);
-    const overwrites=[{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:userId,type:1,allow:"3072",deny:"0"}];
+    const overwrites=withBotChannelOverwrite([{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:userId,type:1,allow:"3072",deny:"0"}],botUserId||d.application_id);
     if(cfg.notifyUserId&&cfg.notifyUserId!==userId) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
     for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
     ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
@@ -4643,6 +4660,14 @@ function connect() {
       }
     } else if (op === 0 && t === "CHANNEL_CREATE") {
       ticketChannelParents.set(d.id, d.parent_id || null);
+      // 管理者権限なしでも作業できるよう、新規チャンネルへbot本人の上書きを付ける。
+      // 触らない指定カテゴリ配下は除く（注文チャンネルは作成時に明示的に付ける）。
+      if (isShopGuild(d.guild_id) && botUserId && d.type !== 11 && d.type !== 12
+          && !BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(String(d.id))
+          && !BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(String(d.parent_id || ""))) {
+        try { await api("PATCH", "/channels/" + d.id, { permission_overwrites: withBotChannelOverwrite(d.permission_overwrites, botUserId) }); }
+        catch (e) { console.error("bot上書き付与に失敗 " + d.id + ": " + e.message); }
+      }
       const tcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
       if (tcfg && d.parent_id === tcfg.categoryId) await notifyTicketOwner("チケットが開かれたよ：<#" + d.id + ">（" + d.name + "）");
     } else if (op === 0 && t === "CHANNEL_UPDATE") {
