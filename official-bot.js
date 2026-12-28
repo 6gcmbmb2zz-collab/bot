@@ -305,7 +305,7 @@ if (process.argv.includes("--self-test")) {
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
   if(COMMANDS.some(c=>["sort-channels","sort-ticket-channels","delete-channels-form","post-product-messages","create-product-channel"].includes(c.name))) throw new Error("削除済みコマンドが残っている");
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
-  if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク") throw new Error("ガイドパネルのボタンが不正");
+  if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク,新導入") throw new Error("ガイドパネルのボタンが不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
