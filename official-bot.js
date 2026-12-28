@@ -3030,6 +3030,10 @@ const VENDING_OPTION_NAMES = {
   "PSVita・3DSエミュレータ": ["PSVita・3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
   "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware"],
   "サブスク見放題・画面共有可": ["サブスク見放題アドオン"],
+  "Spotify Premium 3ヶ月": ["Spotify Premium 6ヶ月へ変更", "Spotify Premium 12ヶ月へ変更"],
+  "フォートナイト V-Bucks 4,500個": ["フォートナイト V-Bucks 9,000個へ変更", "フォートナイト V-Bucks 12,500個へ変更", "フォートナイト V-Bucks 25,000個へ変更", "フォートナイト V-Bucks 50,000個へ変更", "フォートナイト V-Bucks 62,500個へ変更", "フォートナイト V-Bucks 125,000個へ変更"],
+  "Fortnite Crew 1ヶ月": ["Fortnite Crew 3ヶ月へ変更", "Fortnite Crew 6ヶ月へ変更"],
+  "ポケモンGO ポケコイン 1,200個": ["ポケモンGO ポケコイン 2,500個へ変更", "ポケモンGO ポケコイン 5,600個へ変更", "ポケモンGO ポケコイン 15,500個へ変更", "ポケモンGO ポケコイン 31,000個へ変更", "ポケモンGO ポケコイン 46,500個へ変更", "ポケモンGO ポケコイン 62,000個へ変更"],
 };
 function vendingOptionsFor(productIds) {
   const inCart = new Set(productIds);
@@ -3043,7 +3047,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Spotify Premium 6ヶ月へ変更","Spotify Premium 12ヶ月へ変更","フォートナイト V-Bucks 9,000個へ変更","フォートナイト V-Bucks 12,500個へ変更","フォートナイト V-Bucks 25,000個へ変更","フォートナイト V-Bucks 50,000個へ変更","フォートナイト V-Bucks 62,500個へ変更","フォートナイト V-Bucks 125,000個へ変更","Fortnite Crew 3ヶ月へ変更","Fortnite Crew 6ヶ月へ変更","ポケモンGO ポケコイン 2,500個へ変更","ポケモンGO ポケコイン 5,600個へ変更","ポケモンGO ポケコイン 15,500個へ変更","ポケモンGO ポケコイン 31,000個へ変更","ポケモンGO ポケコイン 46,500個へ変更","ポケモンGO ポケコイン 62,000個へ変更"]);
 function vendingOptionLabels(p) {
   const labels = [];
   for (const n of VENDING_OPTION_NAMES[p.name] || []) labels.push(n.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題",""));
@@ -3103,7 +3107,8 @@ function vendingPanelMessages(catFilter) {
   for(const c of cats){
     const lines=items.filter(x=>(x.category||"その他")===c).map(x=>{
       const opts=vendingOptionLabels(x);
-      return "**"+x.name+"**　[商品]\n> "+(VENDING_DESCRIPTIONS[x.name]||"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。")+"\n**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
+      const isKakin=String(x.category||"").startsWith("課金・サブスク代行");
+      return "**"+x.name+"**　[商品]\n> "+(VENDING_DESCRIPTIONS[x.name]||(isKakin?"課金・サブスク代行です。IPAではありません。":"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。"))+"\n**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
     });
     let chunk="", part=1;
     for(const line of lines){
@@ -3326,20 +3331,30 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
-    ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600,1],["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月",4100,1],["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",5200,1],
-    ["課金・サブスク代行-sns・サブスク","ChatGPT Go 1ヶ月",1800,1],["課金・サブスク代行-sns・サブスク","ChatGPT Pro 1ヶ月",20100,1],
-    ["課金・サブスク代行-sns・サブスク","Prime Video 12ヶ月",2300,1],
-    ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",3100,1],
-    ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",3500,1],
-    ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100,1],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個",7000,1],
-    ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個",8500,1],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 25,000個",15900,1],
-    ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 50,000個",29600,1],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 62,500個",35800,1],
-    ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 125,000個",70100,1],
-    ["課金・サブスク代行-ゲーム","Fortnite Crew 1ヶ月",1200,1],["課金・サブスク代行-ゲーム","Fortnite Crew 3ヶ月",2200,1],["課金・サブスク代行-ゲーム","Fortnite Crew 6ヶ月",2500,1],
-    ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 1,200個",1300,1],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 2,500個",1700,1],
-    ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 5,600個",2600,1],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 15,500個",5400,1],
-    ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 31,000個",10000,1],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 46,500個",15000,1],
-    ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 62,000個",19800,1],
+["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600,1],
+      ["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月へ変更",2500,1],
+      ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月へ変更",3600,1],
+      ["課金・サブスク代行-sns・サブスク","ChatGPT Go 1ヶ月",1800,1],["課金・サブスク代行-sns・サブスク","ChatGPT Pro 1ヶ月",20100,1],
+      ["課金・サブスク代行-sns・サブスク","Prime Video 12ヶ月",2300,1],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",3100,1],
+      ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200,1],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",3500,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個へ変更",2900,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個へ変更",4400,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 25,000個へ変更",11800,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 50,000個へ変更",25500,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 62,500個へ変更",31700,1],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 125,000個へ変更",66000,1],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 1ヶ月",1200,1],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 3ヶ月へ変更",1000,1],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 6ヶ月へ変更",1300,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 1,200個",1300,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 2,500個へ変更",400,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 5,600個へ変更",1300,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 15,500個へ変更",4100,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 31,000個へ変更",8700,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 46,500個へ変更",13700,1],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 62,000個へ変更",18500,1],
   ];
   const excluded=new Set();
   for(const old of Object.values(vending.products)) if(["Andarium（Androidエミュレータ）","有料証明書（1年保証）","有料証明書（補償なし）"].includes(old.name)) delete vending.products[old.id];
@@ -4971,23 +4986,37 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     }
     // 課金・サブスク代行商品を起動時に自動登録（既存は価格・カテゴリだけ同期）
     const KAKIN=[
-      ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600],["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月",4100],["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",5200],
+      ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600],
+      ["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月へ変更",2500],
+      ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月へ変更",3600],
       ["課金・サブスク代行-sns・サブスク","ChatGPT Go 1ヶ月",1800],["課金・サブスク代行-sns・サブスク","ChatGPT Pro 1ヶ月",20100],
       ["課金・サブスク代行-sns・サブスク","Prime Video 12ヶ月",2300],
       ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online 個人＋追加パック 12ヶ月",3100],
       ["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー 12ヶ月",2200],["課金・サブスク代行-sns・サブスク","Nintendo Switch Online ファミリー＋追加パック 12ヶ月",3500],
-      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個",7000],
-      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個",8500],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 25,000個",15900],
-      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 50,000個",29600],["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 62,500個",35800],
-      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 125,000個",70100],
-      ["課金・サブスク代行-ゲーム","Fortnite Crew 1ヶ月",1200],["課金・サブスク代行-ゲーム","Fortnite Crew 3ヶ月",2200],["課金・サブスク代行-ゲーム","Fortnite Crew 6ヶ月",2500],
-      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 1,200個",1300],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 2,500個",1700],
-      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 5,600個",2600],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 15,500個",5400],
-      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 31,000個",10000],["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 46,500個",15000],
-      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 62,000個",19800],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 4,500個",4100],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 9,000個へ変更",2900],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 12,500個へ変更",4400],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 25,000個へ変更",11800],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 50,000個へ変更",25500],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 62,500個へ変更",31700],
+      ["課金・サブスク代行-ゲーム","フォートナイト V-Bucks 125,000個へ変更",66000],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 1ヶ月",1200],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 3ヶ月へ変更",1000],
+      ["課金・サブスク代行-ゲーム","Fortnite Crew 6ヶ月へ変更",1300],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 1,200個",1300],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 2,500個へ変更",400],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 5,600個へ変更",1300],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 15,500個へ変更",4100],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 31,000個へ変更",8700],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 46,500個へ変更",13700],
+      ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 62,000個へ変更",18500],
     ];
     let kakinChanged=false;
     if(!Array.isArray(vending.config.permanentExcludedIds)) vending.config.permanentExcludedIds=[];
+    const kakinNames=new Set(KAKIN.map(x=>x[1]));
+    for(const old of Object.values(vending.products)){
+      if(String(old.category||"").startsWith("課金・サブスク代行") && !kakinNames.has(old.name)){ delete vending.products[old.id]; kakinChanged=true; }
+    }
     for(const [cat,nm,pr] of KAKIN){
       const id=nm.toLowerCase().replace(/\s+/g,"-").slice(0,60);
       const exist=vending.products[id]||Object.values(vending.products).find(x=>x.name===nm);
