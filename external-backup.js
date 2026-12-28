@@ -313,11 +313,14 @@ async function verifyBackupOnce(config, fetchImpl) {
   let result;
   try {
     const url = "https://api.github.com/repos/" + config.repo + "/contents/" + BACKUP_PATH;
-    const res = await doFetch(url, { method: "GET", headers: githubHeaders(config.token), signal: AbortSignal.timeout(30000) });
+    // 1MB超でも読めるよう raw 形式で取得する（通常形式は content が空になる）
+    const res = await doFetch(url, {
+      method: "GET",
+      headers: Object.assign({}, githubHeaders(config.token), { Accept: "application/vnd.github.raw+json" }),
+      signal: AbortSignal.timeout(30000),
+    });
     if (res.status !== 200) throw new Error("バックアップ取得に失敗しました（HTTP " + res.status + "）");
-    const data = await res.json().catch(() => null);
-    if (!data || typeof data.content !== "string") throw new Error("バックアップ取得結果が不正です");
-    const raw = Buffer.from(data.content.replace(/\s/g, ""), "base64");
+    const raw = Buffer.from(await res.text(), "utf8");
     const envelope = JSON.parse(raw.toString("utf8"));
     result = Object.assign(verifyBackupEnvelope(envelope, config.key), { envelopeBytes: raw.length, checkedAt });
   } catch (e) {
