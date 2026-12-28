@@ -399,6 +399,15 @@ function startExternalBackup(options) {
         logger,
       });
       logger.log("外部バックアップ完了: " + result.fileCount + "ファイル");
+      // 送信したばかりのバックアップも復号検証し、verify.jsonを最新に保つ
+      try {
+        const vr = await verifyBackupOnce(config, opts.fetchImpl);
+        logger.log(vr.ok
+          ? "外部バックアップ検証OK: " + vr.fileCount + "ファイル 合計" + vr.totalBytes + "バイト"
+          : "外部バックアップ検証NG: " + vr.error);
+      } catch (e) {
+        logger.error("外部バックアップ検証結果の保存に失敗: " + sanitizeError(e, config));
+      }
     } catch (e) {
       logger.error("外部バックアップ失敗（次回再試行）: " + sanitizeError(e, config));
     } finally {
