@@ -762,13 +762,13 @@ async function handleBoardModal(d) {
   }
   const attachments = (d.data.resolved && d.data.resolved.attachments) || {};
   const imageUrls = (Array.isArray(fields.board_image) ? fields.board_image : []).map((id) => attachments[id] && attachments[id].url).filter(Boolean);
-  if(!(await boardTargetOk(d, channelId))){ await replyInteraction(d,{content:"この掲示板の投稿先は使えないよ。運営に連絡してね。"}); return; }
+  if(!(await boardTargetOk(d, channelId))){ await replyInteraction(d,{content:"この掲示板の投稿先は使えません。運営にご連絡ください。"}); return; }
   const boardUid=d.member&&d.member.user?d.member.user.id:(d.user&&d.user.id);
-  if(boardUid && Date.now()-(boardCooldown.get(boardUid)||0)<30000){ await replyInteraction(d,{content:"掲示板は30秒に1回までだよ。少し待ってね。"}); return; }
+  if(boardUid && Date.now()-(boardCooldown.get(boardUid)||0)<30000){ await replyInteraction(d,{content:"掲示板は30秒に1回までです。少しお待ちください。"}); return; }
   if(boardUid) boardCooldown.set(boardUid,Date.now());
   const name = (mode === "named" ? (String(fields.board_name || "").trim() || "名無し") : "名無し").slice(0,50);
   const body = String(fields.board_body || "").trim();
-  if (!body) { await replyInteraction(d, { content: "本文が空だよ。" }); return; }
+  if (!body) { await replyInteraction(d, { content: "本文が空です。" }); return; }
   boardState.counters[channelId] = (boardState.counters[channelId] || 0) + 1;
   const num = boardState.counters[channelId];
   saveBoard();
@@ -3272,12 +3272,12 @@ async function handleGiveawayJoin(d) {
   const found = findGiveaway(messageId);
   const g = found ? found.g : null;
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  if (!g || !userId) { await replyInteraction(d, { content: "この抽選は見つからなかったよ。" }); return; }
-  if (g.ended || Date.now() >= g.endsAt) { await replyInteraction(d, { content: "この抽選はもう終了しているよ。" }); return; }
+  if (!g || !userId) { await replyInteraction(d, { content: "この抽選は見つかりませんでした。" }); return; }
+  if (g.ended || Date.now() >= g.endsAt) { await replyInteraction(d, { content: "この抽選はもう終了しています。" }); return; }
   const idx = g.entries.indexOf(userId);
   let text;
-  if (idx >= 0) { g.entries.splice(idx, 1); text = "参加を取り消したよ。"; }
-  else { g.entries.push(userId); text = "参加したよ。当たりますように！"; }
+  if (idx >= 0) { g.entries.splice(idx, 1); text = "参加を取り消しました。"; }
+  else { g.entries.push(userId); text = "参加しました。当たりますように！"; }
   saveGiveaways();
   await replyInteraction(d, { content: text + "（現在" + g.entries.length + "人）" });
   try { await refreshGiveawayMessage(messageId); } catch (e) { console.error("抽選メッセージ更新に失敗:", e.message); }
@@ -3435,7 +3435,7 @@ async function handleCouponCreateModal(d){
     await replyInteraction(d,{content:"入力を確認してね。種類は yen か percent、percentは1〜100、枚数は1〜20だよ。"}); return;
   }
   const codes=[]; for(let i=0;i<count;i++) codes.push(createCoupon(kind,value,{source:"admin",createdBy:d.member.user.id}));
-  if(!saveVending()){ await replyInteraction(d,{content:"保存に失敗したよ。もう一度試してね。"}); return; }
+  if(!saveVending()){ await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
   await replyInteraction(d,{content:"クーポンを生成したよ（"+couponLabel({type:kind,value})+"・1回使い切り）:\n"+codes.map(c=>"`"+c+"`").join("\n")});
 }
 async function handleLotteryCreateOpen(d){
@@ -3634,7 +3634,7 @@ async function refreshSmmPanels(){
 }
 async function handleSmmPanelCmd(d){
   if(!(await vendingAdminOnly(d))) return;
-  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えないよ。"}); return; }
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えません。"}); return; }
   const msg=await api("POST","/channels/"+d.channel_id+"/messages",smmPanelBody());
   smmStore().panels[d.guild_id]={channelId:d.channel_id,messageId:msg.id};
   saveVending();
@@ -3769,7 +3769,7 @@ async function smmControlImport(){
 const smmSelections=new Map(); // userId -> {payType,guaranteed,category,serviceId,qty,link,couponCode,total,guildId,checkoutId,expires}
 function smmSel(d){ const uid=d.member&&d.member.user?d.member.user.id:null; const sel=uid?smmSelections.get(uid):null; return sel&&sel.expires>Date.now()&&sel.guildId===d.guild_id?{uid,sel}:{uid,sel:null}; }
 async function handleSmmOpen(d){
-  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えないよ。"}); return; }
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えません。"}); return; }
   if(!Object.keys(smmStore().services).length){ await replyInteraction(d,{content:"SNS拡散の商品はまだ登録されていません。"}); return; }
   await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
     content:"お支払い方法を選んでください。\nPayPayマネーライトの場合は、手数料として合計金額に＋20%いただきます。",
@@ -3789,7 +3789,7 @@ async function handleSmmPayType(d){
     ]}]}});
 }
 async function handleSmmGuaranteed(d){
-  const {uid,sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const {uid,sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   sel.guaranteed=String(d.data.custom_id).endsWith(":1"); sel.expires=Date.now()+10*60*1000;
   const cats=[...new Set(Object.values(smmStore().services).filter(s=>s.guaranteed===sel.guaranteed).map(s=>s.category))];
   if(!cats.length){ await replyInteraction(d,{content:"その区分の商品はまだ登録されていません。"}); return; }
@@ -3797,7 +3797,7 @@ async function handleSmmGuaranteed(d){
     components:[{type:1,components:[{type:3,custom_id:"smm-cat",placeholder:"カテゴリを選択",min_values:1,max_values:1,options:cats.slice(0,25).map(c=>({label:c,value:c}))}]}]}});
 }
 async function handleSmmCat(d,catArg,page){
-  const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   const cat=catArg||(d.data.values||[])[0]; sel.category=cat; sel.expires=Date.now()+10*60*1000;
   const items=Object.values(smmStore().services).filter(s=>s.guaranteed===sel.guaranteed&&s.category===cat)
     .sort((a,b)=>smmUnitPrice1000(a)-smmUnitPrice1000(b));
@@ -3814,7 +3814,7 @@ async function handleSmmCat(d,catArg,page){
     content:cat+"（"+(sel.guaranteed?"減少保証あり":"減少保証なし")+"）：商品を選んでください。価格は1000件あたりの目安です。",components:rows}});
 }
 async function handleSmmService(d){
-  const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   const s=smmStore().services[(d.data.values||[])[0]];
   if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
   sel.serviceId=s.serviceId; sel.expires=Date.now()+10*60*1000;
@@ -3831,22 +3831,22 @@ function smmTotal(sel,s){
   return {base,gross,coupon,discount:couponDiscountAmount(gross,coupon),total:gross-couponDiscountAmount(gross,coupon)};
 }
 async function handleSmmOrderModal(d){
-  const {sel}=smmSel(d); if(!sel||!sel.serviceId){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const {sel}=smmSel(d); if(!sel||!sel.serviceId){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   const s=smmStore().services[sel.serviceId];
   if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const qty=Math.floor(Number(f.qty));
-  if(!(qty>=s.min&&qty<=s.max)){ await replyInteraction(d,{content:"数量は"+s.min+"〜"+s.max+"の数字で入れてね。"}); return; }
+  if(!(qty>=s.min&&qty<=s.max)){ await replyInteraction(d,{content:"数量は"+s.min+"〜"+s.max+"の数字で入力してください。"}); return; }
   let link=f.link;
   try{ const u=new URL(link); if(!["http:","https:"].includes(u.protocol)) throw new Error("bad"); link=u.toString(); }
-  catch(e){ await replyInteraction(d,{content:"対象URLは https:// から始まるURLで入れてね。"}); return; }
+  catch(e){ await replyInteraction(d,{content:"対象URLは https:// から始まるURLで入力してください。"}); return; }
   sel.qty=qty; sel.link=link; sel.couponCode=f.coupon?normalizeCouponCode(f.coupon):null;
-  if(sel.couponCode&&!usableCoupon(sel.couponCode)){ await replyInteraction(d,{content:"そのクーポンは使えないよ（無効・使用済み・予約中）。"}); return; }
+  if(sel.couponCode&&!usableCoupon(sel.couponCode)){ await replyInteraction(d,{content:"そのクーポンは使えません（無効・使用済み・予約中）。"}); return; }
   sel.expires=Date.now()+30*60*1000;
   const t=smmTotal(sel,s);
   const cfg=guildVendingConfig(d.guild_id)||{};
   const paymentText=cfg.paymentText&&/https?:\/\//.test(cfg.paymentText)?cfg.paymentText:"";
-  if(t.total>0&&!paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定だよ。入金する前に止めたよ。運営に連絡してね。"}); return; }
+  if(t.total>0&&!paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定のため、入金する前に止めました。運営にご連絡ください。"}); return; }
   const tail=t.total===0
     ?"\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計：0円\n\nクーポンで全額割引のため、お支払いはありません。下の「支払い完了」ボタンを押してください。"
     :"\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
@@ -3864,7 +3864,7 @@ async function handleSmmOrderModal(d){
     ]}]});
 }
 async function handleSmmPayOpen(d){
-  const {sel}=smmSel(d); if(!sel||!sel.serviceId||!sel.qty){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const {sel}=smmSel(d); if(!sel||!sel.serviceId||!sel.qty){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   const s=smmStore().services[sel.serviceId]; if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
   const t=smmTotal(sel,s); sel.expires=Date.now()+30*60*1000;
   await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-pay-modal",title:"お支払い",components:[
@@ -3873,21 +3873,21 @@ async function handleSmmPayOpen(d){
 }
 async function handleSmmPayModal(d){
   const {uid,sel}=smmSel(d);
-  if(!sel||!sel.serviceId||!sel.qty||!sel.link){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  if(!sel||!sel.serviceId||!sel.qty||!sel.link){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   const s=smmStore().services[sel.serviceId];
   if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
   await expireWaitingOrders();
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const paypayLink=String(f.paypay_link||"").slice(0,500);
-  if(!paypayLink){ await replyInteraction(d,{content:"あなたのPayPayのIDまたは名前を入れてね。"}); return; }
+  if(!paypayLink){ await replyInteraction(d,{content:"あなたのPayPayのIDまたは名前を入力してください。"}); return; }
   const cfg=guildVendingConfig(d.guild_id);
-  if(!cfg||!cfg.categoryId){ await replyInteraction(d,{content:"このサーバーでは自販機はまだ設定されていないよ。運営に連絡してね。"}); return; }
+  if(!cfg||!cfg.categoryId){ await replyInteraction(d,{content:"このサーバーでは自販機はまだ設定されていません。運営にご連絡ください。"}); return; }
   const dup=Object.values(vending.orders).find(o=>o.userId===uid&&(o.processedCheckoutIds||[]).includes(sel.checkoutId));
-  if(dup){ smmSelections.delete(uid); await replyInteraction(d,{content:"注文はすでに受け付け済みだよ。注文番号は"+dup.id+"だよ。"}); return; }
+  if(dup){ smmSelections.delete(uid); await replyInteraction(d,{content:"注文はすでに受け付け済みです。注文番号は"+dup.id+"です。"}); return; }
   const waitingMine=Object.values(vending.orders).filter(o=>o.userId===uid&&!o.isTest&&(o.status==="waiting"||o.status==="confirming")).length;
-  if(waitingMine>=5){ await replyInteraction(d,{content:"入金待ちの注文が5件あるよ。先にそちらを完了かキャンセルしてね。"}); return; }
+  if(waitingMine>=5){ await replyInteraction(d,{content:"入金待ちの注文が5件あります。先にそちらを完了かキャンセルしてください。"}); return; }
   const t=smmTotal(sel,s);
-  if(sel.couponCode&&!t.coupon){ await replyInteraction(d,{content:"クーポンが使えなくなったよ。金額が変わるので、もう一度「購入する」からやり直してね。"}); return; }
+  if(sel.couponCode&&!t.coupon){ await replyInteraction(d,{content:"クーポンが使えなくなりました。金額が変わるので、もう一度「購入する」からやり直してください。"}); return; }
   vending.seq+=1; const orderId=String(vending.seq);
   let ch;
   try{
@@ -3896,7 +3896,7 @@ async function handleSmmPayModal(d){
     if(cfg.notifyUserId&&cfg.notifyUserId!==uid) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
     for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
     ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
-  }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作れなかったよ。運営にこの文を見せてね： "+e.message}); return; }
+  }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作成できませんでした。運営にこの文を見せてください： "+e.message}); return; }
   const productName="SNS拡散："+s.name+" ×"+sel.qty.toLocaleString()+"件";
   vending.orders[orderId]={id:orderId,guildId:d.guild_id,channelId:ch.id,userId:uid,
     productIds:[],productName,permanentIds:[],permanentFee:0,quantities:[1],isTest:false,
@@ -3906,7 +3906,7 @@ async function handleSmmPayModal(d){
     itemSnapshots:[{id:"smm-"+s.serviceId,name:productName,price:t.total,qty:1,deliveryText:"入金確認後に発注いたします。完了までしばらくお待ちください。状況はSNS拡散パネルの「状況確認」から注文番号"+orderId+"で確認できます。",roleId:null,roleIdsByGuild:{}}],
     smm:{serviceId:s.serviceId,name:s.name,category:s.category,guaranteed:s.guaranteed,qty:sel.qty,link:sel.link,costRate:s.costRate,dispatchedAt:null,smmOrderId:null,manual:false,dispatchError:null}};
   if(t.coupon){ t.coupon.reservedOrderId=orderId; t.coupon.reservedBy=uid; }
-  if(!saveVending()){ delete vending.orders[orderId]; if(t.coupon){t.coupon.reservedOrderId=null;t.coupon.reservedBy=null;} await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗したよ。もう一度試してね。"}); return; }
+  if(!saveVending()){ delete vending.orders[orderId]; if(t.coupon){t.coupon.reservedOrderId=null;t.coupon.reservedBy=null;} await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
   smmSelections.delete(uid);
   const lines=["- **"+productName+"**："+t.total+"円","- 対象URL："+sel.link,"- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")];
   if(t.coupon) lines.push("- **クーポン（"+couponLabel(t.coupon)+"）**：-"+t.discount+"円");
@@ -3926,7 +3926,7 @@ async function handleSmmPayModal(d){
   await postVendingLogAll({embeds:[{title:"自販機ログ（SNS拡散・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
     {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+uid+">",inline:true},
     {name:"商品",value:lines.join("\n").slice(0,1024)},{name:"合計",value:t.total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
-  await replyInteraction(d,{content:"注文を受け付けたよ → <#"+ch.id+"> でお待ちください。"});
+  await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
 // 入金確認後に呼ぶ。発注済みなら何もしない（二重発注防止）。
 async function smmDispatch(order){
@@ -3991,7 +3991,7 @@ async function handleSmmStatusOpen(d){
 async function handleSmmStatusModal(d){
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const o=smmFindOwnOrder(d,f.order_id);
-  if(!o){ await replyInteraction(d,{content:"その注文番号のSNS拡散注文が見つからなかったよ（購入者本人か運営だけ確認できるよ）。"}); return; }
+  if(!o){ await replyInteraction(d,{content:"その注文番号のSNS拡散注文が見つかりませんでした（購入者本人か運営だけ確認できます）。"}); return; }
   const s=o.smm;
   if(!s.dispatchedAt){ await replyInteraction(d,{content:"注文"+o.id+"："+(o.status==="paid"||o.everPaid?"入金確認済み・発注手続き中です。":"入金確認待ちです。")}); return; }
   if(!s.smmOrderId||!smmApiKey()){ await replyInteraction(d,{content:"注文"+o.id+"：発注済みです。反映までしばらくお待ちください。"}); return; }
@@ -4002,7 +4002,7 @@ async function handleSmmStatusModal(d){
     await editDeferred(d,"注文"+o.id+"の状況："+(statusMap[res.status]||res.status||"不明")
       +(res.start_count!=null?"\n開始時の数："+res.start_count:"")
       +(res.remains!=null?"\n残り："+res.remains:""));
-  }catch(e){ await editDeferred(d,"状況を取得できなかったよ："+e.message); }
+  }catch(e){ await editDeferred(d,"状況を取得できませんでした："+e.message); }
 }
 async function handleSmmRefillOpen(d){
   await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-refill-modal",title:"減少補充の申請",components:[
@@ -4011,7 +4011,7 @@ async function handleSmmRefillOpen(d){
 async function handleSmmRefillModal(d){
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const o=smmFindOwnOrder(d,f.order_id);
-  if(!o){ await replyInteraction(d,{content:"その注文番号のSNS拡散注文が見つからなかったよ（購入者本人か運営だけ申請できるよ）。"}); return; }
+  if(!o){ await replyInteraction(d,{content:"その注文番号のSNS拡散注文が見つかりませんでした（購入者本人か運営だけ申請できます）。"}); return; }
   if(!o.smm.guaranteed){ await replyInteraction(d,{content:"この商品は減少保証なしのため、補充申請はできません。"}); return; }
   if(!o.smm.dispatchedAt){ await replyInteraction(d,{content:"まだ発注が完了していないため、補充申請はできません。"}); return; }
   if(!o.smm.smmOrderId||!smmApiKey()){ await replyInteraction(d,{content:"自動補充が使えない注文です。運営へチケットでご連絡ください。"}); return; }
@@ -4019,7 +4019,7 @@ async function handleSmmRefillModal(d){
   try{
     const res=await smmApi({action:"refill",order:o.smm.smmOrderId});
     await editDeferred(d,"減少補充の申請を受け付けました。反映までしばらくお待ちください。");
-  }catch(e){ await editDeferred(d,"補充申請に失敗したよ："+e.message); }
+  }catch(e){ await editDeferred(d,"補充申請に失敗しました："+e.message); }
 }
 
 // ---- 自販機（半自動）----
@@ -4880,7 +4880,7 @@ async function handleVendingDelCat(d, catArg, page=0) {
   const items = vendingSortedProducts(Object.values(vending.products)).filter((x) => (x.category || "その他") === cat);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: cat + "：消す商品を選んでね。複数選択できるよ。",
+    data: { flags: 64, content: cat + "：消す商品を選んでください。複数選択できるよ。",
       components: selectRowsPaged("vending-del-select",items.map((x)=>({label:x.name.slice(0,100),value:x.id,description:x.price+"円"})),"消す商品を選択",page,"vending-del-page:"+cat+":") },
   });
 }
@@ -4889,13 +4889,13 @@ async function handleVendingDelSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "商品削除は運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const picked = (d.data.values || []).filter((id) => vending.products[id]);
-  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでください。" }); return; }
   const prev = vendingDeleteSelections.get(userId);
   const ids = [...new Set([...(prev && prev.guildId===d.guild_id && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
   vendingDeleteSelections.set(userId, { guildId:d.guild_id, ids, expires: Date.now() + 10 * 60 * 1000 });
   await replyInteraction(d, {
     content: "消す候補：" + ids.map((id) => vending.products[id].name).join("、") +
-      "\nまだ消してないよ。他の商品も追加できるよ。",
+      "\nまだ消してないよ。他の商品も追加できます。",
     components: [{ type: 1, components: [
       { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-del-more" },
       { type: 2, style: 4, label: "この商品を消す", custom_id: "vending-del-confirm" },
@@ -4961,7 +4961,7 @@ async function handleVendingPriceCat(d, catArg, page=0) {
   const items = vendingSortedProducts(Object.values(vending.products)).filter((x) => (x.category || "その他") === cat);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: cat + "：価格を変える商品を選んでね。複数選択できるよ。",
+    data: { flags: 64, content: cat + "：価格を変える商品を選んでください。複数選択できるよ。",
       components: selectRowsPaged("vending-price-select",items.map((x)=>({label:x.name.slice(0,100),value:x.id,description:"現在 "+x.price+"円"})),"商品を選択",page,"vending-price-page:"+cat+":") },
   });
 }
@@ -4969,13 +4969,13 @@ async function handleVendingPriceSelect(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "価格変更は運営だけができるよ。" }); return; }
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const picked = (d.data.values || []).filter((id) => vending.products[id]);
-  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでください。" }); return; }
   const prev = vendingPriceSelections.get(userId);
   const ids = [...new Set([...(prev && prev.guildId===d.guild_id && prev.expires > Date.now() ? prev.ids.filter((id) => vending.products[id]) : []), ...picked])];
   vendingPriceSelections.set(userId, { guildId:d.guild_id, ids, expires: Date.now() + 10 * 60 * 1000 });
   await replyInteraction(d, {
     content: "価格を変える商品：" + ids.map((id) => vending.products[id].name + "（現在" + vending.products[id].price + "円）").join("、") +
-      "\n他の商品も追加できるよ。",
+      "\n他の商品も追加できます。",
     components: [{ type: 1, components: [
       { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-price-more" },
       { type: 2, style: 1, label: "価格を入力", custom_id: "vending-price-input" },
@@ -5008,7 +5008,7 @@ async function handleVendingPriceModal(d) {
   for (const row of (d.data.components || []))
     for (const c of (row.components || [])) if (c.custom_id === "price") price = Math.floor(Number(c.value));
   if (!Number.isFinite(price) || price < 0 || price > 100000) {
-    await replyInteraction(d, { content: "価格は0〜100000の数字で入れてね。選択は残してあるよ。" }); return;
+    await replyInteraction(d, { content: "価格は0〜100000の数字で入力してください。選択は残してあるよ。" }); return;
   }
   vendingPriceSelections.delete(userId);
   const names = [];
@@ -5090,7 +5090,7 @@ async function handleVendingPermexCat(d, catArg, page=0) {
   if(items.length>100) rows.push({type:1,components:[{type:2,style:2,label:"前へ",custom_id:"vending-permex-page:"+cat+":"+(page-1),disabled:page===0},{type:2,style:2,label:"次へ",custom_id:"vending-permex-page:"+cat+":"+(page+1),disabled:(page+1)*100>=items.length}]});
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: cat + "：永久更新を選べなくする商品を選んでね。表示範囲だけ更新されるよ。", components: rows },
+    data: { flags: 64, content: cat + "：永久更新を選べなくする商品を選んでください。表示範囲だけ更新されるよ。", components: rows },
   });
 }
 async function handleVendingPermexSelect(d) {
@@ -5171,7 +5171,7 @@ async function sendTicketScreenshotDM(channelId){
 }
 async function handleVendingOpen(d) {
   const cfg = guildVendingConfig(d.guild_id);
-  if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "このサーバーでは自販機はまだ設定されていないよ。運営に /vending-setup を頼んでね。" }); return; }
+  if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "このサーバーでは自販機はまだ設定されていません。運営にご連絡ください。" }); return; }
   const uid0 = d.member && d.member.user ? d.member.user.id : null;
   let sel0 = uid0 ? vendingSelections.get(uid0) : null;
   if (sel0 && sel0.guildId && sel0.guildId !== d.guild_id) { vendingSelections.delete(uid0); sel0 = null; }
@@ -5195,7 +5195,7 @@ async function handleVendingOpen(d) {
   if (lockedCat && sel0) sel0.lockedCat = lockedCat;
   const waitingCounts = vendingWaitingCounts();
   const all = vendingSortedProducts(Object.values(vending.products)).filter((p) => (!lockedCat || p.category === lockedCat) && !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
-  if (!all.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
+  if (!all.length) { await replyInteraction(d, { content: "買える商品がありません。" }); return; }
   const cats = vendingSortCats([...new Set(all.map((p) => p.category).filter(Boolean))]);
   if (cats.length > 1) {
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
@@ -5216,7 +5216,7 @@ async function handleVendingCat(d, catArg, page=0) {
   const cat = catArg || (d.data.values || [])[0];
   const waitingCounts = vendingWaitingCounts();
   const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
-  if (!items.length) { await replyInteraction(d, { content: "買える商品がないよ。" }); return; }
+  if (!items.length) { await replyInteraction(d, { content: "買える商品がありません。" }); return; }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
     data: { flags: 64, content: cat + "：買いたい商品を選んでください。複数選択できます。",
@@ -5233,7 +5233,7 @@ function withVendingLock(fn) {
 async function handleVendingSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const picked = (d.data.values || []).filter((id) => vending.products[id]);
-  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでね。" }); return; }
+  if (!userId || !picked.length) { await replyInteraction(d, { content: "商品を選んでください。" }); return; }
   const prev0 = vendingSelections.get(userId);
   const prev = prev0 && (!prev0.guildId || prev0.guildId === d.guild_id) ? prev0 : null;
   const productIds = [...new Set([...(prev && prev.expires > Date.now()
@@ -5263,7 +5263,7 @@ async function handleVendingSelect(d) {
 }
 async function showVendingCart(d, userId) {
   const sel = vendingSelections.get(userId);
-  if (!sel || !sel.productIds.length) { await replyInteraction(d, { content: "カートが空だよ。" }); return; }
+  if (!sel || !sel.productIds.length) { await replyInteraction(d, { content: "カートが空です。" }); return; }
   const productIds = sel.productIds;
   const payType = sel.payType || "money";
   const baseTotal = productIds.reduce((sum, id) => sum + vending.products[id].price, 0) + (sel.permanentIds || []).filter((id) => productIds.includes(id)).reduce((sum, id) => sum + Math.round(vending.products[id].price * 2.5), 0);
@@ -5276,7 +5276,7 @@ async function showVendingCart(d, userId) {
     type: 4,
     data: { flags: 64,
       content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
-        ((sel.permanentIds || []).filter((id) => productIds.includes(id)).length ? "\n永久更新：" + sel.permanentIds.filter((id) => productIds.includes(id)).map((id) => vending.products[id].name).join("、") : "") + "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + (coupon ? "\nクーポン（"+couponLabel(coupon)+"）：-"+discount+"円" : "") + "\n\n他の商品も追加できるよ。",
+        ((sel.permanentIds || []).filter((id) => productIds.includes(id)).length ? "\n永久更新：" + sel.permanentIds.filter((id) => productIds.includes(id)).map((id) => vending.products[id].name).join("、") : "") + "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + (coupon ? "\nクーポン（"+couponLabel(coupon)+"）：-"+discount+"円" : "") + "\n\n他の商品も追加できます。",
       components: [{ type: 1, components: [
         { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-more" },
         { type: 2, style: 1, label: "購入手続きへ", custom_id: "vending-checkout" },
@@ -5288,23 +5288,23 @@ async function showVendingCart(d, userId) {
 async function handleVendingCouponOpen(d){
   const userId=d.member&&d.member.user?d.member.user.id:null;
   const sel=userId?vendingSelections.get(userId):null;
-  if(!sel||sel.expires<Date.now()){ await replyInteraction(d,{content:"カートの有効期限が切れたよ。もう一度「購入」から選んでね。"}); return; }
+  if(!sel||sel.expires<Date.now()){ await replyInteraction(d,{content:"カートの有効期限が切れました。もう一度「購入」から選んでください。"}); return; }
   await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"vending-coupon-modal",title:"クーポンコード入力",components:[modalField("code","クーポンコード","DEV-XXXXXXXXXXXX",30)]}});
 }
 async function handleVendingCouponModal(d){
   const userId=d.member&&d.member.user?d.member.user.id:null;
   const sel=userId?vendingSelections.get(userId):null;
-  if(!sel||sel.expires<Date.now()||(sel.guildId&&sel.guildId!==d.guild_id)){ await replyInteraction(d,{content:"カートの有効期限が切れたよ。もう一度「購入」から選んでね。"}); return; }
+  if(!sel||sel.expires<Date.now()||(sel.guildId&&sel.guildId!==d.guild_id)){ await replyInteraction(d,{content:"カートの有効期限が切れました。もう一度「購入」から選んでください。"}); return; }
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const code=normalizeCouponCode(f.code);
-  if(!usableCoupon(code)){ await replyInteraction(d,{content:"そのクーポンは使えないよ（無効・使用済み・予約中）。"}); return; }
+  if(!usableCoupon(code)){ await replyInteraction(d,{content:"そのクーポンは使えません（無効・使用済み・予約中）。"}); return; }
   sel.couponCode=code; sel.expires=Date.now()+10*60*1000;
   await showVendingCart(d,userId);
 }
 async function handleVendingOptionSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return; }
   const allowed = new Set(vendingOptionsFor(sel.productIds).map((p) => p.id));
   const permAllowed = new Set(permanentEligibleIds(sel, userId));
   sel.permanentIds = [...new Set([...(sel.permanentIds || []), ...(d.data.values || []).filter((v) => String(v).startsWith("perm:")).map((v) => String(v).slice(5)).filter((id) => permAllowed.has(id))])];
@@ -5315,7 +5315,7 @@ async function handleVendingOptionSelect(d) {
 async function handleVendingOptionSkip(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return; }
   sel.expires = Date.now() + 10 * 60 * 1000;
   await showVendingCart(d, userId);
 }
@@ -5330,10 +5330,10 @@ async function handleVendingCheckout(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.productIds.length) {
-    await replyInteraction(d, { content: "カートが空だよ。もう一度「購入」から選んでね。" }); return;
+    await replyInteraction(d, { content: "カートが空です。もう一度「購入」から選んでください。" }); return;
   }
   sel.productIds = sel.productIds.filter((id) => vending.products[id]);
-  if (!sel.productIds.length) { vendingSelections.delete(userId); await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"}); return; }
+  if (!sel.productIds.length) { vendingSelections.delete(userId); await replyInteraction(d,{content:"カートの商品がなくなりました。もう一度「購入」から選び直してください。"}); return; }
   sel.quantities=[]; sel.permanentIds=(sel.permanentIds||[]).filter((id)=>sel.productIds.includes(id)); sel.permanentConfirmed=false;
   await openQtyModal(d,sel,0);
 }
@@ -5366,17 +5366,17 @@ async function vendingFinalConfirm(d, sel) {
   const uidF=d.member&&d.member.user?d.member.user.id:null;
   const countsF=vendingWaitingCounts(sel.checkoutId);
   const short=sel.productIds.filter((id,i)=>!vending.products[id]||vendingAvailable(vending.products[id],countsF)<sel.quantities[i]);
-  if(short.length){ await replyInteraction(d,{content:"売り切れた商品が含まれているよ。入金する前に止めたよ。もう一度選び直してね。"}); return; }
+  if(short.length){ await replyInteraction(d,{content:"売り切れた商品が含まれているため、入金する前に止めました。もう一度選び直してください。"}); return; }
   const eligF=new Set(permanentEligibleIds(sel,uidF));
-  if((sel.permanentIds||[]).some(id=>!eligF.has(id))){ await replyInteraction(d,{content:"永久更新の対象が変わったよ。入金する前に止めたよ。もう一度「購入」からやり直してね。"}); return; }
+  if((sel.permanentIds||[]).some(id=>!eligF.has(id))){ await replyInteraction(d,{content:"永久更新の対象が変わったため、入金する前に止めました。もう一度「購入」からやり直してください。"}); return; }
   if(sel.checkoutId) stockReservations.set(sel.checkoutId,{items:sel.productIds.map((id,i)=>({id,qty:sel.quantities[i]})),expires:Date.now()+10*60*1000});
   const total = vendingOrderTotal(sel);
   const grossTotal = vendingGrossTotal(sel);
   const couponF = sel.couponCode ? usableCoupon(sel.couponCode) : null;
-  if(sel.couponCode && !couponF){ sel.couponCode=null; await replyInteraction(d,{content:"クーポンが使えなくなったよ。金額が変わるので、もう一度カートを確認してね。"}); return; }
+  if(sel.couponCode && !couponF){ sel.couponCode=null; await replyInteraction(d,{content:"クーポンが使えなくなりました。金額が変わるので、もう一度カートをご確認ください。"}); return; }
   const cfg=guildVendingConfig(d.guild_id)||{};
   const paymentText=cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : "";
-  if(total>0 && !paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定だよ。入金する前に止めたよ。運営に連絡してね。"}); return; }
+  if(total>0 && !paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定のため、入金する前に止めました。運営にご連絡ください。"}); return; }
   const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
   for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
   if(couponF) lines.push("- **クーポン（"+couponLabel(couponF)+"）**：-"+(grossTotal-total)+"円");
@@ -5426,7 +5426,7 @@ async function showPermanentBatch(d,sel,userId){
 async function handleVendingPermanentSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return; }
   const eligibleNow = new Set(permanentEligibleIds(sel, userId));
   sel.permanentIds=[...new Set([...(sel.permanentIds||[]),...(d.data.values||[]).filter(id=>eligibleNow.has(id))])];
   sel.permanentOffset=(sel.permanentOffset||0)+25; sel.expires=Date.now()+10*60*1000;
@@ -5435,7 +5435,7 @@ async function handleVendingPermanentSelect(d) {
 async function handleVendingPermanentSkip(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
-  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return; }
+  if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id)) { await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return; }
   sel.permanentOffset=(sel.permanentOffset||0)+25; sel.expires=Date.now()+10*60*1000;
   await showPermanentBatch(d,sel,userId);
 }
@@ -5445,16 +5445,16 @@ async function handleVendingQtyModal(d) {
   const parts=String(d.data.custom_id||"").split(":");
   const gen=Number(parts[1]||0), offset=Number(parts[2]||0);
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.productIds.length || (parts.length>1 && gen!==(sel.generation||0))) {
-    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
+    await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return;
   }
   const fields={};
   for(const row of d.data.components||[]) for(const c of row.components||[]) fields[c.custom_id]=c.value;
   if(!Array.isArray(sel.quantities)) sel.quantities=[];
   for(let i=offset;i<Math.min(offset+4,sel.productIds.length);i++){
     const p=vending.products[sel.productIds[i]];
-    if(!p){await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"});return;}
+    if(!p){await replyInteraction(d,{content:"カートの商品がなくなりました。もう一度「購入」から選び直してください。"});return;}
     const raw=String(fields["qty_"+i]||"").trim();
-    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1){await replyInteraction(d,{content:"「"+p.name+"」の個数は1〜99の数字で入れてね。カートは残してあるよ。"});return;}
+    if(!/^\d{1,2}$/.test(raw)||Number(raw)<1){await replyInteraction(d,{content:"「"+p.name+"」の個数は1〜99の数字で入力してください。カートは残してあります。"});return;}
     sel.quantities[i]=Number(raw);
   }
   sel.expires=Date.now()+10*60*1000;
@@ -5467,7 +5467,7 @@ async function handleVendingPayOpen(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
   const sel = userId ? vendingSelections.get(userId) : null;
   if (!sel || sel.expires < Date.now() || (sel.guildId && sel.guildId !== d.guild_id) || !sel.quantities || sel.quantities.length!==sel.productIds.length || !sel.unitPrices || !sel.permanentConfirmed) {
-    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
+    await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return;
   }
   const total = vendingOrderTotal(sel);
   sel.expires=Date.now()+30*60*1000;
@@ -5497,7 +5497,7 @@ async function handleVendingPayModal(d) {
   if (!sel || sel.expires < Date.now() || sel.guildId!==d.guild_id || !sel.permanentConfirmed ||
       !Array.isArray(sel.quantities) || sel.quantities.length!==sel.productIds.length || !Array.isArray(sel.unitPrices) ||
       (parts.length>1 && (Number(parts[1])!==(sel.generation||0) || parts[2]!==(sel.checkoutId||"")))) {
-    await replyInteraction(d, { content: "選択の有効期限が切れたよ。もう一度「購入」からやり直してね。" }); return;
+    await replyInteraction(d, { content: "選択の有効期限が切れました。もう一度「購入」からやり直してください。" }); return;
   }
   await expireWaitingOrders();
   const fields={};
@@ -5505,40 +5505,40 @@ async function handleVendingPayModal(d) {
   const paypayLink=String(fields.paypay_link||"").trim().slice(0,500);
   const cfg=guildVendingConfig(d.guild_id);
   const isTest=paypayLink.toLowerCase()==="daiki.chibi@icloud.com" && !!cfg && String(cfg.notifyUserId||"")===String(userId);
-  if(!paypayLink){await replyInteraction(d,{content:"あなたのPayPayのIDまたは名前を入れてね。"});return;}
-  if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは自販機はまだ設定されていないよ。運営に /vending-setup を頼んでね。"});return;}
+  if(!paypayLink){await replyInteraction(d,{content:"あなたのPayPayのIDまたは名前を入力してください。"});return;}
+  if(!cfg||!cfg.categoryId){await replyInteraction(d,{content:"このサーバーでは自販機はまだ設定されていません。運営にご連絡ください。"});return;}
   const entries=sel.productIds.map((id,i)=>({p:vending.products[id],qty:sel.quantities[i],price:sel.unitPrices[i]}));
-  if(!entries.length||entries.some(e=>!e.p||!Number.isFinite(e.price))){await replyInteraction(d,{content:"カートの商品がなくなったよ。もう一度「購入」から選び直してね。"});return;}
+  if(!entries.length||entries.some(e=>!e.p||!Number.isFinite(e.price))){await replyInteraction(d,{content:"カートの商品がなくなりました。もう一度「購入」から選び直してください。"});return;}
   if(!sel.fromChannelId && !isTest){
     const waitingMine=Object.values(vending.orders).filter(o=>o.userId===userId&&!o.isTest&&(o.status==="waiting"||o.status==="confirming")).length;
-    if(waitingMine>=5){await replyInteraction(d,{content:"入金待ちの注文が5件あるよ。先にそちらを完了かキャンセルしてね。"});return;}
+    if(waitingMine>=5){await replyInteraction(d,{content:"入金待ちの注文が5件あります。先にそちらを完了かキャンセルしてください。"});return;}
   }
   const existing=sel.fromChannelId?Object.values(vending.orders).find(o=>o.channelId===sel.fromChannelId&&o.userId===userId&&o.status!=="cancelled"&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id)):null;
-  if(existing && !!existing.isTest!==isTest){await replyInteraction(d,{content:"テスト注文と実注文は混ぜられないよ。別のチケットで注文してね。"});return;}
+  if(existing && !!existing.isTest!==isTest){await replyInteraction(d,{content:"テスト注文と実注文は混ぜられません。別のチケットで注文してください。"});return;}
   if(existing && (existing.processedCheckoutIds||[]).includes(sel.checkoutId)){
-    vendingSelections.delete(userId); await replyInteraction(d,{content:"追加注文はすでに受け付け済みだよ。更新後の合計は"+existing.price+"円だよ。"}); return;
+    vendingSelections.delete(userId); await replyInteraction(d,{content:"追加注文はすでに受け付け済みです。更新後の合計は"+existing.price+"円です。"}); return;
   }
   // 既存注文への追加分は、その注文自身の予約を二重に数えないよう available 判定は通常通り（追加分は未予約）
   const waitingCounts = vendingWaitingCounts(sel.checkoutId);
-  if(entries.some(e=>vendingAvailable(e.p, waitingCounts)<e.qty)){await replyInteraction(d,{content:"売り切れた商品が含まれているよ。もう一度選び直してね。"});return;}
+  if(entries.some(e=>vendingAvailable(e.p, waitingCounts)<e.qty)){await replyInteraction(d,{content:"売り切れた商品が含まれています。もう一度選び直してください。"});return;}
   const eligibleAtPay=new Set(permanentEligibleIds(sel,userId));
-  if((sel.permanentIds||[]).some(id=>!eligibleAtPay.has(id))){await replyInteraction(d,{content:"永久更新の対象が変わったよ。金額が変わるので、もう一度「購入」からやり直してね。"});return;}
+  if((sel.permanentIds||[]).some(id=>!eligibleAtPay.has(id))){await replyInteraction(d,{content:"永久更新の対象が変わりました。金額が変わるので、もう一度「購入」からやり直してください。"});return;}
   const permanentIds=(sel.permanentIds||[]).filter(id=>entries.some(e=>e.p.id===id));
   const permanentFee=permanentIds.reduce((sum,id)=>sum+Math.round(entries.find(e=>e.p.id===id).price*2.5),0);
   const baseTotal=entries.reduce((sum,e)=>sum+e.price*e.qty,0)+permanentFee;
   const grossTotal=sel.payType==="lite"?Math.ceil(baseTotal*1.2):baseTotal;
   const couponCode=sel.couponCode?normalizeCouponCode(sel.couponCode):null;
   const coupon=couponCode?usableCoupon(couponCode):null;
-  if(couponCode&&!coupon){ await replyInteraction(d,{content:"クーポンが使えなくなったよ。金額が変わるので、もう一度「購入」からやり直してね。"}); return; }
-  if(couponCode&&existing&&(existing.couponCode||existing.couponUsedCode)){ await replyInteraction(d,{content:"この注文ではすでにクーポンを使っているよ。1注文に1枚までだよ。"}); return; }
+  if(couponCode&&!coupon){ await replyInteraction(d,{content:"クーポンが使えなくなりました。金額が変わるので、もう一度「購入」からやり直してください。"}); return; }
+  if(couponCode&&existing&&(existing.couponCode||existing.couponUsedCode)){ await replyInteraction(d,{content:"この注文ではすでにクーポンを使っています。1注文に1枚までです。"}); return; }
   const couponDiscount=couponDiscountAmount(grossTotal,coupon);
   const total=grossTotal-couponDiscount;
   const addLines=[...entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円"),...permanentIds.map(id=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find(e=>e.p.id===id).price*2.5)+"円（商品価格の250%）"),...(coupon?["- **クーポン（"+couponLabel(coupon)+"）**：-"+couponDiscount+"円"]:[])];
   if(existing){
-    if(existing.status==="confirming"){await replyInteraction(d,{content:"入金確認の処理中だよ。少し待ってね。"});return;}
+    if(existing.status==="confirming"){await replyInteraction(d,{content:"入金確認の処理中です。少しお待ちください。"});return;}
     // 先に投稿先が生きているか確認（保存後失敗で二重計上しない）
     try{ await api("GET","/channels/"+existing.channelId); }
-    catch(e){ await replyInteraction(d,{content:"注文チケットが見つからなかったよ。運営に連絡してね。金額は増やしてないよ。"}); return; }
+    catch(e){ await replyInteraction(d,{content:"注文チケットが見つかりませんでした。運営にご連絡ください。金額は増やしていません。"}); return; }
     const backup=JSON.parse(JSON.stringify(existing));
     if(existing.status==="paid"&&existing.stockCountedCount==null) existing.stockCountedCount=(existing.itemSnapshots||[]).length;
     existing.price+=total;
@@ -5553,7 +5553,7 @@ async function handleVendingPayModal(d) {
     existing.deliveryProgress=null;
     if(coupon){ coupon.reservedOrderId=existing.id; coupon.reservedBy=userId; existing.couponCode=couponCode; existing.couponDiscount=couponDiscount; }
     if(existing.status==="paid") existing.status="waiting";
-    if(!saveVending()){ vending.orders[existing.id]=backup; if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;} await replyInteraction(d,{content:"保存に失敗したよ。金額は増やしてないよ。"}); return; }
+    if(!saveVending()){ vending.orders[existing.id]=backup; if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;} await replyInteraction(d,{content:"保存に失敗しました。金額は増やしていません。"}); return; }
     try{
       const head="追加注文を受け付けました。\n";
       const tail=(sel.payType==="lite"?"\n（PayPayマネーライト＋20%込み）":"")+"\n\n**更新後の合計："+existing.price+"円**\n運営が入金を確認でき次第、お渡しします。";
@@ -5568,13 +5568,13 @@ async function handleVendingPayModal(d) {
       try{const msgs=await api("GET","/channels/"+existing.channelId+"/messages?limit=100");const first=[...msgs].reverse().find(m=>m.author&&m.author.bot&&String(m.content||"").includes("合計"));if(first)await api("PATCH","/channels/"+existing.channelId+"/messages/"+first.id,{content:String(first.content).replace(/\*\*合計\*\*：\d+円/,"**合計**："+existing.price+"円"),allowed_mentions:{parse:[]}});}catch(e){}
     }catch(e){
       vending.orders[existing.id]=backup; if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;} saveVending();
-      await replyInteraction(d,{content:"追加注文の投稿に失敗したよ。金額は元に戻したから、もう一度試してね。"}); return;
+      await replyInteraction(d,{content:"追加注文の投稿に失敗しました。金額は元に戻しましたので、もう一度お試しください。"}); return;
     }
     vendingSelections.delete(userId); stockReservations.delete(sel.checkoutId);
     if(!existing.isTest) await postVendingLogAll({embeds:[{title:"自販機ログ（追加注文・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
       {name:"注文番号",value:String(existing.id),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
       {name:"追加商品",value:addLines.join("\n").slice(0,1024)},{name:"更新後の合計",value:existing.price+"円",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
-    await replyInteraction(d,{content:"追加注文を受け付けたよ。更新後の合計は"+existing.price+"円だよ。"});
+    await replyInteraction(d,{content:"追加注文を受け付けました。更新後の合計は"+existing.price+"円です。"});
     return;
   }
   vending.seq+=1; const orderId=String(vending.seq);
@@ -5585,7 +5585,7 @@ async function handleVendingPayModal(d) {
     if(cfg.notifyUserId&&cfg.notifyUserId!==userId) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
     for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
     ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
-  }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作れなかったよ。運営にこの文を見せてね： "+e.message}); return; }
+  }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作成できませんでした。運営にこの文を見せてください： "+e.message}); return; }
   vending.orders[orderId]={id:orderId,guildId:d.guild_id,channelId:ch.id,userId,
     productIds:entries.map(e=>e.p.id),
     productName:entries.map(e=>e.p.name+"×"+e.qty).join("、")+(permanentIds.length?"、永久更新："+permanentIds.map(id=>vending.products[id].name).join("、"):""),
@@ -5593,7 +5593,7 @@ async function handleVendingPayModal(d) {
     paymentType:sel.payType||"money",paypayLink,status:"waiting",createdAt:Date.now(),processedCheckoutIds:[sel.checkoutId],couponCode:coupon?couponCode:null,couponDiscount,
     itemSnapshots:entries.map(snapshotEntry)};
   if(coupon){ coupon.reservedOrderId=orderId; coupon.reservedBy=userId; }
-  if(!saveVending()){ delete vending.orders[orderId]; if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;} await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗したよ。もう一度試してね。"}); return; }
+  if(!saveVending()){ delete vending.orders[orderId]; if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;} await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
   vendingSelections.delete(userId); stockReservations.delete(sel.checkoutId);
   const itemLines=[...entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円（単価"+e.price+"円）"),...permanentIds.map(id=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find(e=>e.p.id===id).price*2.5)+"円（商品価格の250%）"),...(coupon?["- **クーポン（"+couponLabel(coupon)+"）**：-"+couponDiscount+"円"]:[])];
   const orderHead=(isTest?"【テスト注文】\n":"")+"<@"+userId+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" ご注文ありがとうございます。\n\n";
@@ -5622,7 +5622,7 @@ async function handleVendingPayModal(d) {
   if(!isTest) await postVendingLogAll({embeds:[{title:"自販機ログ（"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
     {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
     {name:"商品",value:itemLines.join("\n").slice(0,1024)},{name:"合計",value:total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
-  await replyInteraction(d,{content:"注文を受け付けたよ → <#"+ch.id+"> でお待ちください。"});
+  await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
 
 async function handleJissekiPanel(d){
@@ -5637,14 +5637,14 @@ async function handleJissekiOpen(d){
 async function handleJissekiModal(d){
   const v={}; for(const row of (d.data.components||[])) for(const c of (row.components||[])) v[c.custom_id]=String(c.value||"").trim();
   const qty=Math.floor(Number(v.qty)), rating=Math.floor(Number(v.rating));
-  if(!v.product||!v.comment||v.comment.length>1000||!(qty>=1&&qty<=500)||!(rating>=1&&rating<=5)){ await replyInteraction(d,{content:"個数は1〜500、評価は1〜5、感想は1000文字以内で入れてね。"}); return; }
+  if(!v.product||!v.comment||v.comment.length>1000||!(qty>=1&&qty<=500)||!(rating>=1&&rating<=5)){ await replyInteraction(d,{content:"個数は1〜500、評価は1〜5、感想は1000文字以内で入力してください。"}); return; }
   const user=d.member&&d.member.user?d.member.user:d.user;
   if(!vending.config) vending.config={};
   if(!isPlainObject(vending.config.jissekiLast)) vending.config.jissekiLast={};
   const now=Date.now(), last=vending.config.jissekiLast[user.id]||{};
   const hash=require("crypto").createHash("sha256").update(v.product+"|"+qty+"|"+v.comment+"|"+rating).digest("hex");
-  if(last.at && now-last.at<10*60*1000){await replyInteraction(d,{content:"実績報告は10分に1回までだよ。少し待ってね。"});return;}
-  if(last.hash===hash && now-(last.at||0)<24*60*60*1000){await replyInteraction(d,{content:"同じ内容の実績はもう投稿済みだよ。"});return;}
+  if(last.at && now-last.at<10*60*1000){await replyInteraction(d,{content:"実績報告は10分に1回までです。少しお待ちください。"});return;}
+  if(last.hash===hash && now-(last.at||0)<24*60*60*1000){await replyInteraction(d,{content:"同じ内容の実績はもう投稿済みです。"});return;}
   vending.config.jissekiLast[user.id]={at:now,hash}; saveVending();
   const store=storeNameFor(d.guild_id);
   const avatar=user.avatar?"https://cdn.discordapp.com/avatars/"+user.id+"/"+user.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(BigInt(user.id)>>22n)%6)+".png";
@@ -5746,7 +5746,7 @@ const rankingUpdateCooldown=new Map();
 let rankingUpdateLastAt=0;
 async function handleRankingUpdate(d) {
   const uid=d.member&&d.member.user?d.member.user.id:"";
-  if(Date.now()-rankingUpdateLastAt<30000||Date.now()-(rankingUpdateCooldown.get(uid)||0)<10000){await replyInteraction(d,{content:"少し待ってから更新してね。"});return;}
+  if(Date.now()-rankingUpdateLastAt<30000||Date.now()-(rankingUpdateCooldown.get(uid)||0)<10000){await replyInteraction(d,{content:"少し待ってから更新してください。"});return;}
   rankingUpdateLastAt=Date.now();
   rankingUpdateCooldown.set(uid,Date.now());
   await deferInteraction(d); await updateRanking(); await editDeferred(d,"ランキングを更新したよ。");
@@ -5777,9 +5777,9 @@ async function handleKousin(d) {
 }
 const guideRunning=new Set();
 async function handleGuideFile(d, fileName) {
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); return; }
+  if (!isAdmin(d)) { await replyInteraction(d, { content: "ガイドの表示は運営だけができます。運営にご連絡ください。" }); return; }
   const guideKey=d.channel_id+":"+fileName;
-  if(guideRunning.has(guideKey)){ await replyInteraction(d,{content:"ガイド投稿中だよ。少し待ってね。"}); return; }
+  if(guideRunning.has(guideKey)){ await replyInteraction(d,{content:"ガイド投稿中です。少しお待ちください。"}); return; }
   guideRunning.add(guideKey);
   try{ await handleGuideFileInner(d,fileName); } finally { guideRunning.delete(guideKey); }
 }
@@ -5919,7 +5919,7 @@ async function handleRoleRetry(d){
   const orderId=String(d.data.custom_id||"").split(":")[1];
   const o=vending.orders[orderId];
   if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
-  if(String(o.guildId||MAIN_GUILD_ID)!==String(d.guild_id)||String(o.channelId)!==String(d.channel_id)){await replyInteraction(d,{content:"この注文のチケット内で押してね。"});return;}
+  if(String(o.guildId||MAIN_GUILD_ID)!==String(d.guild_id)||String(o.channelId)!==String(d.channel_id)){await replyInteraction(d,{content:"この注文のチケット内で押してください。"});return;}
   if(o.status!=="paid"&&!o.everPaid){await replyInteraction(d,{content:"入金確認済みの注文だけ再試行できるよ。"});return;}
   await deferInteraction(d);
   const failures=await grantPermanentRoles(o,o.itemSnapshots||[],o.paidPermanentIds||o.permanentIds||[]);
@@ -5931,8 +5931,8 @@ async function handleVendingConfirm(d) {
   const o=vending.orders[orderId];
   if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
   if(!isAdmin(d)){await replyInteraction(d,{content:"入金確認は運営だけができるよ。"});return;}
-  if(String(o.guildId||MAIN_GUILD_ID)!==String(d.guild_id)||String(o.channelId)!==String(d.channel_id)){await replyInteraction(d,{content:"この注文のチケット内で押してね。"});return;}
-  if(o.status!=="waiting"&&o.status!=="confirming"){await replyInteraction(d,{content:"この注文はもう処理済みだよ（"+o.status+"）。"});return;}
+  if(String(o.guildId||MAIN_GUILD_ID)!==String(d.guild_id)||String(o.channelId)!==String(d.channel_id)){await replyInteraction(d,{content:"この注文のチケット内で押してください。"});return;}
+  if(o.status!=="waiting"&&o.status!=="confirming"){await replyInteraction(d,{content:"この注文はもう処理済みです（"+o.status+"）。"});return;}
   const pendingNow=o.pendingAmount!=null?o.pendingAmount:Math.max(0,(o.price||0)-(o.paidAmount||0));
   if(confirmParts[2]!=null && Number(confirmParts[2])!==pendingNow){
     await replyInteraction(d,{content:"追加注文で金額が変わっているよ。今回確認する金額は"+pendingNow+"円だよ。最新の入金確認ボタン（追加注文の投稿にある方）を押してね。"});return;
@@ -6002,15 +6002,15 @@ async function handleVendingCancel(d) {
   const o=vending.orders[orderId];
   const userId=d.member&&d.member.user?d.member.user.id:null;
   if(!o){await replyInteraction(d,{content:"その注文は見つからなかったよ。"});return;}
-  if(o.userId!==userId&&!isAdmin(d)){await replyInteraction(d,{content:"キャンセルできるのは注文者と運営だけだよ。"});return;}
-  if(String(o.guildId||MAIN_GUILD_ID)!==String(d.guild_id)||String(o.channelId)!==String(d.channel_id)){await replyInteraction(d,{content:"この注文のチケット内で押してね。"});return;}
-  if(o.status==="confirming"){await replyInteraction(d,{content:"入金確認の処理中だよ。キャンセルできないよ。"});return;}
-  if(o.status!=="waiting"){await replyInteraction(d,{content:"この注文はもう処理済みだよ（"+o.status+"）。"});return;}
+  if(o.userId!==userId&&!isAdmin(d)){await replyInteraction(d,{content:"キャンセルできるのは注文者と運営だけです。"});return;}
+  if(String(o.guildId||MAIN_GUILD_ID)!==String(d.guild_id)||String(o.channelId)!==String(d.channel_id)){await replyInteraction(d,{content:"この注文のチケット内で押してください。"});return;}
+  if(o.status==="confirming"){await replyInteraction(d,{content:"入金確認の処理中のため、キャンセルできません。"});return;}
+  if(o.status!=="waiting"){await replyInteraction(d,{content:"この注文はもう処理済みです（"+o.status+"）。"});return;}
   const wasEverPaid=!!o.everPaid;
   const cancelBackup=JSON.parse(JSON.stringify(o));
   if(wasEverPaid) revertPendingOrder(o);
   else { releaseCouponReservation(o); o.status="cancelled"; o.pendingAmount=0; o.pendingSince=null; }
-  if(!saveVending()){ vending.orders[o.id]=cancelBackup; await replyInteraction(d,{content:"保存に失敗したためキャンセルを止めたよ。もう一度押してね。"}); return; }
+  if(!saveVending()){ vending.orders[o.id]=cancelBackup; await replyInteraction(d,{content:"保存に失敗したためキャンセルを止めました。もう一度押してください。"}); return; }
   if(!o.isTest) await postVendingLogAll({embeds:[{title:(wasEverPaid?"追加注文キャンセル":"注文キャンセル")+"（"+storeNameFor(o.guildId)+"）",color:0xED4245,fields:[{name:"注文番号",value:String(o.id),inline:true},{name:"購入者",value:"<@"+o.userId+">",inline:true}],timestamp:new Date().toISOString()}]},o.guildId);
   await api("POST","/channels/"+o.channelId+"/messages",{content:wasEverPaid?"追加注文はキャンセルされました。入金済みの注文はそのままです。":"この注文はキャンセルされました。",allowed_mentions:{parse:[]}}).catch(()=>{});
   await replyInteraction(d,{content:wasEverPaid?"追加注文だけキャンセルしたよ。":"注文"+o.id+"をキャンセルしたよ。"});
@@ -6574,7 +6574,7 @@ function connect() {
       } else if (d.type === 5 && d.data && String(d.data.custom_id||"").startsWith("vending-pay-modal")) {
         try { await withVendingLock(() => handleVendingPayModal(d)); } catch (e) {
           console.error("支払いフォームに失敗:", e.message);
-          try { await replyInteraction(d, { content: "注文チャンネルを作れなかったよ。運営にこの文を見せてね： " + e.message }); } catch (_) {}
+          try { await replyInteraction(d, { content: "注文チャンネルを作成できませんでした。運営にこの文を見せてください： " + e.message }); } catch (_) {}
         }
       } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-import-")) {
         try { await withVendingLock(()=>handleVendingImportConfirm(d)); } catch (e) { console.error("import確認に失敗:", e.message); }
