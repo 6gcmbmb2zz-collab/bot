@@ -3034,7 +3034,7 @@ const VENDING_OPTION_NAMES = {
   "Androidエミュレータ": ["APK（アプリ）"],
   "有料証明書": ["1年保証"],
   "PSPエミュレータ": ["PSP ROM（ソフト）"],
-  "PSVitaエミュレータ": ["PSVita ROM（ソフト）"],
+  "PSVitaエミュレータ": ["PSVita ROM（ソフト）", "PSVita firmware", "PSVita フォントパッケージ"],
   "3DSエミュレータ": ["3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
   "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware", "Switch prod＆titleキー"],
   "サブスク見放題・画面共有可": ["サブスク見放題アドオン"],
@@ -3078,7 +3078,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita ROM（ソフト）","3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita ROM（ソフト）","PSVita firmware","PSVita フォントパッケージ","3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
 function vendingOptionShortLabel(baseName, optionName) {
   let s = optionName.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題","");
   if (s.includes("＋追加パック")) return "追加パック";
@@ -3126,6 +3126,8 @@ const VENDING_DESCRIPTIONS = {
   "PSP ROM（ソフト）": "PSPのROM（ソフト）1つ分です。",
   "PSVitaエミュレータ": "セーブ・早送り・チートができるPSVitaエミュレータです。",
   "PSVita ROM（ソフト）": "PSVitaのROM（ソフト）1つ分です。",
+  "PSVita firmware": "PSVitaで必須のfirmwareです。",
+  "PSVita フォントパッケージ": "PSVitaのフォントパッケージです。",
   "3DSエミュレータ": "セーブ・早送り・チートができる3DSエミュレータです。",
   "3DS ROM（ソフト）": "3DSのROM（ソフト）1つ分です。",
   "3DS seed＆key": "3DSで必須のseed＆keyです。",
@@ -3380,7 +3382,7 @@ async function handleVendingSeedRenewal(d) {
     ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],["ゲーム","ブロスタ改造版",500],
     ["エミュレータ","Androidエミュレータ",300],["エミュレータ","APK（アプリ）",100,1],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
-    ["エミュレータ","PSVitaエミュレータ",300],["エミュレータ","PSVita ROM（ソフト）",100,1],
+    ["エミュレータ","PSVitaエミュレータ",300],["エミュレータ","PSVita ROM（ソフト）",100,1],["エミュレータ","PSVita firmware",100,1],["エミュレータ","PSVita フォントパッケージ",100,1],
     ["エミュレータ","3DSエミュレータ",300],["エミュレータ","3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],["エミュレータ","Switch prod＆titleキー",200,1],
@@ -5196,9 +5198,11 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     const EXTRA_PRODUCTS=[
       ["エミュレータ","Switch prod＆titleキー",200,1],
       ["サービス","3アプリ制限突破",200,1],
-      // PSVitaと3DSは別商品。ROMはどちらにも、firmwareとseed＆keyは3DSのみのオプション。
+      // PSVitaと3DSは別商品。PSVitaはROM・firmware・フォントパッケージ、3DSはROM・firmware・seed＆keyがオプション。
       ["エミュレータ","PSVitaエミュレータ",300,0],
       ["エミュレータ","PSVita ROM（ソフト）",100,1],
+      ["エミュレータ","PSVita firmware",100,1],
+      ["エミュレータ","PSVita フォントパッケージ",100,1],
       ["エミュレータ","3DSエミュレータ",300,0],
       ["エミュレータ","3DS ROM（ソフト）",100,1],
       ["エミュレータ","3DS seed＆key",100,1],
