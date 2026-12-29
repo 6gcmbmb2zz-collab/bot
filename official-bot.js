@@ -6088,6 +6088,62 @@ function connect() {
             result = await withVendingLock(() => smmControlImport());
           } else if (cmd.action === "moderation-status") {
             result = await withVendingLock(async () => { await ensureModerationSetup(); return moderationStatusText(); });
+          } else if (cmd.action === "cleanup-order") {
+            // テスト注文の後片付け: 未入金(waiting・everPaidなし)注文だけ対象。
+            // 注文レコード・チケット・両店の購入ログを消し、実績数を数え直す。
+            // ランキングイベントに同注文があれば除去。在庫は未入金では減っていない。
+            result = await withVendingLock(async () => {
+              normalizeVending();
+              const oid = String(cmd.orderId || "");
+              const o = vending.orders[oid];
+              if (!o) throw new Error("order not found: " + oid);
+              if (o.status !== "waiting" || o.everPaid) throw new Error("order is not an unpaid waiting order: status=" + o.status + " everPaid=" + !!o.everPaid);
+              const channelId = o.channelId || null;
+              const couponReleased = releaseCouponReservation(o);
+              let rankingRemoved = 0;
+              if (vending.config && Array.isArray(vending.config.rankingEvents)) {
+                const before = vending.config.rankingEvents.length;
+                vending.config.rankingEvents = vending.config.rankingEvents.filter(e => String(e.orderId) !== oid);
+                rankingRemoved = before - vending.config.rankingEvents.length;
+              }
+              delete vending.orders[oid];
+              if (!saveVending()) throw new Error("save failed");
+              let logsDeleted = 0;
+              for (const gid of [MAIN_GUILD_ID, SECOND_GUILD_ID]) {
+                const logId = vending.guilds[gid] && vending.guilds[gid].logChannelId;
+                if (!logId) continue;
+                const msgs = await api("GET", "/channels/" + logId + "/messages?limit=100").catch(() => []);
+                for (const m of (Array.isArray(msgs) ? msgs : [])) {
+                  const hit = (m.embeds || []).some(e => (e.fields || []).some(f => f.name === "注文番号" && String(f.value) === oid));
+                  if (hit) { await api("DELETE", "/channels/" + logId + "/messages/" + m.id).catch(() => {}); logsDeleted++; }
+                }
+              }
+              let ticketDeleted = false;
+              if (channelId) { await api("DELETE", "/channels/" + channelId).then(() => { ticketDeleted = true; }).catch(() => {}); }
+              // 実績数を数え直して両店のチャンネル名へ反映
+              let jisseki = null;
+              const mainLog = vending.guilds[MAIN_GUILD_ID] && vending.guilds[MAIN_GUILD_ID].logChannelId;
+              if (mainLog) {
+                let count = 0, before = null;
+                while (true) {
+                  const msgs = await api("GET", "/channels/" + mainLog + "/messages?limit=100" + (before ? "&before=" + before : "")).catch(() => []);
+                  if (!Array.isArray(msgs) || !msgs.length) break;
+                  count += msgs.length; before = msgs[msgs.length - 1].id;
+                  if (msgs.length < 100) break;
+                }
+                jisseki = count;
+                const name = "〔🏆〕┊実績数-" + count;
+                for (const gid of syncGuildIds()) {
+                  const c = vending.guilds[gid] && vending.guilds[gid].logChannelId;
+                  if (!c) continue;
+                  const ch = await api("GET", "/channels/" + c).catch(() => null);
+                  if (ch && ch.name !== name) await api("PATCH", "/channels/" + c, { name }).catch(() => {});
+                }
+              }
+              try { await updateRanking(); } catch (e) {}
+              return "cleanup-order id=" + oid + " ticketDeleted=" + ticketDeleted + " logsDeleted=" + logsDeleted
+                + " couponReleased=" + couponReleased + " rankingRemoved=" + rankingRemoved + " jisseki=" + jisseki;
+            });
           } else if (cmd.action === "paypay-status") {
             normalizeVending();
             const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
