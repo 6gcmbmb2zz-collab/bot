@@ -205,6 +205,13 @@ const COMMANDS = [
     type: 1, default_member_permissions: "8",
   },
   {
+    name: "giveaway-cancel",
+    description: "抽選を取り消す（管理者のみ・確認ボタン付き。当選処理・クーポンDMは行わない）",
+    type: 1,
+    default_member_permissions: "8",
+    options: [{ name: "message_id", description: "抽選投稿のメッセージID（両店抽選はどちらか一方）", type: 3, required: true, max_length: 30 }],
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -583,6 +590,13 @@ if (process.argv.includes("--self-test")) {
   if(couponExpiryDateLabel(Date.UTC(2026,0,30,15,0))!=="2026年1月31日") throw new Error("クーポン有効期限表示が不正");
   const giveawayTestBody=giveawayBody({prize:"テスト賞品",winners:1,entries:[],endsAt:Date.now()+60000,ended:false,winnerIds:[],coupon:{type:"yen",value:100}});
   if(giveawayTestBody.content!=="@everyone"||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
+  if(!COMMANDS.some(c=>c.name==="giveaway-cancel"&&c.default_member_permissions==="8")) throw new Error("抽選取消コマンドがない");
+  const giveawayCancelComponents=giveawayComponents("123456789012345678",{ended:false,cancelled:false})[0].components;
+  if(!giveawayCancelComponents.some(b=>b.custom_id==="giveaway-cancel:123456789012345678")||!giveawayCancelComponents.some(b=>b.custom_id==="giveaway-join:123456789012345678"&&!b.disabled)) throw new Error("抽選取消ボタンがない");
+  const giveawayCancelledComponents=giveawayComponents("123456789012345678",{ended:true,cancelled:true})[0].components;
+  if(giveawayCancelledComponents.some(b=>b.custom_id.startsWith("giveaway-cancel:"))||!giveawayCancelledComponents[0].disabled||giveawayCancelledComponents[0].label!=="抽選は取り消されました") throw new Error("抽選取消後のボタン表示が不正");
+  const giveawayCancelledBody=giveawayBody({prize:"テスト賞品",winners:1,entries:["111"],endsAt:Date.now()+60000,ended:true,cancelled:true,winnerIds:[],coupon:{type:"yen",value:100}});
+  if(!giveawayCancelledBody.embeds[0].footer.text.includes("取り消されました")||giveawayCancelledBody.embeds[0].fields.some(f=>f.value.includes("<@111>"))) throw new Error("抽選取消後の表示が不正");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-create")) throw new Error("単店抽選ボタンが消えている");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-winners-check"&&b.label==="当選クーポン確認")) throw new Error("当選クーポン確認ボタンがない");
@@ -3294,7 +3308,11 @@ function loadGiveaways() {
   try { giveaways = JSON.parse(fs.readFileSync(GIVEAWAY_FILE, "utf8")) || {}; }
   catch (e) { giveaways = {}; }
   for (const [messageId, g] of Object.entries(giveaways)) {
-    if (!g.ended) scheduleGiveawayEnd(messageId);
+    if (!g.ended && !g.cancelled) {
+      scheduleGiveawayEnd(messageId);
+      // 既存の抽選投稿にも取消ボタンを付ける。投稿削除済みでも失敗を無視し、取消は /giveaway-cancel でできる。
+      setTimeout(()=>refreshGiveawayMessage(messageId).catch(e=>console.error("抽選投稿の更新に失敗:",e.message)),20000);
+    }
     else if (g.coupon && g.winnerIds && g.winnerIds.length) {
       // 旧データ（DM送信済みフラグなし）でコード発行済みの分は、再起動で再DMしないよう送信済み扱いにする。
       // 実際に届いたか分からない分は、クーポンパネルの「当選クーポン確認」で運営が確認できる。
@@ -3309,7 +3327,7 @@ function loadGiveaways() {
 }
 function scheduleGiveawayEnd(messageId) {
   const g = giveaways[messageId];
-  if (!g || g.ended) return;
+  if (!g || g.ended || g.cancelled) return;
   if (giveawayTimers.has(messageId)) clearTimeout(giveawayTimers.get(messageId));
   const wait = Math.max(0, Math.min(g.endsAt - Date.now(), 2147483647));
   giveawayTimers.set(messageId, setTimeout(() => {
@@ -3323,7 +3341,7 @@ function giveawayBody(g) {
     { name: "参加者", value: g.entries.length + "人", inline: true },
     { name: "締め切り", value: "<t:" + endUnix + ":F>（<t:" + endUnix + ":R>）" },
   ];
-  if (g.ended) {
+  if (g.ended && !g.cancelled) {
     fields.push({ name: "当選者", value: g.winnerIds && g.winnerIds.length
       ? g.winnerIds.map((id) => "<@" + id + ">").join(" ")
       : "参加者がいなかったため、当選者はいません。" });
@@ -3332,11 +3350,15 @@ function giveawayBody(g) {
   return { content: "@everyone", embeds: [{ title: "🎉 抽選", color: PANEL_EMBED_COLOR,
     description: "**賞品：" + g.prize + "**" + (g.coupon ? "\n当選者にはクーポンをDMでお送りします。" : ""),
     fields,
-    footer: { text: g.ended ? "この抽選は終了しました。" : "下のボタンで参加できます。もう一度押すと参加を取り消せます。" } }],
+    footer: { text: g.cancelled ? "この抽選は取り消されました。当選処理は行われません。" : g.ended ? "この抽選は終了しました。" : "下のボタンで参加できます。もう一度押すと参加を取り消せます。" } }],
     allowed_mentions: { parse: ["everyone"] } };
 }
-function giveawayComponents(messageId, ended) {
-  return [{ type: 1, components: [{ type: 2, style: 1, label: ended ? "抽選は終了しました" : "参加する", custom_id: "giveaway-join:" + messageId, disabled: !!ended }] }];
+function giveawayComponents(messageId, state) {
+  const ended = !!(state && typeof state === "object" ? state.ended : state);
+  const cancelled = !!(state && typeof state === "object" && state.cancelled);
+  const components = [{ type: 2, style: 1, label: cancelled ? "抽選は取り消されました" : ended ? "抽選は終了しました" : "参加する", custom_id: "giveaway-join:" + messageId, disabled: ended || cancelled }];
+  if (!ended && !cancelled) components.push({ type: 2, style: 4, label: "抽選を取り消す（運営のみ）", custom_id: "giveaway-cancel:" + messageId });
+  return [{ type: 1, components }];
 }
 // 両店抽選は channels に両店分の投稿を持ち、参加・当選は1つの状態で共通管理する。
 // giveaways のキーは本店側（先頭）のメッセージIDだけ。もう一方の投稿IDからも引けるようにする。
@@ -3367,17 +3389,17 @@ async function refreshGiveawayMessage(messageId) {
     for (const c of g.channels) {
       if (!c.messageId) continue;
       await api("PATCH", "/channels/" + c.channelId + "/messages/" + c.messageId,
-        Object.assign(giveawayBody(g), { components: giveawayComponents(c.messageId, g.ended) }))
+        Object.assign(giveawayBody(g), { components: giveawayComponents(c.messageId, g) }))
         .catch((e) => console.error("抽選メッセージ更新に失敗:", e.message));
     }
     return;
   }
   await api("PATCH", "/channels/" + g.channelId + "/messages/" + messageId,
-    Object.assign(giveawayBody(g), { components: giveawayComponents(messageId, g.ended) }));
+    Object.assign(giveawayBody(g), { components: giveawayComponents(messageId, g) }));
 }
 async function finishGiveaway(messageId) {
   const found = findGiveaway(messageId);
-  if (!found || found.g.ended) return;
+  if (!found || found.g.ended || found.g.cancelled) return;
   const g = found.g;
   g.ended = true;
   g.wonAt = Date.now();
@@ -3415,7 +3437,7 @@ async function handleGiveaway(d) {
   saveGiveaways();
   await refreshGiveawayMessage(msg.id);
   scheduleGiveawayEnd(msg.id);
-  await replyInteraction(d, { content: "抽選を開始したよ。メッセージIDは `" + msg.id + "` だよ（早く終わらせたい時・再抽選の時に使うね）。" });
+  await replyInteraction(d, { content: "抽選を開始したよ。メッセージIDは `" + msg.id + "` だよ（早く終わらせたい時・取り消す時・再抽選の時に使うね）。" });
 }
 async function handleGiveawayJoin(d) {
   const messageId = String(d.data.custom_id || "").split(":")[1];
@@ -3423,6 +3445,7 @@ async function handleGiveawayJoin(d) {
   const g = found ? found.g : null;
   const userId = d.member && d.member.user ? d.member.user.id : null;
   if (!g || !userId) { await replyInteraction(d, { content: "この抽選は見つかりませんでした。" }); return; }
+  if (g.cancelled) { await replyInteraction(d, { content: "この抽選は取り消されました。" }); return; }
   if (g.ended || Date.now() >= g.endsAt) { await replyInteraction(d, { content: "この抽選はもう終了しています。" }); return; }
   const idx = g.entries.indexOf(userId);
   let text;
@@ -3440,9 +3463,61 @@ async function handleGiveawayEnd(d) {
   const found = findGiveaway(messageId);
   const g = found ? found.g : null;
   if (!g || !giveawayChannels(g).some((c) => String(c.guildId) === String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  if (g.cancelled) { await replyInteraction(d, { content: "その抽選は取り消し済みだよ。当選処理は行われないよ。" }); return; }
   if (g.ended) { await replyInteraction(d, { content: "その抽選はもう終了しているよ。再抽選は /giveaway-reroll だよ。" }); return; }
   await replyInteraction(d, { content: "締め切って抽選するよ。" });
   await finishGiveaway(messageId);
+}
+// 抽選取消: 締切前だけ取消できる。タイマーを止め、取消済みとして保存するので、
+// 投稿を削除した場合やbot再起動後でも当選処理・結果投稿・クーポンDMは行われない。
+async function cancelGiveaway(found) {
+  const g = found.g;
+  if (giveawayTimers.has(found.id)) { clearTimeout(giveawayTimers.get(found.id)); giveawayTimers.delete(found.id); }
+  g.cancelled = true;
+  g.ended = true;
+  g.cancelledAt = Date.now();
+  g.winnerIds = [];
+  saveGiveaways();
+  // 投稿が残っていれば取消表示へ更新する。投稿削除済みでも取消自体は成立する。
+  try { await refreshGiveawayMessage(found.id); } catch (e) { console.error("抽選取消表示の更新に失敗:", e.message); }
+}
+function giveawayCancelConfirmComponents(messageId) {
+  return [{ type: 1, components: [
+    { type: 2, style: 4, label: "本当に取り消す", custom_id: "giveaway-cancel-confirm:" + messageId },
+    { type: 2, style: 2, label: "やめる", custom_id: "giveaway-cancel-abort:" + messageId },
+  ] }];
+}
+async function replyGiveawayCancelConfirm(d, messageId) {
+  const found = findGiveaway(messageId);
+  const g = found ? found.g : null;
+  if (!g || !giveawayChannels(g).some((c) => String(c.guildId) === String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  if (g.cancelled) { await replyInteraction(d, { content: "その抽選は取り消し済みだよ。当選処理は行われないよ。" }); return; }
+  if (g.ended) { await replyInteraction(d, { content: "その抽選はもう終了しているよ。終了後の取消はできないよ。" }); return; }
+  await replyInteraction(d, {
+    content: "抽選「" + g.prize + "」を取り消す？\n参加者は" + g.entries.length + "人。当選処理・結果投稿・クーポンDMは行われなくなるよ。この操作は戻せないよ。",
+    components: giveawayCancelConfirmComponents(found.id),
+  });
+}
+async function handleGiveawayCancel(d) {
+  if (!(await requireAdmin(d))) return;
+  const opts = {};
+  for (const o of (d.data.options || [])) opts[o.name] = o.value;
+  await replyGiveawayCancelConfirm(d, String(opts.message_id || "").trim());
+}
+async function handleGiveawayCancelButton(d) {
+  if (!(await requireAdmin(d))) return;
+  await replyGiveawayCancelConfirm(d, String(d.data.custom_id || "").split(":")[1]);
+}
+async function handleGiveawayCancelConfirm(d) {
+  if (!(await requireAdmin(d))) return;
+  const messageId = String(d.data.custom_id || "").split(":")[1];
+  const found = findGiveaway(messageId);
+  const g = found ? found.g : null;
+  if (!g || !giveawayChannels(g).some((c) => String(c.guildId) === String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  if (g.cancelled) { await replyInteraction(d, { content: "その抽選は取り消し済みだよ。当選処理は行われないよ。" }); return; }
+  if (g.ended) { await replyInteraction(d, { content: "その抽選はもう終了しているよ。終了後の取消はできないよ。" }); return; }
+  await cancelGiveaway(found);
+  await replyInteraction(d, { content: "抽選「" + g.prize + "」を取り消したよ。当選処理・結果投稿・クーポンDMは行われないよ。" });
 }
 // 再抽選時、旧当選者のクーポンを状態によらず全部無効化する（二重配布防止）。
 // 予約中（注文作成済み・未入金）は注文側の予約も外し、割引分を合計・入金待ち額へ戻す。
@@ -3473,6 +3548,7 @@ async function handleGiveawayReroll(d) {
   const found = findGiveaway(messageId);
   const g = found ? found.g : null;
   if (!g || !giveawayChannels(g).some((c) => String(c.guildId) === String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  if (g.cancelled) { await replyInteraction(d, { content: "その抽選は取り消し済みだよ。再抽選はできないよ。" }); return; }
   if (!g.ended) { await replyInteraction(d, { content: "まだ終わっていない抽選だよ。先に /giveaway-end で締め切ってね。" }); return; }
   const next = pickWinners(g.entries, g.winners, g.winnerIds || []);
   if (!next.length) { await replyInteraction(d, { content: "前回の当選者以外に参加者がいないから、再抽選できないよ。" }); return; }
@@ -3606,6 +3682,7 @@ async function ensureCouponPanels(){
           {name:"両店抽選を作成",value:"本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。",inline:true},
           {name:"クーポン生成",value:"金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。",inline:true},
           {name:"当選クーポン確認",value:"当選者・コード・DM送信状況を運営だけに見える形で確認します。\nDMを送れなかった当選者へは、チケットでコードをお渡しください。",inline:true},
+          {name:"抽選を取り消す",value:"抽選投稿の「抽選を取り消す（運営のみ）」ボタン、または /giveaway-cancel で取り消せます。\n取消後は当選処理・結果投稿・クーポンDMは行われません。",inline:true},
         ],
         footer:{text:"クーポンは自販機のカート画面で入力できます。"}}],components:couponPanelComponents(),allowed_mentions:{parse:[]}};
       if(mine) await api("PATCH","/channels/"+ad.id+"/messages/"+mine.id,body);
@@ -3661,7 +3738,7 @@ async function handleLotteryCreateModal(d){
   const msg=await api("POST","/channels/"+dist.id+"/messages",giveawayBody(g));
   giveaways[msg.id]=g; saveGiveaways();
   await refreshGiveawayMessage(msg.id); scheduleGiveawayEnd(msg.id);
-  await replyInteraction(d,{content:"配布チャンネルに抽選を出したよ。当選者にはクーポンをDMで送るね。"});
+  await replyInteraction(d,{content:"配布チャンネルに抽選を出したよ。当選者にはクーポンをDMで送るね。メッセージIDは `"+msg.id+"` だよ（取り消す時は投稿の取消ボタンか /giveaway-cancel で使うね）。"});
 }
 async function handleLotteryBothCreateOpen(d){
   if(!(await requireAdmin(d))) return;
@@ -3695,7 +3772,7 @@ async function handleLotteryBothCreateModal(d){
   }
   giveaways[posted[0].messageId]=g; saveGiveaways();
   await refreshGiveawayMessage(posted[0].messageId); scheduleGiveawayEnd(posted[0].messageId);
-  await replyInteraction(d,{content:"両店の配布チャンネルに抽選を出したよ。参加・当選は両店共通で、当選者にはクーポンをDMで送るね。"});
+  await replyInteraction(d,{content:"両店の配布チャンネルに抽選を出したよ。参加・当選は両店共通で、当選者にはクーポンをDMで送るね。メッセージIDは `"+posted[0].messageId+"` だよ（取り消す時は投稿の取消ボタンか /giveaway-cancel で使うね）。"});
 }
 async function deliverLotteryCoupons(g){
   if(!g.coupon||!g.winnerIds||!g.winnerIds.length) return;
@@ -6584,6 +6661,14 @@ function connect() {
         const uidC = d.member && d.member.user ? d.member.user.id : null;
         const selC = uidC ? vendingSelections.get(uidC) : null;
         if (selC) { selC.couponCode = null; try { await showVendingCart(d, uidC); } catch (e) { console.error(e.message); } }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("giveaway-cancel-confirm:")) {
+        try { await handleGiveawayCancelConfirm(d); } catch (e) { console.error("抽選取消に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("giveaway-cancel-abort:")) {
+        try { await replyInteraction(d, { content: "抽選の取消をやめたよ。" }); } catch (e) { console.error("抽選取消中止に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("giveaway-cancel:")) {
+        try { await handleGiveawayCancelButton(d); } catch (e) { console.error("抽選取消確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "giveaway-cancel") {
+        try { await handleGiveawayCancel(d); } catch (e) { console.error("giveaway-cancelに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("giveaway-join:")) {
         try { await handleGiveawayJoin(d); } catch (e) { console.error("抽選参加に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "giveaway") {
