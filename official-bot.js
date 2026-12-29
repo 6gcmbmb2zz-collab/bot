@@ -9,6 +9,9 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const { startExternalBackup, parseEncryptionKey, createBackupEnvelope, decryptBackupEnvelope } = require("./external-backup");
+const { createHealthLog, sanitizeHealthText } = require("./health-log");
+const healthLog = createHealthLog({ dataDir: process.env.DATA_DIR || __dirname, selfTest: process.argv.includes("--self-test") });
+if (!process.argv.includes("--self-test")) healthLog.install();
 // 多重起動防止：古いbotが残ってたら止めてから起動する
 try {
   if (!process.argv.includes("--self-test")) {
@@ -297,6 +300,7 @@ function startPublicProductsServer() {
       let pathname = "/";
       try { pathname = new URL(req.url || "/", "http://localhost").pathname; } catch (e) {}
       if (pathname === "/status.json" || pathname === "/api/status") { send(200, { supportStatus: currentSupportStatus() }); return; }
+      if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, healthLog.payload()); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
     } catch (e) {
@@ -315,6 +319,9 @@ function startPublicProductsServer() {
 
 if (process.argv.includes("--self-test")) {
   const buttons=adminPanelComponents().flatMap(row=>row.components);
+  if (sanitizeHealthText("err https://paypay.ne.jp/x a@b.com 123456789012345678 token=abc").includes("paypay")) throw new Error("health伏せ処理が不正");
+  const hp = healthLog.payload();
+  if (!hp.ok || typeof hp.restartCount !== "number" || !Array.isArray(hp.recentErrors)) throw new Error("health payloadが不正");
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
