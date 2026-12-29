@@ -469,6 +469,12 @@ if (process.argv.includes("--self-test")) {
   if(giveawayTestBody.content!=="@everyone"||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-create")) throw new Error("単店抽選ボタンが消えている");
+  const rerollStore={"DEV-UNUSED":{usedAt:null,reservedOrderId:null},"DEV-RESERVED":{usedAt:null,reservedOrderId:"1"},"DEV-USED":{usedAt:1,reservedOrderId:null},"DEV-KEEP":{usedAt:null,reservedOrderId:null}};
+  const rerollOrders={"1":{id:"1",status:"waiting",price:900,pendingAmount:900,couponCode:"DEV-RESERVED",couponDiscount:100},"2":{id:"2",status:"paid",price:900,pendingAmount:0,couponCode:null,couponUsedCode:"DEV-USED",couponDiscount:100}};
+  const rerollAffected=invalidateCouponsForReroll(["DEV-UNUSED","DEV-RESERVED","DEV-USED"],rerollStore,rerollOrders);
+  if(rerollStore["DEV-UNUSED"]||rerollStore["DEV-RESERVED"]||rerollStore["DEV-USED"]||!rerollStore["DEV-KEEP"]) throw new Error("再抽選クーポン無効化が不正");
+  if(rerollOrders["1"].couponCode!==null||rerollOrders["1"].couponDiscount!==0||rerollOrders["1"].price!==1000||rerollOrders["1"].pendingAmount!==1000||rerollAffected.length!==1) throw new Error("再抽選で予約中注文の金額戻しが不正");
+  if(rerollOrders["2"].price!==900) throw new Error("再抽選で入金済み注文の金額が変わっている");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
@@ -3288,6 +3294,27 @@ async function handleGiveawayEnd(d) {
   await replyInteraction(d, { content: "締め切って抽選するよ。" });
   await finishGiveaway(messageId);
 }
+// 再抽選時、旧当選者のクーポンを状態によらず全部無効化する（二重配布防止）。
+// 予約中（注文作成済み・未入金）は注文側の予約も外し、割引分を合計・入金待ち額へ戻す。
+// 使用済みもレコードを消して再利用不可にする（入金済み注文の金額・お渡し済み商品は戻さない）。
+// 戻り値: 金額が変わった注文の一覧（チケットへ案内するため）。
+function invalidateCouponsForReroll(codes, store, orders){
+  const affected=[];
+  for(const code of codes||[]){
+    for(const order of Object.values(orders||{})){
+      if(!order||order.couponCode!==code) continue;
+      const discount=Number(order.couponDiscount)||0;
+      if(discount>0&&order.status!=="cancelled"){
+        order.price=(Number(order.price)||0)+discount;
+        if(order.pendingAmount!=null) order.pendingAmount=(Number(order.pendingAmount)||0)+discount;
+        affected.push(order);
+      }
+      order.couponCode=null; order.couponDiscount=0;
+    }
+    if(store) delete store[code];
+  }
+  return affected;
+}
 async function handleGiveawayReroll(d) {
   if (!(await requireAdmin(d))) return;
   const opts = {};
@@ -3299,8 +3326,15 @@ async function handleGiveawayReroll(d) {
   if (!g.ended) { await replyInteraction(d, { content: "まだ終わっていない抽選だよ。先に /giveaway-end で締め切ってね。" }); return; }
   const next = pickWinners(g.entries, g.winners, g.winnerIds || []);
   if (!next.length) { await replyInteraction(d, { content: "前回の当選者以外に参加者がいないから、再抽選できないよ。" }); return; }
-  for(const code of g.couponCodes||[]){ const c=couponStore()[code]; if(c&&!c.usedAt&&!c.reservedOrderId) delete couponStore()[code]; }
+  const affectedOrders=invalidateCouponsForReroll(g.couponCodes||[], couponStore(), vending.orders);
   saveVending();
+  for(const o of affectedOrders){
+    if(!o.channelId) continue;
+    const pending=o.pendingAmount!=null?o.pendingAmount:Math.max(0,(o.price||0)-(o.paidAmount||0));
+    await api("POST","/channels/"+o.channelId+"/messages",{content:"抽選の再抽選のため、ご利用中のクーポンは無効になりました。割引分を戻したため、合計は"+o.price+"円、入金待ち額は"+pending+"円です。最新の入金確認ボタンでご確認ください。",allowed_mentions:{parse:[]},
+      components:[{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+o.id+":"+pending},{type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+o.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}]})
+      .catch((e)=>console.error("再抽選クーポン無効化の案内投稿に失敗:",e.message));
+  }
   g.winnerIds = next; g.couponCodes = [];
   saveGiveaways();
   await refreshGiveawayMessage(messageId);
