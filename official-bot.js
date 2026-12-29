@@ -480,6 +480,14 @@ if (process.argv.includes("--self-test")) {
   if(Object.keys(MOD_TARGETS).length!==2||Object.values(MOD_TARGETS).some(t=>!t.inviteChannelId||!t.joinChannelId||!t.leaveChannelId||!t.opsCategoryId)) throw new Error("モデレーション設置先が不正");
   if(formatDurationJa(90061000)!=="1日 1時間 1分"||formatDurationJa(60000)!=="1分") throw new Error("在籍期間表示が不正");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
+  const couponDayMs=24*60*60*1000;
+  if(couponExpiresAt({createdAt:1000})!==1000+30*couponDayMs||couponExpiresAt({createdAt:1000,expiresAt:123})!==123||couponExpiresAt({})!==null) throw new Error("クーポン有効期限の計算が不正");
+  if(isCouponExpired({createdAt:1000},1000+30*couponDayMs)!==true||isCouponExpired({createdAt:1000},1000+30*couponDayMs-1)!==false) throw new Error("クーポン期限切れ判定が不正");
+  if(couponUnavailableReason({createdAt:1000,usedAt:null,reservedOrderId:null},1000+30*couponDayMs)!=="expired"||couponUnavailableReason({createdAt:1000,usedAt:1},1000)!=="used"||couponUnavailableReason({createdAt:1000,reservedOrderId:"1"},1000)!=="reserved"||couponUnavailableReason({createdAt:1000},1000)!==null) throw new Error("クーポン利用不可理由が不正");
+  const expiryStore={"DEV-UNKNOWN":{},"DEV-KNOWN":{createdAt:1000},"DEV-SET":{expiresAt:123}};
+  backfillCouponExpiries(expiryStore,5000); backfillCouponExpiries(expiryStore,999999);
+  if(expiryStore["DEV-UNKNOWN"].expiresAt!==5000+30*couponDayMs||expiryStore["DEV-KNOWN"].expiresAt!==1000+30*couponDayMs||expiryStore["DEV-SET"].expiresAt!==123) throw new Error("既存クーポンの有効期限移行が不正");
+  if(couponExpiryDateLabel(Date.UTC(2026,0,30,15,0))!=="2026年1月31日") throw new Error("クーポン有効期限表示が不正");
   const giveawayTestBody=giveawayBody({prize:"テスト賞品",winners:1,entries:[],endsAt:Date.now()+60000,ended:false,winnerIds:[],coupon:{type:"yen",value:100}});
   if(giveawayTestBody.content!=="@everyone"||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
@@ -3256,6 +3264,7 @@ async function finishGiveaway(messageId) {
   if (!found || found.g.ended) return;
   const g = found.g;
   g.ended = true;
+  g.wonAt = Date.now();
   g.winnerIds = pickWinners(g.entries, g.winners, []);
   saveGiveaways();
   await refreshGiveawayMessage(found.id);
@@ -3360,7 +3369,7 @@ async function handleGiveawayReroll(d) {
       components:[{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+o.id+":"+pending},{type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+o.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}]})
       .catch((e)=>console.error("再抽選クーポン無効化の案内投稿に失敗:",e.message));
   }
-  g.winnerIds = next; g.couponCodes = [];
+  g.winnerIds = next; g.couponCodes = []; g.wonAt = Date.now();
   saveGiveaways();
   await refreshGiveawayMessage(messageId);
   for (const c of giveawayChannels(g)) {
@@ -3374,6 +3383,8 @@ async function handleGiveawayReroll(d) {
 
 
 // ---- クーポン（両店共通・vending.json config.coupons）----
+// 有効期限は発行（抽選は当選）から30日。既存クーポンは発行日+30日、
+// 発行日が分からないものは移行時点（normalizeVending）+30日として expiresAt を保存する。
 // 予約: 注文作成(waiting)で reservedOrderId を付け、入金確認で used にする。
 // キャンセル/期限切れ/追加注文取消で予約を外すので、未入金で消費されない。
 function couponStore(){ if(!vending.config) vending.config={}; if(!isPlainObject(vending.config.coupons)) vending.config.coupons={}; return vending.config.coupons; }
@@ -3384,16 +3395,59 @@ function couponDiscountAmount(total,c){
   const d=c.type==="percent" ? Math.floor(total*c.value/100) : c.value;
   return Math.max(0,Math.min(total,d));
 }
+function couponExpiryMs(){ return 30*24*60*60*1000; }
+function couponExpiresAt(c){
+  if(!c) return null;
+  const exp=Number(c.expiresAt);
+  if(Number.isFinite(exp)&&exp>0) return exp;
+  const created=Number(c.createdAt);
+  if(Number.isFinite(created)&&created>0) return created+couponExpiryMs();
+  return null;
+}
+function isCouponExpired(c,now){
+  const exp=couponExpiresAt(c);
+  return exp!==null&&(now==null?Date.now():now)>=exp;
+}
+function couponUnavailableReason(c,now){
+  if(!c) return "invalid";
+  if(isCouponExpired(c,now)) return "expired";
+  if(c.usedAt) return "used";
+  if(c.reservedOrderId) return "reserved";
+  return null;
+}
+function backfillCouponExpiries(store,now){
+  if(!store||typeof store!=="object") return 0;
+  const at=now==null?Date.now():now;
+  let changed=0;
+  for(const c of Object.values(store)){
+    if(!c||typeof c!=="object") continue;
+    const exp=Number(c.expiresAt);
+    if(Number.isFinite(exp)&&exp>0) continue;
+    c.expiresAt=couponExpiresAt(c)??(at+couponExpiryMs());
+    changed++;
+  }
+  return changed;
+}
+function couponExpiryDateLabel(expiresAt){
+  return new Date(expiresAt).toLocaleDateString("ja-JP",{timeZone:"Asia/Tokyo",year:"numeric",month:"long",day:"numeric"});
+}
+function couponUnavailableMessage(code){
+  const c=couponStore()[normalizeCouponCode(code)];
+  if(couponUnavailableReason(c)==="expired") return "そのクーポンは有効期限が切れているため使えません。";
+  return "そのクーポンは使えません（無効・使用済み・予約中）。";
+}
 function createCoupon(type,value,meta){
   const store=couponStore(); const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code="";
   do{ const bytes=require("crypto").randomBytes(12); code="DEV-"+[...bytes].map(b=>chars[b%chars.length]).join(""); }while(store[code]);
-  store[code]={type,value,createdAt:Date.now(),usedAt:null,usedBy:null,usedOrderId:null,reservedOrderId:null,reservedBy:null,...(meta||{})};
+  const m=meta||{};
+  const createdAt=Number.isFinite(Number(m.createdAt))&&Number(m.createdAt)>0?Number(m.createdAt):Date.now();
+  store[code]={type,value,usedAt:null,usedBy:null,usedOrderId:null,reservedOrderId:null,reservedBy:null,...m,createdAt,expiresAt:createdAt+couponExpiryMs()};
   return code;
 }
 function usableCoupon(code){
   const c=couponStore()[normalizeCouponCode(code)];
-  if(!c||c.usedAt||c.reservedOrderId) return null;
+  if(couponUnavailableReason(c)) return null;
   return c;
 }
 function releaseCouponReservation(order){
@@ -3433,7 +3487,7 @@ async function ensureCouponPanels(){
         fields:[
           {name:"抽選を作成",value:"この店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。",inline:true},
           {name:"両店抽選を作成",value:"本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。",inline:true},
-          {name:"クーポン生成",value:"金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通です。",inline:true},
+          {name:"クーポン生成",value:"金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。",inline:true},
         ],
         footer:{text:"クーポンは自販機のカート画面で入力できます。"}}],components:couponPanelComponents(),allowed_mentions:{parse:[]}};
       if(mine) await api("PATCH","/channels/"+ad.id+"/messages/"+mine.id,body);
@@ -3461,7 +3515,8 @@ async function handleCouponCreateModal(d){
   }
   const codes=[]; for(let i=0;i<count;i++) codes.push(createCoupon(kind,value,{source:"admin",createdBy:d.member.user.id}));
   if(!saveVending()){ await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
-  await replyInteraction(d,{content:"クーポンを生成したよ（"+couponLabel({type:kind,value})+"・1回使い切り）:\n"+codes.map(c=>"`"+c+"`").join("\n")});
+  const expiryLabel=codes.length?couponExpiryDateLabel(couponExpiresAt(couponStore()[codes[0]])):"";
+  await replyInteraction(d,{content:"クーポンを生成したよ（"+couponLabel({type:kind,value})+"・1回使い切り・有効期限は発行から30日"+(expiryLabel?"／"+expiryLabel+"まで":"")+"）:\n"+codes.map(c=>"`"+c+"`").join("\n")});
 }
 async function handleLotteryCreateOpen(d){
   if(!(await requireAdmin(d))) return;
@@ -3529,10 +3584,11 @@ async function deliverLotteryCoupons(g){
   const dmFailed=[];
   for(let i=0;i<g.winnerIds.length;i++){
     const uid=g.winnerIds[i];
-    if(!g.couponCodes[i]){ g.couponCodes[i]=createCoupon(g.coupon.type,g.coupon.value,{source:"lottery",winnerId:uid}); saveVending(); saveGiveaways(); }
+    if(!g.couponCodes[i]){ g.couponCodes[i]=createCoupon(g.coupon.type,g.coupon.value,{source:"lottery",winnerId:uid,createdAt:g.wonAt||g.endsAt||Date.now()}); saveVending(); saveGiveaways(); }
     try{
       const dm=await api("POST","/users/@me/channels",{recipient_id:uid});
-      await api("POST","/channels/"+dm.id+"/messages",{content:"🎉 抽選に当選しました！\n\n**"+g.prize+"**\nクーポンコード: `"+g.couponCodes[i]+"`\n\n自販機の購入時にカート画面の「クーポンを使う」から入力してください。1回使い切りです。両店共通で使えます。",allowed_mentions:{parse:[]}});
+      const exp=couponExpiresAt(couponStore()[g.couponCodes[i]]);
+      await api("POST","/channels/"+dm.id+"/messages",{content:"🎉 抽選に当選しました！\n\n**"+g.prize+"**\nクーポンコード: `"+g.couponCodes[i]+"`\n\n自販機の購入時にカート画面の「クーポンを使う」から入力してください。1回使い切りです。両店共通で使えます。\n有効期限は当選から30日"+(exp?"（"+couponExpiryDateLabel(exp)+"まで）":"")+"です。",allowed_mentions:{parse:[]}});
     }catch(e){ dmFailed.push(uid); }
   }
   if(dmFailed.length){
@@ -4092,6 +4148,7 @@ function normalizeVending() {
   if (!isPlainObject(vending.products)) vending.products = {};
   if (!isPlainObject(vending.orders)) vending.orders = {};
   if (!isPlainObject(vending.config)) vending.config = {};
+  if (isPlainObject(vending.config.coupons)) backfillCouponExpiries(vending.config.coupons);
   if (!Array.isArray(vending.config.syncGuildIds) || !vending.config.syncGuildIds.length)
     vending.config.syncGuildIds = [MAIN_GUILD_ID, SECOND_GUILD_ID];
   vending.config.syncGuildIds = [...new Set(vending.config.syncGuildIds.map(String))];
@@ -4262,7 +4319,9 @@ function loadVending() {
     throw new Error("vending.jsonが破損していてバックアップからも復旧できない: "+err);
   }
   vending = Object.assign({config:{},guilds:{},products:{},orders:{},seq:0}, v); vendingNormalized = false;
+  const needsCouponExpirySave=isPlainObject(vending.config)&&isPlainObject(vending.config.coupons)&&Object.values(vending.config.coupons).some(c=>c&&typeof c==="object"&&!(Number.isFinite(Number(c.expiresAt))&&Number(c.expiresAt)>0));
   normalizeVending();
+  if(needsCouponExpirySave) saveVending();
 }
 function vendingOpts(d) {
   const opts = {};
@@ -5332,7 +5391,7 @@ async function handleVendingCouponModal(d){
   if(!sel||sel.expires<Date.now()||(sel.guildId&&sel.guildId!==d.guild_id)){ await replyInteraction(d,{content:"カートの有効期限が切れました。もう一度「購入」から選んでください。"}); return; }
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const code=normalizeCouponCode(f.code);
-  if(!usableCoupon(code)){ await replyInteraction(d,{content:"そのクーポンは使えません（無効・使用済み・予約中）。"}); return; }
+  if(!usableCoupon(code)){ await replyInteraction(d,{content:couponUnavailableMessage(code)}); return; }
   sel.couponCode=code; sel.expires=Date.now()+10*60*1000;
   await showVendingCart(d,userId);
 }
