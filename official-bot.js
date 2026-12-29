@@ -466,6 +466,10 @@ if (process.argv.includes("--self-test")) {
   if(Object.keys(MOD_TARGETS).length!==2||Object.values(MOD_TARGETS).some(t=>!t.inviteChannelId||!t.joinChannelId||!t.leaveChannelId||!t.opsCategoryId)) throw new Error("モデレーション設置先が不正");
   if(formatDurationJa(90061000)!=="1日 1時間 1分"||formatDurationJa(60000)!=="1分") throw new Error("在籍期間表示が不正");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
+  const giveawayTestBody=giveawayBody({prize:"テスト賞品",winners:1,entries:[],endsAt:Date.now()+60000,ended:false,winnerIds:[],coupon:{type:"yen",value:100}});
+  if(giveawayTestBody.content!=="@everyone"||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
+  if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
+  if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-create")) throw new Error("単店抽選ボタンが消えている");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
   if(!roleHasDangerousPerms({permissions:"8"})||roleHasDangerousPerms({permissions:"1024"})) throw new Error("ロール権限上限が不正");
@@ -3175,14 +3179,28 @@ function giveawayBody(g) {
       ? g.winnerIds.map((id) => "<@" + id + ">").join(" ")
       : "参加者がいなかったため、当選者はいません。" });
   }
-  return { content: "", embeds: [{ title: "🎉 抽選", color: PANEL_EMBED_COLOR,
+  // 投稿時に@everyoneで知らせる。参加・終了時の編集（refresh）では再通知されない。
+  return { content: "@everyone", embeds: [{ title: "🎉 抽選", color: PANEL_EMBED_COLOR,
     description: "**賞品：" + g.prize + "**" + (g.coupon ? "\n当選者にはクーポンをDMでお送りします。" : ""),
     fields,
     footer: { text: g.ended ? "この抽選は終了しました。" : "下のボタンで参加できます。もう一度押すと参加を取り消せます。" } }],
-    allowed_mentions: { parse: [] } };
+    allowed_mentions: { parse: ["everyone"] } };
 }
 function giveawayComponents(messageId, ended) {
   return [{ type: 1, components: [{ type: 2, style: 1, label: ended ? "抽選は終了しました" : "参加する", custom_id: "giveaway-join:" + messageId, disabled: !!ended }] }];
+}
+// 両店抽選は channels に両店分の投稿を持ち、参加・当選は1つの状態で共通管理する。
+// giveaways のキーは本店側（先頭）のメッセージIDだけ。もう一方の投稿IDからも引けるようにする。
+function giveawayChannels(g) {
+  if (Array.isArray(g.channels) && g.channels.length) return g.channels;
+  return [{ guildId: g.guildId, channelId: g.channelId, messageId: null }];
+}
+function findGiveaway(messageId) {
+  if (giveaways[messageId]) return { id: messageId, g: giveaways[messageId] };
+  for (const [id, g] of Object.entries(giveaways)) {
+    if (Array.isArray(g.channels) && g.channels.some((c) => String(c.messageId) === String(messageId))) return { id, g };
+  }
+  return null;
 }
 function pickWinners(entries, count, exclude) {
   const pool = entries.filter((id) => !(exclude || []).includes(id));
@@ -3193,22 +3211,36 @@ function pickWinners(entries, count, exclude) {
   return pool.slice(0, Math.min(count, pool.length));
 }
 async function refreshGiveawayMessage(messageId) {
-  const g = giveaways[messageId];
-  if (!g) return;
+  const found = findGiveaway(messageId);
+  if (!found) return;
+  const g = found.g;
+  if (Array.isArray(g.channels) && g.channels.length) {
+    for (const c of g.channels) {
+      if (!c.messageId) continue;
+      await api("PATCH", "/channels/" + c.channelId + "/messages/" + c.messageId,
+        Object.assign(giveawayBody(g), { components: giveawayComponents(c.messageId, g.ended) }))
+        .catch((e) => console.error("抽選メッセージ更新に失敗:", e.message));
+    }
+    return;
+  }
   await api("PATCH", "/channels/" + g.channelId + "/messages/" + messageId,
     Object.assign(giveawayBody(g), { components: giveawayComponents(messageId, g.ended) }));
 }
 async function finishGiveaway(messageId) {
-  const g = giveaways[messageId];
-  if (!g || g.ended) return;
+  const found = findGiveaway(messageId);
+  if (!found || found.g.ended) return;
+  const g = found.g;
   g.ended = true;
   g.winnerIds = pickWinners(g.entries, g.winners, []);
   saveGiveaways();
-  await refreshGiveawayMessage(messageId);
+  await refreshGiveawayMessage(found.id);
   const text = g.winnerIds.length
     ? "🎉 抽選結果：**" + g.prize + "** の当選者は " + g.winnerIds.map((id) => "<@" + id + ">").join(" ") + " です。おめでとうございます！"
     : "🎉 抽選結果：**" + g.prize + "** は参加者がいなかったため、当選者はいません。";
-  await api("POST", "/channels/" + g.channelId + "/messages", { content: text, allowed_mentions:{users:g.winnerIds||[],parse:[]} });
+  for (const c of giveawayChannels(g)) {
+    await api("POST", "/channels/" + c.channelId + "/messages", { content: text, allowed_mentions:{users:g.winnerIds||[],parse:[]} })
+      .catch((e) => console.error("抽選結果投稿に失敗:", e.message));
+  }
   try{ await deliverLotteryCoupons(g); }catch(e){ console.error("抽選クーポンDM失敗:",e.message); }
 }
 async function handleGiveaway(d) {
@@ -3237,7 +3269,8 @@ async function handleGiveaway(d) {
 }
 async function handleGiveawayJoin(d) {
   const messageId = String(d.data.custom_id || "").split(":")[1];
-  const g = giveaways[messageId];
+  const found = findGiveaway(messageId);
+  const g = found ? found.g : null;
   const userId = d.member && d.member.user ? d.member.user.id : null;
   if (!g || !userId) { await replyInteraction(d, { content: "この抽選は見つからなかったよ。" }); return; }
   if (g.ended || Date.now() >= g.endsAt) { await replyInteraction(d, { content: "この抽選はもう終了しているよ。" }); return; }
@@ -3254,8 +3287,9 @@ async function handleGiveawayEnd(d) {
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const messageId = String(opts.message_id || "").trim();
-  const g = giveaways[messageId];
-  if (!g || (g.guildId && String(g.guildId)!==String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  const found = findGiveaway(messageId);
+  const g = found ? found.g : null;
+  if (!g || !giveawayChannels(g).some((c) => String(c.guildId) === String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
   if (g.ended) { await replyInteraction(d, { content: "その抽選はもう終了しているよ。再抽選は /giveaway-reroll だよ。" }); return; }
   await replyInteraction(d, { content: "締め切って抽選するよ。" });
   await finishGiveaway(messageId);
@@ -3265,8 +3299,9 @@ async function handleGiveawayReroll(d) {
   const opts = {};
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   const messageId = String(opts.message_id || "").trim();
-  const g = giveaways[messageId];
-  if (!g || (g.guildId && String(g.guildId)!==String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
+  const found = findGiveaway(messageId);
+  const g = found ? found.g : null;
+  if (!g || !giveawayChannels(g).some((c) => String(c.guildId) === String(d.guild_id))) { await replyInteraction(d, { content: "そのIDの抽選が見つからなかったよ。" }); return; }
   if (!g.ended) { await replyInteraction(d, { content: "まだ終わっていない抽選だよ。先に /giveaway-end で締め切ってね。" }); return; }
   const next = pickWinners(g.entries, g.winners, g.winnerIds || []);
   if (!next.length) { await replyInteraction(d, { content: "前回の当選者以外に参加者がいないから、再抽選できないよ。" }); return; }
@@ -3275,9 +3310,11 @@ async function handleGiveawayReroll(d) {
   g.winnerIds = next; g.couponCodes = [];
   saveGiveaways();
   await refreshGiveawayMessage(messageId);
-  await api("POST", "/channels/" + g.channelId + "/messages", {
-    content: "🎉 再抽選結果：**" + g.prize + "** の当選者は " + next.map((id) => "<@" + id + ">").join(" ") + " です。おめでとうございます！",
-  });
+  for (const c of giveawayChannels(g)) {
+    await api("POST", "/channels/" + c.channelId + "/messages", {
+      content: "🎉 再抽選結果：**" + g.prize + "** の当選者は " + next.map((id) => "<@" + id + ">").join(" ") + " です。おめでとうございます！",
+    }).catch((e) => console.error("再抽選結果投稿に失敗:", e.message));
+  }
   try{ await deliverLotteryCoupons(g); }catch(e){ console.error("再抽選クーポンDM失敗:",e.message); }
   await replyInteraction(d, { content: "再抽選したよ。" });
 }
@@ -3320,6 +3357,7 @@ function consumeCoupon(order){
 const COUPON_PANEL_MARKER="クーポン・抽選パネル（運営のみ）";
 function couponPanelComponents(){return [{type:1,components:[
   {type:2,style:1,label:"抽選を作成",custom_id:"coupon-lottery-create"},
+  {type:2,style:1,label:"両店抽選を作成",custom_id:"coupon-lottery-both-create"},
   {type:2,style:3,label:"クーポン生成",custom_id:"coupon-create"},
 ]}];}
 async function findShopChannel(guildId,bareName){
@@ -3340,7 +3378,8 @@ async function ensureCouponPanels(){
       const body={content:"",embeds:[{title:"🎟️ "+COUPON_PANEL_MARKER,color:PANEL_EMBED_COLOR,
         description:"クーポンの配布と生成を行う運営用パネルです。",
         fields:[
-          {name:"抽選を作成",value:"配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。",inline:true},
+          {name:"抽選を作成",value:"この店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。",inline:true},
+          {name:"両店抽選を作成",value:"本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。",inline:true},
           {name:"クーポン生成",value:"金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通です。",inline:true},
         ],
         footer:{text:"クーポンは自販機のカート画面で入力できます。"}}],components:couponPanelComponents(),allowed_mentions:{parse:[]}};
@@ -3397,6 +3436,40 @@ async function handleLotteryCreateModal(d){
   await refreshGiveawayMessage(msg.id); scheduleGiveawayEnd(msg.id);
   await replyInteraction(d,{content:"配布チャンネルに抽選を出したよ。当選者にはクーポンをDMで送るね。"});
 }
+async function handleLotteryBothCreateOpen(d){
+  if(!(await requireAdmin(d))) return;
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"coupon-lottery-both-modal",title:"両店抽選を作成（両店の配布へ）",components:[
+    modalField("kind","クーポン種類（yen か percent）","yen / percent",10),
+    modalField("value","値（円引き額 or %）","例: 100 / 10",10),
+    modalField("winners","当選人数（1〜20）","1",3),
+    modalField("minutes","期間（分・1〜10080）","1440",6),
+    modalField("prize","賞品名（省略可・空欄なら自動）","",50,true),
+  ]}});
+}
+async function handleLotteryBothCreateModal(d){
+  if(!(await requireAdmin(d))) return;
+  const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
+  const kind=f.kind.toLowerCase(), value=Math.floor(Number(f.value)), winners=Math.floor(Number(f.winners)), minutes=Math.floor(Number(f.minutes));
+  if(!["yen","percent"].includes(kind)||!(value>=1)||(kind==="percent"&&value>100)||(kind==="yen"&&value>100000)||!(winners>=1&&winners<=20)||!(minutes>=1&&minutes<=10080)){
+    await replyInteraction(d,{content:"入力を確認してね。種類 yen/percent、percentは1〜100、当選1〜20人、期間1〜10080分だよ。"}); return;
+  }
+  // 片店だけに出ないよう、両店の配布チャンネルを確認してから投稿する
+  const dists=[];
+  for(const gid of SHOP_GUILD_IDS){ const dist=await findShopChannel(gid,"配布"); if(!dist){ await replyInteraction(d,{content:"配布チャンネルが見つからない店があったよ。抽選は作ってないよ。"}); return; } dists.push(dist); }
+  const prize=f.prize||("クーポン "+couponLabel({type:kind,value}));
+  const g={guildId:d.guild_id,channelId:dists[0].id,prize,winners,endsAt:Date.now()+minutes*60*1000,entries:[],ended:false,winnerIds:[],coupon:{type:kind,value},
+    channels:SHOP_GUILD_IDS.map((gid,i)=>({guildId:gid,channelId:dists[i].id,messageId:null}))};
+  const posted=[];
+  try{
+    for(const c of g.channels){ const msg=await api("POST","/channels/"+c.channelId+"/messages",giveawayBody(g)); c.messageId=msg.id; posted.push(c); }
+  }catch(e){
+    for(const c of posted) await api("DELETE","/channels/"+c.channelId+"/messages/"+c.messageId).catch(()=>{});
+    await replyInteraction(d,{content:"投稿に失敗したから、両店とも取り消したよ。もう一度試してね。"}); return;
+  }
+  giveaways[posted[0].messageId]=g; saveGiveaways();
+  await refreshGiveawayMessage(posted[0].messageId); scheduleGiveawayEnd(posted[0].messageId);
+  await replyInteraction(d,{content:"両店の配布チャンネルに抽選を出したよ。参加・当選は両店共通で、当選者にはクーポンをDMで送るね。"});
+}
 async function deliverLotteryCoupons(g){
   if(!g.coupon||!g.winnerIds||!g.winnerIds.length) return;
   if(!Array.isArray(g.couponCodes)) g.couponCodes=[];
@@ -3410,7 +3483,9 @@ async function deliverLotteryCoupons(g){
     }catch(e){ dmFailed.push(uid); }
   }
   if(dmFailed.length){
-    await api("POST","/channels/"+g.channelId+"/messages",{content:dmFailed.map(id=>"<@"+id+">").join(" ")+" 当選おめでとうございます！DMを送れなかったため、運営へチケットでご連絡ください。クーポンコードはそちらでお渡しします。",allowed_mentions:{users:dmFailed,parse:[]}}).catch(()=>{});
+    for(const c of giveawayChannels(g)){
+      await api("POST","/channels/"+c.channelId+"/messages",{content:dmFailed.map(id=>"<@"+id+">").join(" ")+" 当選おめでとうございます！DMを送れなかったため、運営へチケットでご連絡ください。クーポンコードはそちらでお渡しします。",allowed_mentions:{users:dmFailed,parse:[]}}).catch(()=>{});
+    }
   }
 }
 
@@ -6144,6 +6219,48 @@ function connect() {
               return "cleanup-order id=" + oid + " ticketDeleted=" + ticketDeleted + " logsDeleted=" + logsDeleted
                 + " couponReleased=" + couponReleased + " rankingRemoved=" + rankingRemoved + " jisseki=" + jisseki;
             });
+          } else if (cmd.action === "cleanup-giveaway") {
+            // テスト抽選の後片付け: 状態とタイマーを消し、未使用クーポンを無効化して、
+            // 抽選投稿と結果投稿を消す。賞品名・チャンネルが合わない場合は何もしない。
+            result = await withVendingLock(async () => {
+              normalizeVending();
+              const found = findGiveaway(String(cmd.messageId || ""));
+              if (!found) throw new Error("giveaway not found");
+              const g = found.g;
+              if (cmd.prize && String(g.prize) !== String(cmd.prize)) throw new Error("prize mismatch");
+              if (cmd.channelId && !giveawayChannels(g).some((c) => String(c.channelId) === String(cmd.channelId))) throw new Error("channel mismatch");
+              if (giveawayTimers.has(found.id)) { clearTimeout(giveawayTimers.get(found.id)); giveawayTimers.delete(found.id); }
+              let couponsInvalidated = 0, couponsKept = 0;
+              for (const code of g.couponCodes || []) {
+                const c = couponStore()[code];
+                if (c && !c.usedAt && !c.reservedOrderId) { delete couponStore()[code]; couponsInvalidated++; }
+                else if (c) couponsKept++;
+              }
+              delete giveaways[found.id];
+              saveGiveaways();
+              if (couponsInvalidated && !saveVending()) throw new Error("save failed");
+              let postsDeleted = 0, resultsDeleted = 0;
+              for (const c of giveawayChannels(g)) {
+                const mid = c.messageId || found.id;
+                await api("DELETE", "/channels/" + c.channelId + "/messages/" + mid)
+                  .then(() => { postsDeleted++; }).catch(() => {});
+                const msgs = await api("GET", "/channels/" + c.channelId + "/messages?limit=100").catch(() => []);
+                for (const m of (Array.isArray(msgs) ? msgs : [])) {
+                  if (!m.author || !m.author.bot || BigInt(m.id) <= BigInt(mid)) continue;
+                  const content = String(m.content || "");
+                  const isResult = (content.startsWith("🎉 抽選結果：") || content.startsWith("🎉 再抽選結果："))
+                    && content.includes("**" + g.prize + "**");
+                  const isDmNotice = content.includes("当選おめでとうございます！DMを送れなかったため")
+                    && (g.winnerIds || []).some((w) => content.includes("<@" + w + ">"));
+                  if (isResult || isDmNotice) {
+                    await api("DELETE", "/channels/" + c.channelId + "/messages/" + m.id)
+                      .then(() => { resultsDeleted++; }).catch(() => {});
+                  }
+                }
+              }
+              return "cleanup-giveaway postsDeleted=" + postsDeleted + " resultsDeleted=" + resultsDeleted
+                + " couponsInvalidated=" + couponsInvalidated + " couponsKept=" + couponsKept;
+            });
           } else if (cmd.action === "paypay-status") {
             normalizeVending();
             const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
@@ -6247,6 +6364,10 @@ function connect() {
         try { await handleLotteryCreateOpen(d); } catch (e) { console.error("抽選作成に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "coupon-lottery-modal") {
         try { await handleLotteryCreateModal(d); } catch (e) { console.error("抽選作成に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "coupon-lottery-both-create") {
+        try { await handleLotteryBothCreateOpen(d); } catch (e) { console.error("両店抽選作成に失敗:", e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "coupon-lottery-both-modal") {
+        try { await handleLotteryBothCreateModal(d); } catch (e) { console.error("両店抽選作成に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-coupon-open") {
         try { await handleVendingCouponOpen(d); } catch (e) { console.error("クーポン入力に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "vending-coupon-modal") {
