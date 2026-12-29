@@ -145,6 +145,46 @@ const COMMANDS = [
     default_member_permissions: "8",
   },
   {
+    name: "smm-panel",
+    description: "このチャンネルにSNS拡散（フォロ爆）パネルを投稿する（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+  },
+  {
+    name: "smm-add",
+    description: "SNS拡散の商品を手動登録する（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+    options: [
+      { name: "service_id", description: "業者側の商品ID", type: 3, required: true, max_length: 50 },
+      { name: "name", description: "商品名（客向け表示）", type: 3, required: true, max_length: 100 },
+      { name: "cost_rate", description: "1000件あたり仕入れ値（円）", type: 10, required: true, min_value: 0 },
+      { name: "category", description: "カテゴリ", type: 3, required: false, choices: ["Instagram","TikTok","X","Threads","YouTube","Facebook","Telegram","Discord","その他"].map(c=>({name:c,value:c})) },
+      { name: "min", description: "最小数量（省略で100）", type: 4, required: false, min_value: 1 },
+      { name: "max", description: "最大数量（省略で100000）", type: 4, required: false, min_value: 1 },
+      { name: "guaranteed", description: "減少保証ありならtrue", type: 5, required: false },
+    ],
+  },
+  {
+    name: "smm-import",
+    description: "業者からSNS拡散の商品を読み込んで自動登録する（管理者のみ・APIキー必要）",
+    type: 1, default_member_permissions: "8",
+    options: [
+      { name: "category", description: "カテゴリで絞る", type: 3, required: false, choices: ["Instagram","TikTok","X","Threads","YouTube","Facebook","Telegram","Discord","その他"].map(c=>({name:c,value:c})) },
+      { name: "keyword", description: "商品名・カテゴリの検索ワード", type: 3, required: false, max_length: 100 },
+      { name: "limit", description: "取り込む上限（1〜50、省略で20）", type: 4, required: false, min_value: 1, max_value: 50 },
+    ],
+  },
+  {
+    name: "smm-list",
+    description: "SNS拡散の登録商品を見る（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+  },
+  {
+    name: "smm-delete",
+    description: "SNS拡散の商品を削除する（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+    options: [{ name: "service_id", description: "業者側の商品ID", type: 3, required: true, max_length: 50 }],
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -348,6 +388,7 @@ if (process.argv.includes("--self-test")) {
   if(!buyerRoleNameCandidates("PSVitaエミュレータ").includes("psvitaエミュレータ購入者")||!buyerRoleNameCandidates("3DSエミュレータ").includes("3dsエミュレータ購入者")) throw new Error("PSVita/3DS購入者ロール名の候補が不正");
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
+  if(smmPriceFor(100,1000)!==800||smmPriceFor(0,100)!==700||smmPriceFor(250,2000)!==1200||smmCategoryOf("Instagram Followers")!=="Instagram") throw new Error("SNS拡散の価格計算が不正");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
@@ -2798,6 +2839,383 @@ async function deliverLotteryCoupons(g){
   }
 }
 
+
+// ---- フォロ爆（SNS拡散）販売（両店共通・vending.json config.smm）----
+// 仕入れ先APIキーは環境変数 SMMJP_API_KEY のみ。値はコード・ログ・客向け表示に出さない。
+// キーが無い間は手動登録＋注文チケットへの発注内容表示で回る。
+// 価格: 仕入れ値（数量分）＋利益700円以上を100円単位に切り上げ。
+function smmStore(){ if(!vending.config) vending.config={}; if(!isPlainObject(vending.config.smm)) vending.config.smm={services:{},panels:{}}; if(!isPlainObject(vending.config.smm.services)) vending.config.smm.services={}; if(!isPlainObject(vending.config.smm.panels)) vending.config.smm.panels={}; return vending.config.smm; }
+function smmApiKey(){ return String(process.env.SMMJP_API_KEY||"").trim(); }
+function smmRateToYen(){ const n=Number(process.env.SMMJP_RATE_TO_YEN); return Number.isFinite(n)&&n>0?n:1; }
+function smmCeil100(n){ return Math.ceil(n/100)*100; }
+function smmPriceFor(costRatePer1000, qty){ return smmCeil100((Number(costRatePer1000)||0)*(Number(qty)||0)/1000+700); }
+function smmUnitPrice1000(s){ return smmPriceFor(s.costRate,1000); }
+function smmCategoryOf(text){
+  const t=String(text||"").toLowerCase();
+  if(t.includes("instagram")) return "Instagram";
+  if(t.includes("tiktok")) return "TikTok";
+  if(t.includes("youtube")) return "YouTube";
+  if(t.includes("threads")) return "Threads";
+  if(t.includes("twitter")||/\bx\b/.test(t)) return "X";
+  if(t.includes("facebook")) return "Facebook";
+  if(t.includes("telegram")) return "Telegram";
+  if(t.includes("discord")) return "Discord";
+  return "その他";
+}
+async function smmApi(params){
+  const key=smmApiKey();
+  if(!key) throw new Error("APIキー未設定");
+  const body=new URLSearchParams({key,...params});
+  const res=await fetch("https://smmjp.com/api/v2",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body,signal:AbortSignal.timeout(20000)});
+  const text=await res.text();
+  let data=null; try{ data=JSON.parse(text); }catch(e){}
+  if(!res.ok) throw new Error("業者APIエラー HTTP "+res.status);
+  if(data&&data.error) throw new Error(String(data.error).slice(0,300));
+  return data;
+}
+function smmPanelBody(){
+  const services=Object.values(smmStore().services);
+  const cats=[...new Set(services.map(s=>s.category))];
+  return {content:"# 📈 SNS拡散（フォロワー・いいね等）\n\n> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+    components:[{type:1,components:[
+      {type:2,style:1,label:"購入する",custom_id:"smm-open",disabled:!services.length},
+      {type:2,style:2,label:"状況確認",custom_id:"smm-status-open"},
+      {type:2,style:2,label:"減少補充の申請",custom_id:"smm-refill-open"},
+    ]}],allowed_mentions:{parse:[]}};
+}
+async function refreshSmmPanels(){
+  for(const [gid,p] of Object.entries(smmStore().panels)){
+    if(!p||!p.channelId||!p.messageId) continue;
+    try{ await api("PATCH","/channels/"+p.channelId+"/messages/"+p.messageId,smmPanelBody()); }
+    catch(e){ console.error("SNS拡散パネル更新失敗 "+gid+":",e.message); }
+  }
+}
+async function handleSmmPanelCmd(d){
+  if(!(await vendingAdminOnly(d))) return;
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えないよ。"}); return; }
+  const msg=await api("POST","/channels/"+d.channel_id+"/messages",smmPanelBody());
+  smmStore().panels[d.guild_id]={channelId:d.channel_id,messageId:msg.id};
+  saveVending();
+  await replyInteraction(d,{content:"SNS拡散パネルを投稿したよ。商品が0件の間は購入ボタンは押せないよ（/smm-add か /smm-import で登録してね）。"});
+}
+async function handleSmmAdd(d){
+  if(!(await vendingAdminOnly(d))) return;
+  const o=vendingOpts(d);
+  const serviceId=String(o.service_id||"").trim();
+  const name=String(o.name||"").trim().slice(0,100);
+  const costRate=Number(o.cost_rate);
+  const min=Math.floor(Number(o.min||100)), max=Math.floor(Number(o.max||100000));
+  if(!serviceId||!name||!(costRate>=0)||!(min>=1)||!(max>=min)){ await replyInteraction(d,{content:"入力を確認してね。service_id・name・cost_rate（1000件あたり仕入れ値・円）・min・maxだよ。"}); return; }
+  const category=o.category?String(o.category):smmCategoryOf(name);
+  smmStore().services[serviceId]={serviceId,name,category,costRate,min,max,guaranteed:!!o.guaranteed,updatedAt:Date.now()};
+  saveVending(); await refreshSmmPanels();
+  await replyInteraction(d,{content:"登録したよ：「"+name+"」（"+category+"／"+(o.guaranteed?"減少保証あり":"減少保証なし")+"／最小"+min+"〜最大"+max+"）\n販売価格の目安：1000件で"+smmUnitPrice1000(smmStore().services[serviceId])+"円（仕入れ値＋利益700円以上・100円単位切り上げ）"});
+}
+async function handleSmmDelete(d){
+  if(!(await vendingAdminOnly(d))) return;
+  const o=vendingOpts(d); const serviceId=String(o.service_id||"").trim();
+  if(!smmStore().services[serviceId]){ await replyInteraction(d,{content:"その商品は登録されてないよ。"}); return; }
+  delete smmStore().services[serviceId]; saveVending(); await refreshSmmPanels();
+  await replyInteraction(d,{content:"削除したよ（service_id: "+serviceId+"）。"});
+}
+async function handleSmmList(d){
+  if(!(await vendingAdminOnly(d))) return;
+  const items=Object.values(smmStore().services);
+  if(!items.length){ await replyInteraction(d,{content:"SNS拡散の商品はまだ登録されてないよ。/smm-add（手動）か /smm-import（業者から取り込み）で登録してね。APIキー"+(smmApiKey()?"は設定済み":"は未設定（環境変数 SMMJP_API_KEY）")+"だよ。"}); return; }
+  const lines=items.slice(0,40).map(s=>"- ["+s.category+"/"+(s.guaranteed?"保証あり":"保証なし")+"] "+s.name+"（id:"+s.serviceId+"／最小"+s.min+"／1000件"+smmUnitPrice1000(s)+"円）");
+  await replyInteraction(d,{content:"SNS拡散商品 "+items.length+"件（APIキー"+(smmApiKey()?"設定済み":"未設定")+"）:\n"+lines.join("\n")+(items.length>40?"\n…ほか"+(items.length-40)+"件":"")});
+}
+async function handleSmmImport(d){
+  if(!(await vendingAdminOnly(d))) return;
+  if(!smmApiKey()){ await replyInteraction(d,{content:"APIキーが未設定だよ。Railwayの環境変数 SMMJP_API_KEY にキーを入れて再デプロイしてね。それまでは /smm-add で手動登録できるよ。"}); return; }
+  const o=vendingOpts(d);
+  const keyword=String(o.keyword||"").trim().toLowerCase();
+  const categoryFilter=String(o.category||"").trim();
+  const limit=Math.min(50,Math.max(1,Math.floor(Number(o.limit||20))||20));
+  await deferInteraction(d);
+  let list;
+  try{ list=await smmApi({action:"services"}); }
+  catch(e){ await editDeferred(d,"業者から商品一覧を取得できなかったよ："+e.message); return; }
+  if(!Array.isArray(list)){ await editDeferred(d,"業者から商品一覧を取得できなかったよ（形式が想定と違う）。"); return; }
+  const matched=list.filter(s=>{
+    const cat=smmCategoryOf((s.category||"")+" "+(s.name||""));
+    if(categoryFilter&&cat!==categoryFilter) return false;
+    if(keyword&&!String((s.name||"")+" "+(s.category||"")).toLowerCase().includes(keyword)) return false;
+    return Number(s.rate)>=0&&Number(s.min)>=1&&Number(s.max)>=Number(s.min);
+  }).sort((a,b)=>Number(a.rate)-Number(b.rate)).slice(0,limit);
+  if(!matched.length){ await editDeferred(d,"条件に合う商品がなかったよ（全"+list.length+"件中）。keywordやcategoryを変えて試してね。"); return; }
+  const store=smmStore();
+  for(const s of matched){
+    const serviceId=String(s.service);
+    store.services[serviceId]={
+      serviceId,
+      name:String(s.name||("商品"+serviceId)).slice(0,100),
+      category:smmCategoryOf((s.category||"")+" "+(s.name||"")),
+      costRate:Number(s.rate)*smmRateToYen(),
+      min:Math.floor(Number(s.min)), max:Math.floor(Number(s.max)),
+      guaranteed:!!s.refill||/保証|HQ/i.test(String(s.name||"")),
+      updatedAt:Date.now(),
+    };
+  }
+  saveVending(); await refreshSmmPanels();
+  await editDeferred(d,"業者から"+matched.length+"件を取り込んだよ（全"+list.length+"件中、安い順・上限"+limit+"件）。登録済み合計"+Object.keys(store.services).length+"件。\n価格は仕入れ値＋利益700円以上・100円単位切り上げで自動設定したよ。客向け表示に仕入れ先名・仕入れ値は出ないよ。");
+}
+const smmSelections=new Map(); // userId -> {payType,guaranteed,category,serviceId,qty,link,couponCode,total,guildId,checkoutId,expires}
+function smmSel(d){ const uid=d.member&&d.member.user?d.member.user.id:null; const sel=uid?smmSelections.get(uid):null; return sel&&sel.expires>Date.now()&&sel.guildId===d.guild_id?{uid,sel}:{uid,sel:null}; }
+async function handleSmmOpen(d){
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えないよ。"}); return; }
+  if(!Object.keys(smmStore().services).length){ await replyInteraction(d,{content:"SNS拡散の商品はまだ登録されていません。"}); return; }
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
+    content:"お支払い方法を選んでください。\nPayPayマネーライトの場合は、手数料として合計金額に＋20%いただきます。",
+    components:[{type:1,components:[
+      {type:2,style:1,label:"PayPayマネー",custom_id:"smm-paytype:money"},
+      {type:2,style:2,label:"PayPayマネーライト（＋20%）",custom_id:"smm-paytype:lite"},
+    ]}]}});
+}
+async function handleSmmPayType(d){
+  const uid=d.member&&d.member.user?d.member.user.id:null; if(!uid) return;
+  smmSelections.set(uid,{payType:String(d.data.custom_id).split(":")[1]==="lite"?"lite":"money",guildId:d.guild_id,checkoutId:Math.random().toString(36).slice(2,12),expires:Date.now()+10*60*1000});
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
+    content:"減少保証あり（高品質）と、減少保証なし（格安）のどちらにしますか？",
+    components:[{type:1,components:[
+      {type:2,style:3,label:"減少保証あり",custom_id:"smm-guaranteed:1"},
+      {type:2,style:2,label:"減少保証なし",custom_id:"smm-guaranteed:0"},
+    ]}]}});
+}
+async function handleSmmGuaranteed(d){
+  const {uid,sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  sel.guaranteed=String(d.data.custom_id).endsWith(":1"); sel.expires=Date.now()+10*60*1000;
+  const cats=[...new Set(Object.values(smmStore().services).filter(s=>s.guaranteed===sel.guaranteed).map(s=>s.category))];
+  if(!cats.length){ await replyInteraction(d,{content:"その区分の商品はまだ登録されていません。"}); return; }
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"カテゴリを選んでください。",
+    components:[{type:1,components:[{type:3,custom_id:"smm-cat",placeholder:"カテゴリを選択",min_values:1,max_values:1,options:cats.slice(0,25).map(c=>({label:c,value:c}))}]}]}});
+}
+async function handleSmmCat(d,catArg,page){
+  const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const cat=catArg||(d.data.values||[])[0]; sel.category=cat; sel.expires=Date.now()+10*60*1000;
+  const items=Object.values(smmStore().services).filter(s=>s.guaranteed===sel.guaranteed&&s.category===cat)
+    .sort((a,b)=>smmUnitPrice1000(a)-smmUnitPrice1000(b));
+  if(!items.length){ await replyInteraction(d,{content:"そのカテゴリの商品はまだ登録されていません。"}); return; }
+  const per=25, pages=Math.max(1,Math.ceil(items.length/per));
+  page=Math.min(Math.max(page||0,0),pages-1);
+  const rows=[{type:1,components:[{type:3,custom_id:"smm-service",placeholder:"商品を選択",min_values:1,max_values:1,
+    options:items.slice(page*per,page*per+per).map(s=>({label:s.name.slice(0,100),value:s.serviceId,description:("1000件"+smmUnitPrice1000(s)+"円／最小"+s.min).slice(0,100)}))}]}];
+  if(pages>1) rows.push({type:1,components:[
+    {type:2,style:2,label:"前へ",custom_id:"smm-cat-page:"+(page-1),disabled:page===0},
+    {type:2,style:2,label:(page+1)+" / "+pages,custom_id:"noop-page",disabled:true},
+    {type:2,style:2,label:"次へ",custom_id:"smm-cat-page:"+(page+1),disabled:page>=pages-1}]});
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
+    content:cat+"（"+(sel.guaranteed?"減少保証あり":"減少保証なし")+"）：商品を選んでください。価格は1000件あたりの目安です。",components:rows}});
+}
+async function handleSmmService(d){
+  const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const s=smmStore().services[(d.data.values||[])[0]];
+  if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
+  sel.serviceId=s.serviceId; sel.expires=Date.now()+10*60*1000;
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-order-modal",title:"数量と対象URLの入力",components:[
+    modalField("qty","数量（"+s.min+"〜"+s.max+"）","例: 1000",10),
+    modalField("link","対象URL（アカウント／投稿のURL）","https://...",500),
+    modalField("coupon","クーポンコード（省略可）","DEV-...",30,true),
+  ]}});
+}
+function smmTotal(sel,s){
+  const base=smmPriceFor(s.costRate,sel.qty);
+  const gross=sel.payType==="lite"?Math.ceil(base*1.2):base;
+  const coupon=sel.couponCode?usableCoupon(sel.couponCode):null;
+  return {base,gross,coupon,discount:couponDiscountAmount(gross,coupon),total:gross-couponDiscountAmount(gross,coupon)};
+}
+async function handleSmmOrderModal(d){
+  const {sel}=smmSel(d); if(!sel||!sel.serviceId){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const s=smmStore().services[sel.serviceId];
+  if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
+  const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
+  const qty=Math.floor(Number(f.qty));
+  if(!(qty>=s.min&&qty<=s.max)){ await replyInteraction(d,{content:"数量は"+s.min+"〜"+s.max+"の数字で入れてね。"}); return; }
+  let link=f.link;
+  try{ const u=new URL(link); if(!["http:","https:"].includes(u.protocol)) throw new Error("bad"); link=u.toString(); }
+  catch(e){ await replyInteraction(d,{content:"対象URLは https:// から始まるURLで入れてね。"}); return; }
+  sel.qty=qty; sel.link=link; sel.couponCode=f.coupon?normalizeCouponCode(f.coupon):null;
+  if(sel.couponCode&&!usableCoupon(sel.couponCode)){ await replyInteraction(d,{content:"そのクーポンは使えないよ（無効・使用済み・予約中）。"}); return; }
+  sel.expires=Date.now()+30*60*1000;
+  const t=smmTotal(sel,s);
+  const cfg=guildVendingConfig(d.guild_id)||{};
+  const paymentText=cfg.paymentText&&/https?:\/\//.test(cfg.paymentText)?cfg.paymentText:"";
+  if(t.total>0&&!paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定だよ。入金する前に止めたよ。運営に連絡してね。"}); return; }
+  const tail=t.total===0
+    ?"\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計：0円\n\nクーポンで全額割引のため、お支払いはありません。下の「支払い完了」ボタンを押してください。"
+    :"\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
+      +"\n\n**1. 下のリンクをタップしてください**\n"+paymentText
+      +"\n\n**2. 金額に「"+t.total+"」と入力して送金してください**\n※金額を間違えると確認に時間がかかります。"
+      +"\n\n**3. 送金できたら、下の「支払い完了」ボタンを押してください**"
+      +"\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
+  await replyInteraction(d,{embeds:[{description:("注文内容を確認してください。\n\n- **"+s.name+"**\n- 数量："+qty.toLocaleString()+"件\n- 対象URL："+link+"\n- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")
+    +(t.coupon?"\n- クーポン（"+couponLabel(t.coupon)+"）：-"+t.discount+"円":"")
+    +"\n\n⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
+    +tail).slice(0,4096),color:0x8F8CC3}],
+    components:[{type:1,components:[
+      {type:2,style:1,label:"支払い完了",custom_id:"smm-pay-open"},
+      {type:2,style:4,label:"やめる",custom_id:"smm-cancel"},
+    ]}]});
+}
+async function handleSmmPayOpen(d){
+  const {sel}=smmSel(d); if(!sel||!sel.serviceId||!sel.qty){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const s=smmStore().services[sel.serviceId]; if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
+  const t=smmTotal(sel,s); sel.expires=Date.now()+30*60*1000;
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-pay-modal",title:"お支払い",components:[
+    {type:1,components:[{type:4,custom_id:"paypay_link",label:("あなたのPayPayのIDまたは名前（合計 "+t.total+"円）").slice(0,45),style:1,required:true,max_length:500,placeholder:"あなたのPayPayのIDまたは名前を入力"}]},
+  ]}});
+}
+async function handleSmmPayModal(d){
+  const {uid,sel}=smmSel(d);
+  if(!sel||!sel.serviceId||!sel.qty||!sel.link){ await replyInteraction(d,{content:"有効期限が切れたよ。もう一度「購入する」からやり直してね。"}); return; }
+  const s=smmStore().services[sel.serviceId];
+  if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
+  await expireWaitingOrders();
+  const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
+  const paypayLink=String(f.paypay_link||"").slice(0,500);
+  if(!paypayLink){ await replyInteraction(d,{content:"あなたのPayPayのIDまたは名前を入れてね。"}); return; }
+  const cfg=guildVendingConfig(d.guild_id);
+  if(!cfg||!cfg.categoryId){ await replyInteraction(d,{content:"このサーバーでは自販機はまだ設定されていないよ。運営に連絡してね。"}); return; }
+  const dup=Object.values(vending.orders).find(o=>o.userId===uid&&(o.processedCheckoutIds||[]).includes(sel.checkoutId));
+  if(dup){ smmSelections.delete(uid); await replyInteraction(d,{content:"注文はすでに受け付け済みだよ。注文番号は"+dup.id+"だよ。"}); return; }
+  const waitingMine=Object.values(vending.orders).filter(o=>o.userId===uid&&!o.isTest&&(o.status==="waiting"||o.status==="confirming")).length;
+  if(waitingMine>=5){ await replyInteraction(d,{content:"入金待ちの注文が5件あるよ。先にそちらを完了かキャンセルしてね。"}); return; }
+  const t=smmTotal(sel,s);
+  if(sel.couponCode&&!t.coupon){ await replyInteraction(d,{content:"クーポンが使えなくなったよ。金額が変わるので、もう一度「購入する」からやり直してね。"}); return; }
+  vending.seq+=1; const orderId=String(vending.seq);
+  let ch;
+  try{
+    const roles=await api("GET","/guilds/"+d.guild_id+"/roles").catch(()=>[]);
+    const overwrites=withBotChannelOverwrite([{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:uid,type:1,allow:"3072",deny:"0"}],botUserId||d.application_id);
+    if(cfg.notifyUserId&&cfg.notifyUserId!==uid) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
+    for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
+  }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作れなかったよ。運営にこの文を見せてね： "+e.message}); return; }
+  const productName="SNS拡散："+s.name+" ×"+sel.qty.toLocaleString()+"件";
+  vending.orders[orderId]={id:orderId,guildId:d.guild_id,channelId:ch.id,userId:uid,
+    productIds:[],productName,permanentIds:[],permanentFee:0,quantities:[1],isTest:false,
+    price:t.total,pendingAmount:t.total,pendingSince:Date.now(),paidAmount:0,everPaid:false,
+    paymentType:sel.payType||"money",paypayLink,status:"waiting",createdAt:Date.now(),
+    processedCheckoutIds:[sel.checkoutId],couponCode:t.coupon?sel.couponCode:null,couponDiscount:t.discount,
+    itemSnapshots:[{id:"smm-"+s.serviceId,name:productName,price:t.total,qty:1,deliveryText:"入金確認後に発注いたします。完了までしばらくお待ちください。状況はSNS拡散パネルの「状況確認」から注文番号"+orderId+"で確認できます。",roleId:null,roleIdsByGuild:{}}],
+    smm:{serviceId:s.serviceId,name:s.name,category:s.category,guaranteed:s.guaranteed,qty:sel.qty,link:sel.link,costRate:s.costRate,dispatchedAt:null,smmOrderId:null,manual:false,dispatchError:null}};
+  if(t.coupon){ t.coupon.reservedOrderId=orderId; t.coupon.reservedBy=uid; }
+  if(!saveVending()){ delete vending.orders[orderId]; if(t.coupon){t.coupon.reservedOrderId=null;t.coupon.reservedBy=null;} await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗したよ。もう一度試してね。"}); return; }
+  smmSelections.delete(uid);
+  const lines=["- **"+productName+"**："+t.total+"円","- 対象URL："+sel.link,"- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")];
+  if(t.coupon) lines.push("- **クーポン（"+couponLabel(t.coupon)+"）**：-"+t.discount+"円");
+  const content="<@"+uid+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" ご注文ありがとうございます。\n\n"+lines.join("\n")
+    +"\n\n⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
+    +"\n\n**合計**："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
+    +"\n**注文番号**："+orderId+"\n**PayPayのIDまたは名前**："+paypayLink
+    +"\n\n運営が入金を確認でき次第、発注いたします。少しお待ちください。";
+  const buttons=[{type:1,components:[
+    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+t.total},
+    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
+    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
+    guidePanelComponents()[0]];
+  try{ await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:{users:[...new Set([uid,cfg.notifyUserId].filter(Boolean))],parse:[]}}); }
+  catch(e){ console.error("SNS拡散注文文投稿失敗",e.message); }
+  await postVendingLogAll({embeds:[{title:"自販機ログ（SNS拡散・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
+    {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+uid+">",inline:true},
+    {name:"商品",value:lines.join("\n").slice(0,1024)},{name:"合計",value:t.total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
+  await replyInteraction(d,{content:"注文を受け付けたよ → <#"+ch.id+"> でお待ちください。"});
+}
+// 入金確認後に呼ぶ。発注済みなら何もしない（二重発注防止）。
+async function smmDispatch(order){
+  if(!order||!order.smm||order.smm.dispatchedAt||order.smm.dispatching) return null;
+  const s=order.smm;
+  if(!smmApiKey()){
+    s.manual=true; s.dispatchError=null; saveVending();
+    await api("POST","/channels/"+order.channelId+"/messages",{content:"【運営用・手動発注】APIキー未設定のため自動発注していません。業者サイトで以下を発注してください。\n- 商品ID："+s.serviceId+"\n- 商品名："+s.name+"\n- 数量："+s.qty+"\n- 対象URL："+s.link+"\n\n発注できたら下のボタンを押してください。",
+      components:[{type:1,components:[{type:2,style:3,label:"手動発注済みにする（運営のみ）",custom_id:"smm-manual-done:"+order.id}]}],
+      allowed_mentions:{parse:[]}}).catch(()=>{});
+    return "manual";
+  }
+  s.dispatching=true; saveVending();
+  try{
+    const res=await smmApi({action:"add",service:s.serviceId,link:s.link,quantity:String(s.qty)});
+    if(!res||res.order==null) throw new Error("業者から注文番号が返らなかった");
+    s.smmOrderId=String(res.order); s.dispatchedAt=Date.now(); s.manual=false; s.dispatchError=null; s.dispatching=false;
+    saveVending();
+    await api("POST","/channels/"+order.channelId+"/messages",{content:"発注が完了しました。反映までしばらくお待ちください。状況はSNS拡散パネルの「状況確認」から注文番号"+order.id+"で確認できます。",allowed_mentions:{parse:[]}}).catch(()=>{});
+    return "dispatched";
+  }catch(e){
+    s.dispatching=false; s.dispatchError=String(e.message||e).slice(0,300); saveVending();
+    await api("POST","/channels/"+order.channelId+"/messages",{content:"【運営用】自動発注に失敗しました："+s.dispatchError+"\n残高不足や対象URLの問題がないか確認して、下のボタンで再発注してください。",
+      components:[{type:1,components:[{type:2,style:1,label:"再発注する（運営のみ）",custom_id:"smm-redispatch:"+order.id}]}],
+      allowed_mentions:{parse:[]}}).catch(()=>{});
+    return "error";
+  }
+}
+async function handleSmmManualDone(d){
+  if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
+  const orderId=String(d.data.custom_id||"").split(":")[1];
+  const o=vending.orders[orderId];
+  if(!o||!o.smm){ await replyInteraction(d,{content:"その注文は見つからなかったよ。"}); return; }
+  if(o.smm.dispatchedAt){ await replyInteraction(d,{content:"もう発注済みだよ。"}); return; }
+  o.smm.dispatchedAt=Date.now(); o.smm.manual=true; saveVending();
+  await api("POST","/channels/"+o.channelId+"/messages",{content:"発注が完了しました。反映までしばらくお待ちください。",allowed_mentions:{parse:[]}}).catch(()=>{});
+  await replyInteraction(d,{content:"手動発注済みにしたよ（注文"+orderId+"）。"});
+}
+async function handleSmmRedispatch(d){
+  if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
+  const orderId=String(d.data.custom_id||"").split(":")[1];
+  const o=vending.orders[orderId];
+  if(!o||!o.smm){ await replyInteraction(d,{content:"その注文は見つからなかったよ。"}); return; }
+  if(o.smm.dispatchedAt){ await replyInteraction(d,{content:"もう発注済みだよ（二重発注防止）。"}); return; }
+  if(o.status!=="paid"&&!o.everPaid){ await replyInteraction(d,{content:"入金確認済みの注文だけ発注できるよ。"}); return; }
+  await deferInteraction(d);
+  o.smm.dispatching=false; // 運営が再発注を押した時だけ、発注中フラグの残りを外す
+  const r=await smmDispatch(o);
+  await editDeferred(d,r==="dispatched"?"再発注できたよ（注文"+orderId+"）。":r==="manual"?"APIキー未設定のため手動発注の案内を出したよ。":"再発注に失敗したよ。チケットのエラーを見てね。");
+}
+function smmFindOwnOrder(d,orderId){
+  const o=vending.orders[String(orderId||"").trim()];
+  if(!o||!o.smm) return null;
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  if(o.userId!==uid&&!isAdmin(d)) return null;
+  return o;
+}
+async function handleSmmStatusOpen(d){
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-status-modal",title:"状況確認",components:[
+    modalField("order_id","注文番号","例: 123",20)]}});
+}
+async function handleSmmStatusModal(d){
+  const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
+  const o=smmFindOwnOrder(d,f.order_id);
+  if(!o){ await replyInteraction(d,{content:"その注文番号のSNS拡散注文が見つからなかったよ（購入者本人か運営だけ確認できるよ）。"}); return; }
+  const s=o.smm;
+  if(!s.dispatchedAt){ await replyInteraction(d,{content:"注文"+o.id+"："+(o.status==="paid"||o.everPaid?"入金確認済み・発注手続き中です。":"入金確認待ちです。")}); return; }
+  if(!s.smmOrderId||!smmApiKey()){ await replyInteraction(d,{content:"注文"+o.id+"：発注済みです。反映までしばらくお待ちください。"}); return; }
+  await deferInteraction(d);
+  try{
+    const res=await smmApi({action:"status",order:s.smmOrderId});
+    const statusMap={Pending:"待機中",Processing:"処理中","In progress":"進行中",Completed:"完了",Partial:"一部完了",Canceled:"キャンセル",Cancelled:"キャンセル"};
+    await editDeferred(d,"注文"+o.id+"の状況："+(statusMap[res.status]||res.status||"不明")
+      +(res.start_count!=null?"\n開始時の数："+res.start_count:"")
+      +(res.remains!=null?"\n残り："+res.remains:""));
+  }catch(e){ await editDeferred(d,"状況を取得できなかったよ："+e.message); }
+}
+async function handleSmmRefillOpen(d){
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-refill-modal",title:"減少補充の申請",components:[
+    modalField("order_id","注文番号（減少保証ありの商品のみ）","例: 123",20)]}});
+}
+async function handleSmmRefillModal(d){
+  const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
+  const o=smmFindOwnOrder(d,f.order_id);
+  if(!o){ await replyInteraction(d,{content:"その注文番号のSNS拡散注文が見つからなかったよ（購入者本人か運営だけ申請できるよ）。"}); return; }
+  if(!o.smm.guaranteed){ await replyInteraction(d,{content:"この商品は減少保証なしのため、補充申請はできません。"}); return; }
+  if(!o.smm.dispatchedAt){ await replyInteraction(d,{content:"まだ発注が完了していないため、補充申請はできません。"}); return; }
+  if(!o.smm.smmOrderId||!smmApiKey()){ await replyInteraction(d,{content:"自動補充が使えない注文です。運営へチケットでご連絡ください。"}); return; }
+  await deferInteraction(d);
+  try{
+    const res=await smmApi({action:"refill",order:o.smm.smmOrderId});
+    await editDeferred(d,"減少補充の申請を受け付けました。反映までしばらくお待ちください。");
+  }catch(e){ await editDeferred(d,"補充申請に失敗したよ："+e.message); }
+}
+
 // ---- 自販機（半自動）----
 // 購入ボタン -> 注文チャンネル自動作成 -> 支払い案内 -> 管理者が「入金確認」
 // -> 商品文面の自動送信 + ロール付与 + 在庫減算 + 売上ログ。
@@ -2897,7 +3315,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -3330,6 +3748,11 @@ function vendingPanelComponents() {
       { type: 2, style: 1, label: "購入する", custom_id: "vending-open", disabled: !items.length },
       { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
       { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
+    ] },
+    { type: 1, components: [
+      { type: 2, style: 1, label: "SNS拡散（フォロワー・いいね）", custom_id: "smm-open" },
+      { type: 2, style: 2, label: "SNS拡散の状況確認", custom_id: "smm-status-open" },
+      { type: 2, style: 2, label: "減少補充の申請", custom_id: "smm-refill-open" },
     ] },
   ];
 }
@@ -4769,7 +5192,9 @@ async function handleVendingConfirm(d) {
       components:[{type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+o.id}]}]}).catch(()=>{});
   }
   try{if(!o.isTest)await updateRanking();}catch(e){console.error("ランキング更新に失敗:",e.message);}
-  await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+(confirmSaveOk?"":"\n⚠️ 保存に失敗したよ。再起動で戻る可能性があるから運営で確認してね。")+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+roleFailureText(failures)+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
+  let smmNote="";
+  if(o.smm&&!o.isTest){ try{ const r=await smmDispatch(o); smmNote=r==="dispatched"?"\nSNS拡散は自動発注したよ。":r==="manual"?"\nSNS拡散は手動発注の案内をチケットに出したよ。":r==="error"?"\n⚠️ SNS拡散の自動発注に失敗したよ。チケットのエラーを見てね。":""; }catch(e){ console.error("SNS拡散発注に失敗:",e.message); } }
+  await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+smmNote+(confirmSaveOk?"":"\n⚠️ 保存に失敗したよ。再起動で戻る可能性があるから運営で確認してね。")+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+roleFailureText(failures)+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
 }
 async function handleVendingCancel(d) {
   const orderId=String(d.data.custom_id||"").split(":")[1];
@@ -5071,6 +5496,42 @@ function connect() {
         try { await handleCloneCategory(d); } catch (e) { console.error("clone-categoryに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("clonecat")) {
         try { await handleCloneCategoryConfirm(d); } catch (e) { console.error("clonecat確認に失敗:", e.message); }
+      } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("smm-")) {
+        const smmHandlers={"smm-panel":handleSmmPanelCmd,"smm-add":handleSmmAdd,"smm-import":handleSmmImport,"smm-list":handleSmmList,"smm-delete":handleSmmDelete};
+        try { await withVendingLock(()=>smmHandlers[d.data.name](d)); } catch (e) { console.error("SNS拡散コマンドに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-open") {
+        try { await handleSmmOpen(d); } catch (e) { console.error("SNS拡散オープンに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("smm-paytype:")) {
+        try { await handleSmmPayType(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("smm-guaranteed:")) {
+        try { await handleSmmGuaranteed(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-cat") {
+        try { await handleSmmCat(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("smm-cat-page:")) {
+        try { const {sel}=smmSel(d); await handleSmmCat(d,sel&&sel.category,Number(String(d.data.custom_id).split(":")[1]||0)); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-service") {
+        try { await handleSmmService(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "smm-order-modal") {
+        try { await handleSmmOrderModal(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-pay-open") {
+        try { await handleSmmPayOpen(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "smm-pay-modal") {
+        try { await withVendingLock(()=>handleSmmPayModal(d)); } catch (e) { console.error("SNS拡散注文に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-cancel") {
+        const uidS=d.member&&d.member.user?d.member.user.id:null; if(uidS) smmSelections.delete(uidS);
+        try { await replyInteraction(d,{content:"やめたよ。"}); } catch (e) {}
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("smm-manual-done:")) {
+        try { await withVendingLock(()=>handleSmmManualDone(d)); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("smm-redispatch:")) {
+        try { await withVendingLock(()=>handleSmmRedispatch(d)); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-status-open") {
+        try { await handleSmmStatusOpen(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "smm-status-modal") {
+        try { await handleSmmStatusModal(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "smm-refill-open") {
+        try { await handleSmmRefillOpen(d); } catch (e) { console.error(e.message); }
+      } else if (d.type === 5 && d.data && d.data.custom_id === "smm-refill-modal") {
+        try { await handleSmmRefillModal(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 2 && d.data && String(d.data.name || "").startsWith("vending-")) {
         const handlers = {
           "vending-setup": handleVendingSetup,
@@ -5444,13 +5905,14 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     try{ await vendingRefreshPanel(); }catch(e){}
   }).catch(()=>{}),15000);
   setTimeout(()=>ensureCouponPanels().catch(()=>{}),20000);
+  setTimeout(()=>withVendingLock(()=>refreshSmmPanels()).catch(()=>{}),25000);
   withVendingLock(()=>expireWaitingOrders()).catch(()=>{});
   setInterval(()=>withVendingLock(()=>expireWaitingOrders()).catch(()=>{}),10*60*1000);
   setInterval(()=>{
     const now=Date.now();
     for(const m of [pendingDeletes,pendingNukes,pendingReplace,pendingRestores,pendingEmojiDeletes,pendingBuyerSetups,pendingStaffSetups,pendingCloneCategories,pendingPurges,pendingImports,stockReservations])
       for(const [k,v] of m) if(v&&v.expires&&v.expires<now) m.delete(k);
-    for(const m of [vendingDeleteSelections,vendingPriceSelections,vendingSelections,vendingPermexCat,rankingAvatarCache])
+    for(const m of [vendingDeleteSelections,vendingPriceSelections,vendingSelections,vendingPermexCat,rankingAvatarCache,smmSelections])
       for(const [k,v] of m) if(v&&v.expires&&v.expires<now) m.delete(k);
     for(const [k,t] of boardCooldown) if(now-t>60*60*1000) boardCooldown.delete(k);
     for(const [k,t] of rankingUpdateCooldown) if(now-t>60*60*1000) rankingUpdateCooldown.delete(k);
