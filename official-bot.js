@@ -3242,9 +3242,11 @@ async function smmControlStatus(){
   const list=await smmApi({action:"services"});
   const rates=(Array.isArray(list)?list:[]).map(s=>Number(s.rate)).filter(n=>Number.isFinite(n)&&n>0).sort((a,b)=>a-b);
   const med=rates.length?rates[Math.floor(rates.length/2)]:0;
+  const sample=(Array.isArray(list)?list:[]).filter(x=>/instagram|tiktok|youtube|twitter/i.test(String(x.category||"")+" "+String(x.name||""))).slice(0,12)
+    .map(x=>String(x.category||"").slice(0,30)+" :: "+String(x.name||"").slice(0,60)+" :: rate="+x.rate+" min="+x.min+" refill="+!!x.refill).join("\n");
   return "smm key=set balance="+String(bal&&bal.balance)+" currency="+String(bal&&bal.currency)
     +" vendorServices="+(Array.isArray(list)?list.length:0)+" rateMin="+(rates[0]||0)+" rateMedian="+med
-    +" registered="+Object.keys(smmStore().services).length;
+    +" registered="+Object.keys(smmStore().services).length+"\n"+sample;
 }
 async function smmControlImport(){
   if(!smmApiKey()) throw new Error("APIキー未設定");
