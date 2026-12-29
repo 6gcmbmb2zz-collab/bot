@@ -361,6 +361,12 @@ function validateAnnouncementText(raw){
 // ---- 公開読み取り専用API（ショップサイトの商品・価格同期用）----
 // 公開するのは商品名・カテゴリ・価格・在庫・永久更新対象外フラグだけ。
 // deliveryText / roleId / paymentText / 注文 / ランキング / guild設定は絶対に含めない。
+// 実績数（公式サイトの「取引実績 ○件+」表示用）。数えた時点の件数だけを公開する。
+function publicJissekiCount(data) {
+  const j = data && data.config && data.config.jissekiCount;
+  if (!j || !Number.isFinite(Number(j.count)) || Number(j.count) < 0) return null;
+  return { count: Math.floor(Number(j.count)), updatedAt: j.updatedAt || null };
+}
 function publicProductsPayload(data, categories) {
   const cats = Array.isArray(categories) && categories.length ? [...categories] : ["サービス", "ゲーム", "アプリ", "SNS", "その他"];
   const excluded = new Set((data && data.config && Array.isArray(data.config.permanentExcludedIds)) ? data.config.permanentExcludedIds : []);
@@ -378,7 +384,7 @@ function publicProductsPayload(data, categories) {
       permanentExcluded: excluded.has(x.id),
     }));
   const st = data && data.config && data.config.supportStatus; const skey = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
-  return { updatedAt: new Date().toISOString(), categories: cats, products, supportStatus: { key: skey, label: SUPPORT_STATUS_LABELS[skey], message: SUPPORT_STATUS_MESSAGES[skey], updatedAt: (st && st.updatedAt) || null } };
+  return { updatedAt: new Date().toISOString(), categories: cats, products, jisseki: publicJissekiCount(data), supportStatus: { key: skey, label: SUPPORT_STATUS_LABELS[skey], message: SUPPORT_STATUS_MESSAGES[skey], updatedAt: (st && st.updatedAt) || null } };
 }
 function startPublicProductsServer() {
   if (process.argv.includes("--self-test")) return null;
@@ -409,7 +415,7 @@ function startPublicProductsServer() {
       if (hits.size > 10000) { for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k); }
       let pathname = "/";
       try { pathname = new URL(req.url || "/", "http://localhost").pathname; } catch (e) {}
-      if (pathname === "/status.json" || pathname === "/api/status") { send(200, { supportStatus: currentSupportStatus() }); return; }
+      if (pathname === "/status.json" || pathname === "/api/status") { send(200, { supportStatus: currentSupportStatus(), jisseki: publicJissekiCount(vending) }); return; }
       if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, healthLog.payload()); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
@@ -494,6 +500,9 @@ if (process.argv.includes("--self-test")) {
   const pubPayload=publicProductsPayload({config:{permanentExcludedIds:["b"],paymentText:"SECRET-PAY"},products:{a:{id:"a",name:"あ商品",category:"ゲーム",price:100,stock:-1,deliveryText:"SECRET-DELIVERY",roleId:"SECRET-ROLE"},b:{id:"b",name:"い商品",category:"サービス",price:3500,stock:3,deliveryText:"SECRET-DELIVERY2"}},orders:{o1:{paypayId:"SECRET-ORDER"}}},["サービス","ゲーム","アプリ","SNS","その他"]);
   const pubJson=JSON.stringify(pubPayload);
   if(pubJson.includes("SECRET")||pubJson.includes("deliveryText")||pubJson.includes("roleId")||pubJson.includes("paymentText")) throw new Error("公開APIに非公開情報が含まれている");
+  if(pubPayload.jisseki!==null) throw new Error("公開APIの実績数が不正（未記録時はnull）");
+  const pubJisseki=publicProductsPayload({config:{jissekiCount:{count:115,updatedAt:"2026-12-30T00:00:00.000Z"}},products:{}},["サービス"]);
+  if(!pubJisseki.jisseki||pubJisseki.jisseki.count!==115||publicJissekiCount({config:{jissekiCount:{count:-1}}})!==null) throw new Error("公開APIの実績数が不正");
   if(pubPayload.products.map(x=>x.id).join(",")!=="b,a"||pubPayload.products[0].permanentExcluded!==true||pubPayload.products[1].stock!==-1||pubPayload.products[1].permanentExcluded!==false) throw new Error("公開APIの並び・対象外・在庫が不正");
   const backupTestKey=parseEncryptionKey(Buffer.alloc(32,7).toString("base64"));
   if(!backupTestKey||backupTestKey.length!==32||!parseEncryptionKey(Buffer.alloc(32,7).toString("hex")).equals(backupTestKey)||parseEncryptionKey("invalid")!==null) throw new Error("バックアップ鍵の解析が不正");
@@ -4072,6 +4081,7 @@ function validateVendingData(v){
   if(v.config){
     for(const k of ["syncGuildIds","permanentExcludedIds","rankingExcludedUsers","rankingEvents"]) if(v.config[k]!=null&&!Array.isArray(v.config[k])) return "config."+k+" が不正";
     if(v.config.jissekiLast!=null&&!isPlainObject(v.config.jissekiLast)) return "config.jissekiLast が不正";
+    if(v.config.jissekiCount!=null&&(!isPlainObject(v.config.jissekiCount)||!Number.isFinite(Number(v.config.jissekiCount.count))||Number(v.config.jissekiCount.count)<0)) return "config.jissekiCount が不正";
     if(v.config.guideProgress!=null&&!isPlainObject(v.config.guideProgress)) return "config.guideProgress が不正";
   }
   return null;
@@ -4133,7 +4143,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","inviteTracker","modLogChannels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","jissekiCount","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","inviteTracker","modLogChannels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -4144,11 +4154,23 @@ function guildVendingConfig(guildId) {
 function syncGuildIds(){ normalizeVending(); return vending.config.syncGuildIds.filter(id=>vending.guilds[id]); }
 // 実績数チャンネル（各店のlogChannelId）の名前を両店で同期する。
 // どちらかで「実績数-数字」に変えたら、もう片方も同じ名前にする。
+// 数えた実績数を保存する（公式サイト表示用）。変わった時だけ保存する。
+function recordJissekiCount(count){
+  const n=Math.floor(Number(count));
+  if(!Number.isFinite(n)||n<0) return;
+  normalizeVending();
+  const cur=vending.config.jissekiCount;
+  if(cur&&Number(cur.count)===n) return;
+  vending.config.jissekiCount={count:n,updatedAt:new Date().toISOString()};
+  mirrorMainGuildConfig();
+  saveVending();
+}
 async function syncJissekiChannelName(d){
   try{
     if(!d||!d.guild_id||!/^実績数-\d+$/.test(bareChannelName(d.name))) return;
     const src=guildVendingConfig(d.guild_id);
     if(!src||String(src.logChannelId||"")!==String(d.id)) return;
+    recordJissekiCount(Number(bareChannelName(d.name).replace("実績数-","")));
     for(const gid of syncGuildIds()){
       if(String(gid)===String(d.guild_id)) continue;
       const cfg=vending.guilds[gid]; const cid=cfg&&cfg.logChannelId;
@@ -4174,6 +4196,7 @@ function scheduleJissekiCount(){
         count+=msgs.length; before=msgs[msgs.length-1].id;
         if(msgs.length<100) break;
       }
+      recordJissekiCount(count);
       const name="〔🏆〕┊実績数-"+count;
       for(const gid of syncGuildIds()){
         const c=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
@@ -6247,6 +6270,7 @@ function connect() {
                   if (msgs.length < 100) break;
                 }
                 jisseki = count;
+                recordJissekiCount(count);
                 const name = "〔🏆〕┊実績数-" + count;
                 for (const gid of syncGuildIds()) {
                   const c = vending.guilds[gid] && vending.guilds[gid].logChannelId;
@@ -6864,6 +6888,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setInterval(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),60*60*1000);
   setTimeout(()=>withVendingLock(()=>refreshSmmPanels()).catch(()=>{}),25000);
   setTimeout(()=>withVendingLock(()=>ensureModerationSetup()).catch(()=>{}),27000);
+  // 公式サイト表示用の実績数を起動直後に数え直す（以降は実績投稿のたびに更新）
+  setTimeout(()=>scheduleJissekiCount(),35000);
   setInterval(()=>{ for(const gid of SHOP_GUILD_IDS) withVendingLock(()=>refreshInviteCache(gid)).catch(()=>{}); },10*60*1000);
   withVendingLock(()=>expireWaitingOrders()).catch(()=>{});
   setInterval(()=>withVendingLock(()=>expireWaitingOrders()).catch(()=>{}),10*60*1000);
