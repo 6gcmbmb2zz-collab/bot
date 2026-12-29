@@ -1353,7 +1353,7 @@ async function handleSetupTalk(d) {
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
 const BUYER_APPS = [
-  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "netflix改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "ブロスタ改造版", "androidエミュレータ", "pspエミュレータ", "psvita・3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）", "3アプリ制限突破",
+  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "netflix改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "ブロスタ改造版", "androidエミュレータ", "pspエミュレータ", "psvita・3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）",
 ];
 const BUYER_CATEGORY_NAME = "購入者専用";
 const PERM_READ_HISTORY = 65536n; // 1<<16
@@ -3358,13 +3358,13 @@ async function handleVendingSeedRenewal(d) {
     ["sns・サブスク","TikTok改造版",300],["sns・サブスク","Twitch改造版",300],["sns・サブスク","Twitter（X）改造版",300],
     ["sns・サブスク","YouTube改造版",300],["sns・サブスク","YouTube Music改造版",300],["sns・サブスク","Instagram改造版",300],["sns・サブスク","Netflix改造版",300],
     ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
-    ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],["アプリ","3アプリ制限突破",300],
+    ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],["ゲーム","ブロスタ改造版",500],
     ["エミュレータ","Androidエミュレータ",300],["エミュレータ","APK（アプリ）",100,1],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
     ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],["エミュレータ","Switch prod＆titleキー",200,1],
-    ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
+    ["サービス","アプリ複製（1種類）",100],["サービス","3アプリ制限突破",200],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
     ["Discord系","ツムツム貸出",500,1],["Discord系","ツムツムソスコ",500,1],
     ["Discord系","ぷにぷに貸出",500,1],["Discord系","ぷにぷにソスコ",500,1],
@@ -5120,10 +5120,10 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     if(rentalChanged){ saveVending(); console.log("貸出・ソスコ商品を同期したよ"); }
     // 追加商品を起動時に自動登録（既存は価格・カテゴリだけ同期）
     // Switch prod＆titleキーはROM/firmwareと同じく永久更新対象外・オプション専用。
-    // 3アプリ制限突破は通常のアプリ商品（永久更新対象）。
+    // 3アプリ制限突破はサービスカテゴリの商品（永久更新対象）。
     const EXTRA_PRODUCTS=[
       ["エミュレータ","Switch prod＆titleキー",200,1],
-      ["アプリ","3アプリ制限突破",300,0],
+      ["サービス","3アプリ制限突破",200,0],
     ];
     let extraChanged=false;
     for(const [cat,nm,pr,ex] of EXTRA_PRODUCTS){
