@@ -333,6 +333,7 @@ if (process.argv.includes("--self-test")) {
   if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("Messenger Plus").includes("messenger-plus-購入者専用購入者")||!buyerRoleNameCandidates("ReGram").includes("regram-購入者専用購入者")||!buyerRoleNameCandidates("Spotify").includes("spotify-購入者専用購入者")||!buyerRoleNameCandidates("Discord Phoenix").includes("discordphoenix-購入者専用購入者")) throw new Error("購入者ロール名の候補が不正");
+  if(!buyerRoleNameCandidates("PSVitaエミュレータ").includes("psvitaエミュレータ購入者")||!buyerRoleNameCandidates("3DSエミュレータ").includes("3dsエミュレータ購入者")) throw new Error("PSVita/3DS購入者ロール名の候補が不正");
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
@@ -1353,7 +1354,7 @@ async function handleSetupTalk(d) {
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
 const BUYER_APPS = [
-  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "netflix改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "ブロスタ改造版", "androidエミュレータ", "pspエミュレータ", "psvita・3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）",
+  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "netflix改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "ブロスタ改造版", "androidエミュレータ", "pspエミュレータ", "psvitaエミュレータ", "3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）",
 ];
 const BUYER_CATEGORY_NAME = "購入者専用";
 const PERM_READ_HISTORY = 65536n; // 1<<16
@@ -3018,7 +3019,8 @@ const VENDING_OPTION_NAMES = {
   "Androidエミュレータ": ["APK（アプリ）"],
   "有料証明書": ["1年保証"],
   "PSPエミュレータ": ["PSP ROM（ソフト）"],
-  "PSVita・3DSエミュレータ": ["PSVita・3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
+  "PSVitaエミュレータ": ["PSVita ROM（ソフト）"],
+  "3DSエミュレータ": ["3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
   "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware", "Switch prod＆titleキー"],
   "サブスク見放題・画面共有可": ["サブスク見放題アドオン"],
   "Spotify Premium 3ヶ月": ["Spotify Premium 6ヶ月", "Spotify Premium 12ヶ月"],
@@ -3061,7 +3063,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita ROM（ソフト）","3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
 function vendingOptionShortLabel(baseName, optionName) {
   let s = optionName.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題","");
   if (s.includes("＋追加パック")) return "追加パック";
@@ -3107,8 +3109,10 @@ const VENDING_DESCRIPTIONS = {
   "APK（アプリ）": "AndroidアプリのAPK1つ分です。",
   "PSPエミュレータ": "セーブ・早送り・チートができるPSPエミュレータです。",
   "PSP ROM（ソフト）": "PSPのROM（ソフト）1つ分です。",
-  "PSVita・3DSエミュレータ": "PSVitaと3DSどちらも遊べるエミュレータです。",
-  "PSVita・3DS ROM（ソフト）": "PSVita・3DSのROM（ソフト）1つ分です。",
+  "PSVitaエミュレータ": "セーブ・早送り・チートができるPSVitaエミュレータです。",
+  "PSVita ROM（ソフト）": "PSVitaのROM（ソフト）1つ分です。",
+  "3DSエミュレータ": "セーブ・早送り・チートができる3DSエミュレータです。",
+  "3DS ROM（ソフト）": "3DSのROM（ソフト）1つ分です。",
   "3DS seed＆key": "3DSで必須のseed＆keyです。",
   "3DS firmware": "3DSで必須のfirmwareです。",
   "Switchエミュレータ": "セーブ・画面やボタンの並び替えができるSwitchエミュレータです。",
@@ -3361,7 +3365,8 @@ async function handleVendingSeedRenewal(d) {
     ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],["ゲーム","ブロスタ改造版",500],
     ["エミュレータ","Androidエミュレータ",300],["エミュレータ","APK（アプリ）",100,1],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
-    ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
+    ["エミュレータ","PSVitaエミュレータ",300],["エミュレータ","PSVita ROM（ソフト）",100,1],
+    ["エミュレータ","3DSエミュレータ",300],["エミュレータ","3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],["エミュレータ","Switch prod＆titleキー",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","3アプリ制限突破",200,1],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
@@ -3393,7 +3398,7 @@ async function handleVendingSeedRenewal(d) {
       ["課金・サブスク代行-ゲーム","ポケモンGO ポケコイン 62,000個",18100,1],
   ];
   const excluded=new Set();
-  for(const old of Object.values(vending.products)) if(["Andarium（Androidエミュレータ）","有料証明書（1年保証）","有料証明書（補償なし）"].includes(old.name)) delete vending.products[old.id];
+  for(const old of Object.values(vending.products)) if(["Andarium（Androidエミュレータ）","有料証明書（1年保証）","有料証明書（補償なし）","PSVita・3DSエミュレータ","PSVita・3DS ROM（ソフト）"].includes(old.name)) delete vending.products[old.id];
   for(const [category,name,price,ex] of P){
     const id=name.toLowerCase().replace(/\s+/g,"-").slice(0,60);
     vending.products[id]={id,name,category,price,stock:-1,deliveryText:(vending.products[id]&&vending.products[id].deliveryText)||VENDING_DEFAULT_DELIVERY,roleId:(vending.products[id]&&vending.products[id].roleId)||null};
@@ -5124,6 +5129,13 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     const EXTRA_PRODUCTS=[
       ["エミュレータ","Switch prod＆titleキー",200,1],
       ["サービス","3アプリ制限突破",200,1],
+      // PSVitaと3DSは別商品。ROMはどちらにも、firmwareとseed＆keyは3DSのみのオプション。
+      ["エミュレータ","PSVitaエミュレータ",300,0],
+      ["エミュレータ","PSVita ROM（ソフト）",100,1],
+      ["エミュレータ","3DSエミュレータ",300,0],
+      ["エミュレータ","3DS ROM（ソフト）",100,1],
+      ["エミュレータ","3DS seed＆key",100,1],
+      ["エミュレータ","3DS firmware",100,1],
     ];
     let extraChanged=false;
     for(const [cat,nm,pr,ex] of EXTRA_PRODUCTS){
@@ -5135,7 +5147,19 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
       if(ex && !vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds.push(pid); extraChanged=true; }
       if(!ex && vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds=vending.config.permanentExcludedIds.filter(x=>x!==pid); extraChanged=true; }
     }
-    if(extraChanged){ saveVending(); console.log("追加商品を同期したよ"); }
+    // 合体商品は自販機・公開APIから消す。過去注文はitemSnapshots、ランキングはrankingEventsに
+    // 残るので壊れない。合体の購入者ロール・チャンネルはDiscord側に残し、保持者には
+    // PSVita／3DS両方の購入者ロールを付け直してある。
+    let combinedRemoved=false;
+    for(const old of Object.values(vending.products)){
+      if(["PSVita・3DSエミュレータ","PSVita・3DS ROM（ソフト）"].includes(old.name)){
+        delete vending.products[old.id];
+        if(Array.isArray(vending.config.permanentExcludedIds))
+          vending.config.permanentExcludedIds=vending.config.permanentExcludedIds.filter(x=>x!==old.id);
+        combinedRemoved=true;
+      }
+    }
+    if(extraChanged||combinedRemoved){ saveVending(); console.log("追加商品を同期したよ"); }
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
