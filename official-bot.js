@@ -3213,23 +3213,23 @@ async function handleSmmImport(d){
 
 function smmCuratedPick(list){
   const buckets=[
-    ["Instagram","followers",2],["Instagram","likes",2],
-    ["TikTok","followers",2],["TikTok","likes",2],["TikTok","views",1],
-    ["YouTube","subscribers",2],["YouTube","views",2],["YouTube","likes",1],
-    ["X","followers",2],["X","likes",1],["X","views",1],
+    ["Instagram",["フォロワー"],2],["Instagram",["いいね"],2],
+    ["TikTok",["フォロワー"],2],["TikTok",["いいね"],2],["TikTok",["再生"],1],
+    ["YouTube",["登録者","チャンネル登録"],2],["YouTube",["再生"],2],["YouTube",["いいね","高評価"],1],
+    ["X",["フォロワー"],2],["X",["いいね"],1],["X",["インプレッション"],1],
   ];
   const picked=new Map();
-  for(const [cat,kw,limit] of buckets){
+  for(const [cat,keywords,limit] of buckets){
     const matched=list.filter(s=>{
-      const name=String(s.name||"").toLowerCase(), category=String(s.category||"");
+      const name=String(s.name||""), category=String(s.category||"");
       if(smmCategoryOf(category+" "+name)!==cat) return false;
-      if(!name.includes(kw)) return false;
-      if(/comment|live|story|stories|drip|custom|japan|日本|premium|real active|non drop|nondrop/.test(name)) return false;
+      if(!keywords.some(k=>name.includes(k))) return false;
+      if(/コメント|ライブ|ストーリー|無料|お試し|限定|保存|シェア|リーチ|ランキング/.test(name)) return false;
       const rate=Number(s.rate)*smmRateToYen();
       return rate>0&&rate<=2000&&Number(s.min)>=10&&Number(s.min)<=1000&&Number(s.max)>=1000;
     }).sort((a,b)=>{
-      const ga=(a.refill?0:1),gb=(b.refill?0:1);
-      if(cat==="Instagram"&&kw==="followers"&&ga!==gb) return ga-gb;
+      const ga=((a.refill||/保証/.test(String(a.name||"")))?0:1),gb=((b.refill||/保証/.test(String(b.name||"")))?0:1);
+      if(keywords.includes("フォロワー")&&ga!==gb) return ga-gb;
       return Number(a.rate)-Number(b.rate);
     }).slice(0,limit);
     for(const s of matched) picked.set(String(s.service),s);
