@@ -454,6 +454,10 @@ if (process.argv.includes("--self-test")) {
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(smmPriceFor(100,1000)!==400||smmPriceFor(0,100)!==300||smmPriceFor(250,2000)!==800||smmCategoryOf("Instagram Followers")!=="Instagram") throw new Error("SNS拡散の価格計算が不正");
+  const smmCouponTest=smmTotal({payType:"money",qty:1000,couponCode:"DEV-TEST"},{costRate:100});
+  const smmCouponLiteTest=smmTotal({payType:"lite",qty:1000,couponCode:"DEV-TEST"},{costRate:100});
+  if(smmCouponTest.coupon!==null||smmCouponTest.discount!==0||smmCouponTest.total!==400||smmCouponLiteTest.total!==480) throw new Error("SNS拡散でクーポンが使えてしまう");
+  if(JSON.stringify(smmOrderModalComponents({min:100,max:100000})).includes("coupon")) throw new Error("SNS拡散モーダルにクーポン欄が残っている");
   if(!COMMANDS.some(c=>c.name==="verify-panel"&&c.default_member_permissions==="8")||!COMMANDS.some(c=>c.name==="ticket-panel"&&c.default_member_permissions==="8")) throw new Error("認証・チケットパネルコマンドがない");
   if(Object.keys(VERIFY_TICKET_TARGETS).length!==2||Object.values(VERIFY_TICKET_TARGETS).some(t=>!t.verifyChannelId||!t.inquiryChannelId||!t.aiChannelId)) throw new Error("認証・チケット設置先が不正");
   if(verifyPanelBody().components[0].components[0].custom_id!=="verify") throw new Error("認証パネルのボタンが不正");
@@ -3778,7 +3782,7 @@ async function smmControlImport(){
   return "smm imported="+matched.length+" registered="+Object.keys(store.services).length
     +" balance="+String(bal.balance)+" currency="+currency+"\n"+lines.join("\n");
 }
-const smmSelections=new Map(); // userId -> {payType,guaranteed,category,serviceId,qty,link,couponCode,total,guildId,checkoutId,expires}
+const smmSelections=new Map(); // userId -> {payType,guaranteed,category,serviceId,qty,link,total,guildId,checkoutId,expires}
 function smmSel(d){ const uid=d.member&&d.member.user?d.member.user.id:null; const sel=uid?smmSelections.get(uid):null; return sel&&sel.expires>Date.now()&&sel.guildId===d.guild_id?{uid,sel}:{uid,sel:null}; }
 async function handleSmmOpen(d){
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えません。"}); return; }
@@ -3830,17 +3834,19 @@ async function handleSmmService(d){
   const s=smmStore().services[(d.data.values||[])[0]];
   if(!s){ await replyInteraction(d,{content:"その商品はもう登録されていません。"}); return; }
   sel.serviceId=s.serviceId; sel.expires=Date.now()+10*60*1000;
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-order-modal",title:"数量と対象URLの入力",components:[
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:9,data:{custom_id:"smm-order-modal",title:"数量と対象URLの入力",components:smmOrderModalComponents(s)}});
+}
+// SNS拡散ではクーポン不可（利益300円を守るため）。通常自販機のクーポンはそのまま。
+function smmOrderModalComponents(s){
+  return [
     modalField("qty","数量（"+s.min+"〜"+s.max+"）","例: 1000",10),
     modalField("link","対象URL（アカウント／投稿のURL）","https://...",500),
-    modalField("coupon","クーポンコード（省略可）","DEV-...",30,true),
-  ]}});
+  ];
 }
 function smmTotal(sel,s){
   const base=smmPriceFor(s.costRate,sel.qty);
   const gross=sel.payType==="lite"?Math.ceil(base*1.2):base;
-  const coupon=sel.couponCode?usableCoupon(sel.couponCode):null;
-  return {base,gross,coupon,discount:couponDiscountAmount(gross,coupon),total:gross-couponDiscountAmount(gross,coupon)};
+  return {base,gross,coupon:null,discount:0,total:gross};
 }
 async function handleSmmOrderModal(d){
   const {sel}=smmSel(d); if(!sel||!sel.serviceId){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
@@ -3852,22 +3858,19 @@ async function handleSmmOrderModal(d){
   let link=f.link;
   try{ const u=new URL(link); if(!["http:","https:"].includes(u.protocol)) throw new Error("bad"); link=u.toString(); }
   catch(e){ await replyInteraction(d,{content:"対象URLは https:// から始まるURLで入力してください。"}); return; }
-  sel.qty=qty; sel.link=link; sel.couponCode=f.coupon?normalizeCouponCode(f.coupon):null;
-  if(sel.couponCode&&!usableCoupon(sel.couponCode)){ await replyInteraction(d,{content:"そのクーポンは使えません（無効・使用済み・予約中）。"}); return; }
+  if(f.coupon){ await replyInteraction(d,{content:"SNS拡散・フォロ爆ではクーポンは使えません。クーポン欄を空にして、もう一度お試しください。"}); return; }
+  sel.qty=qty; sel.link=link; sel.couponCode=null;
   sel.expires=Date.now()+30*60*1000;
   const t=smmTotal(sel,s);
   const cfg=guildVendingConfig(d.guild_id)||{};
   const paymentText=cfg.paymentText&&/https?:\/\//.test(cfg.paymentText)?cfg.paymentText:"";
   if(t.total>0&&!paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定のため、入金する前に止めました。運営にご連絡ください。"}); return; }
-  const tail=t.total===0
-    ?"\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計：0円\n\nクーポンで全額割引のため、お支払いはありません。下の「支払い完了」ボタンを押してください。"
-    :"\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
+  const tail="\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
       +"\n\n**1. 下のリンクをタップしてください**\n"+paymentText
       +"\n\n**2. 金額に「"+t.total+"」と入力して送金してください**\n※金額を間違えると確認に時間がかかります。"
       +"\n\n**3. 送金できたら、下の「支払い完了」ボタンを押してください**"
       +"\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
   await replyInteraction(d,{embeds:[{description:("注文内容を確認してください。\n\n- **"+s.name+"**\n- 数量："+qty.toLocaleString()+"件\n- 対象URL："+link+"\n- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")
-    +(t.coupon?"\n- クーポン（"+couponLabel(t.coupon)+"）：-"+t.discount+"円":"")
     +"\n\n⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
     +tail).slice(0,4096),color:0x8F8CC3}],
     components:[{type:1,components:[
@@ -3899,7 +3902,6 @@ async function handleSmmPayModal(d){
   const waitingMine=Object.values(vending.orders).filter(o=>o.userId===uid&&!o.isTest&&(o.status==="waiting"||o.status==="confirming")).length;
   if(waitingMine>=5){ await replyInteraction(d,{content:"入金待ちの注文が5件あります。先にそちらを完了かキャンセルしてください。"}); return; }
   const t=smmTotal(sel,s);
-  if(sel.couponCode&&!t.coupon){ await replyInteraction(d,{content:"クーポンが使えなくなりました。金額が変わるので、もう一度「購入する」からやり直してください。"}); return; }
   vending.seq+=1; const orderId=String(vending.seq);
   let ch;
   try{
@@ -3914,14 +3916,12 @@ async function handleSmmPayModal(d){
     productIds:[],productName,permanentIds:[],permanentFee:0,quantities:[1],isTest:false,
     price:t.total,pendingAmount:t.total,pendingSince:Date.now(),paidAmount:0,everPaid:false,
     paymentType:sel.payType||"money",paypayLink,status:"waiting",createdAt:Date.now(),
-    processedCheckoutIds:[sel.checkoutId],couponCode:t.coupon?sel.couponCode:null,couponDiscount:t.discount,
+    processedCheckoutIds:[sel.checkoutId],couponCode:null,couponDiscount:0,
     itemSnapshots:[{id:"smm-"+s.serviceId,name:productName,price:t.total,qty:1,deliveryText:"入金確認後に発注いたします。完了までしばらくお待ちください。状況はSNS拡散パネルの「状況確認」から注文番号"+orderId+"で確認できます。",roleId:null,roleIdsByGuild:{}}],
     smm:{serviceId:s.serviceId,name:s.name,category:s.category,guaranteed:s.guaranteed,qty:sel.qty,link:sel.link,costRate:s.costRate,dispatchedAt:null,smmOrderId:null,manual:false,dispatchError:null}};
-  if(t.coupon){ t.coupon.reservedOrderId=orderId; t.coupon.reservedBy=uid; }
-  if(!saveVending()){ delete vending.orders[orderId]; if(t.coupon){t.coupon.reservedOrderId=null;t.coupon.reservedBy=null;} await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
+  if(!saveVending()){ delete vending.orders[orderId]; await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
   smmSelections.delete(uid);
   const lines=["- **"+productName+"**："+t.total+"円","- 対象URL："+sel.link,"- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")];
-  if(t.coupon) lines.push("- **クーポン（"+couponLabel(t.coupon)+"）**：-"+t.discount+"円");
   const content="<@"+uid+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" ご注文ありがとうございます。\n\n"+lines.join("\n")
     +"\n\n⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
     +"\n\n**合計**："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
