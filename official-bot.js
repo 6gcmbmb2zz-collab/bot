@@ -159,6 +159,11 @@ const MAIN_GUILD_ID = "1543966492549320707";
 const SECOND_GUILD_ID_EARLY = "1582929983246967015";
 const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
+// 入室したら即永久BANするユーザーID。環境変数 BANNED_USER_IDS（カンマ区切り）で上書き可。
+const BANNED_USER_IDS = new Set(
+  String(process.env.BANNED_USER_IDS || "1290960165016961057")
+    .split(",").map(s => s.trim()).filter(s => /^\d{15,20}$/.test(s))
+);
 // 管理者権限なしで公式botが各チャンネルで作業するための上書き許可。
 // チャンネル側で@everyoneが閲覧・発言拒否になっているため、bot本人への
 // 上書きが無いと自販機パネル・お知らせ・ランキング・注文チケット等が壊れる。
@@ -4631,6 +4636,25 @@ async function refreshTicketChannelParents(guildId) {
   try { const chs = await api("GET", "/guilds/" + guildId + "/channels"); for (const c of chs) ticketChannelParents.set(c.id, c.parent_id || null); } catch (e) {}
 }
 
+// 入室禁止対象を永久BANする。入室イベントと定期確認の両方から呼ぶ。
+async function banBannedUser(guildId, userId) {
+  if (!isShopGuild(guildId) || !BANNED_USER_IDS.has(String(userId))) return false;
+  await api("PUT", "/guilds/" + guildId + "/bans/" + userId, { reason: "入室禁止" });
+  console.log("入室禁止対象をBAN: guild=" + guildId + " user=" + userId);
+  return true;
+}
+async function checkBannedUsersPresent() {
+  for (const guildId of SHOP_GUILD_IDS) {
+    for (const userId of BANNED_USER_IDS) {
+      try {
+        await api("GET", "/guilds/" + guildId + "/members/" + userId);
+      } catch (e) { continue; } // 入っていない（404）場合は何もしない
+      try { await banBannedUser(guildId, userId); }
+      catch (e) { console.error("入室禁止対象のBANに失敗 guild=" + guildId + ": " + e.message); }
+    }
+  }
+}
+
 function connect() {
   const ws = new WebSocket("wss://gateway.discord.gg/?v=10&encoding=json");
 
@@ -4655,7 +4679,7 @@ function connect() {
         op: 2, // Identify
         d: {
           token,
-          intents: 1 | 512 | 32768, // Guilds + GuildMessages + MessageContent（purge-word用）
+          intents: 1 | 2 | 512 | 32768, // Guilds + GuildMembers（入室禁止対象の即BAN用） + GuildMessages + MessageContent（purge-word用）
           properties: { os: "linux", browser: "official-bot-starter", device: "official-bot-starter" },
         },
       }));
@@ -4690,6 +4714,11 @@ function connect() {
       await syncJissekiChannelName(d);
     } else if (op === 0 && t === "CHANNEL_DELETE") {
       ticketChannelParents.delete(d.id);
+    } else if (op === 0 && t === "GUILD_MEMBER_ADD") {
+      if (d.user && BANNED_USER_IDS.has(String(d.user.id))) {
+        try { await banBannedUser(d.guild_id, d.user.id); }
+        catch (e) { console.error("入室禁止対象の即BANに失敗 guild=" + d.guild_id + ": " + e.message); }
+      }
     } else if (op === 0 && t === "MESSAGE_CREATE") {
       // 自分自身が制御チャンネルへ投稿した命令だけ受け付ける（PayPayリンク差し替え用）
       if (d.author && String(d.author.id) === String(botUserId) && String(d.channel_id) === "1586354538422603818"
@@ -5232,5 +5261,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     for(const [k,t] of boardCooldown) if(now-t>60*60*1000) boardCooldown.delete(k);
     for(const [k,t] of rankingUpdateCooldown) if(now-t>60*60*1000) rankingUpdateCooldown.delete(k);
   },10*60*1000);
+  // 入室禁止対象が既に入っていた場合の保険（入室イベントの取りこぼし対策）
+  setTimeout(() => checkBannedUsersPresent().catch(() => {}), 30000);
+  setInterval(() => checkBannedUsersPresent().catch(() => {}), 60 * 1000);
   connect();
 })();
