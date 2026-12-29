@@ -388,7 +388,7 @@ if (process.argv.includes("--self-test")) {
   if(!buyerRoleNameCandidates("PSVitaエミュレータ").includes("psvitaエミュレータ購入者")||!buyerRoleNameCandidates("3DSエミュレータ").includes("3dsエミュレータ購入者")) throw new Error("PSVita/3DS購入者ロール名の候補が不正");
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
-  if(smmPriceFor(100,1000)!==800||smmPriceFor(0,100)!==700||smmPriceFor(250,2000)!==1200||smmCategoryOf("Instagram Followers")!=="Instagram") throw new Error("SNS拡散の価格計算が不正");
+  if(smmPriceFor(100,1000)!==400||smmPriceFor(0,100)!==300||smmPriceFor(250,2000)!==800||smmCategoryOf("Instagram Followers")!=="Instagram") throw new Error("SNS拡散の価格計算が不正");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
@@ -2843,12 +2843,12 @@ async function deliverLotteryCoupons(g){
 // ---- フォロ爆（SNS拡散）販売（両店共通・vending.json config.smm）----
 // 仕入れ先APIキーは環境変数 SMMJP_API_KEY のみ。値はコード・ログ・客向け表示に出さない。
 // キーが無い間は手動登録＋注文チケットへの発注内容表示で回る。
-// 価格: 仕入れ値（数量分）＋利益700円以上を100円単位に切り上げ。
+// 価格: 仕入れ値（数量分）＋利益300円以上を100円単位に切り上げ。
 function smmStore(){ if(!vending.config) vending.config={}; if(!isPlainObject(vending.config.smm)) vending.config.smm={services:{},panels:{}}; if(!isPlainObject(vending.config.smm.services)) vending.config.smm.services={}; if(!isPlainObject(vending.config.smm.panels)) vending.config.smm.panels={}; return vending.config.smm; }
 function smmApiKey(){ return String(process.env.SMMJP_API_KEY||"").trim(); }
 function smmRateToYen(){ const n=Number(process.env.SMMJP_RATE_TO_YEN); return Number.isFinite(n)&&n>0?n:1; }
 function smmCeil100(n){ return Math.ceil(n/100)*100; }
-function smmPriceFor(costRatePer1000, qty){ return smmCeil100((Number(costRatePer1000)||0)*(Number(qty)||0)/1000+700); }
+function smmPriceFor(costRatePer1000, qty){ return smmCeil100((Number(costRatePer1000)||0)*(Number(qty)||0)/1000+300); }
 function smmUnitPrice1000(s){ return smmPriceFor(s.costRate,1000); }
 function smmCategoryOf(text){
   const t=String(text||"").toLowerCase();
@@ -2909,7 +2909,7 @@ async function handleSmmAdd(d){
   const category=o.category?String(o.category):smmCategoryOf(name);
   smmStore().services[serviceId]={serviceId,name,category,costRate,min,max,guaranteed:!!o.guaranteed,updatedAt:Date.now()};
   saveVending(); await refreshSmmPanels();
-  await replyInteraction(d,{content:"登録したよ：「"+name+"」（"+category+"／"+(o.guaranteed?"減少保証あり":"減少保証なし")+"／最小"+min+"〜最大"+max+"）\n販売価格の目安：1000件で"+smmUnitPrice1000(smmStore().services[serviceId])+"円（仕入れ値＋利益700円以上・100円単位切り上げ）"});
+  await replyInteraction(d,{content:"登録したよ：「"+name+"」（"+category+"／"+(o.guaranteed?"減少保証あり":"減少保証なし")+"／最小"+min+"〜最大"+max+"）\n販売価格の目安：1000件で"+smmUnitPrice1000(smmStore().services[serviceId])+"円（仕入れ値＋利益300円以上・100円単位切り上げ）"});
 }
 async function handleSmmDelete(d){
   if(!(await vendingAdminOnly(d))) return;
@@ -2958,7 +2958,7 @@ async function handleSmmImport(d){
     };
   }
   saveVending(); await refreshSmmPanels();
-  await editDeferred(d,"業者から"+matched.length+"件を取り込んだよ（全"+list.length+"件中、安い順・上限"+limit+"件）。登録済み合計"+Object.keys(store.services).length+"件。\n価格は仕入れ値＋利益700円以上・100円単位切り上げで自動設定したよ。客向け表示に仕入れ先名・仕入れ値は出ないよ。");
+  await editDeferred(d,"業者から"+matched.length+"件を取り込んだよ（全"+list.length+"件中、安い順・上限"+limit+"件）。登録済み合計"+Object.keys(store.services).length+"件。\n価格は仕入れ値＋利益300円以上・100円単位切り上げで自動設定したよ。客向け表示に仕入れ先名・仕入れ値は出ないよ。");
 }
 const smmSelections=new Map(); // userId -> {payType,guaranteed,category,serviceId,qty,link,couponCode,total,guildId,checkoutId,expires}
 function smmSel(d){ const uid=d.member&&d.member.user?d.member.user.id:null; const sel=uid?smmSelections.get(uid):null; return sel&&sel.expires>Date.now()&&sel.guildId===d.guild_id?{uid,sel}:{uid,sel:null}; }
