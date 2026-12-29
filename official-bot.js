@@ -3694,7 +3694,7 @@ const VENDING_DESCRIPTIONS = {
   "導入サポート": "動画とファイルで導入を説明します。",
   "脱獄プロンプト（各）": "AI用の脱獄プロンプト1つ分です。",
   "完全サポート": "1つのIPAの使い方を動画とファイルで完全サポートします。",
-  "有料証明書": "署名が安定する有料証明書です。",
+  "有料証明書": "署名が安定する有料証明書です。手数料込みの価格です。",
   "1年保証": "有料証明書の1年保証です。",
   "ツムツム貸出": "ツムツム代行BOTを貸し出します。ソスコはオプションで付けられます。",
   "ツムツムソスコ": "ツムツムBOTのソスコです。",
@@ -3715,7 +3715,7 @@ function vendingPanelMessages(catFilter) {
     const lines=items.filter(x=>(x.category||"その他")===c).map(x=>{
       const opts=vendingOptionLabels(x);
       const isKakin=String(x.category||"").startsWith("課金・サブスク代行");
-      const descText=(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]:(isKakin?"課金・サブスク代行です。IPAではありません。":"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
+      const descText=(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]:(isKakin?"課金・サブスク代行です。IPAではありません。手数料込みの価格です。":"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
       return "**"+x.name+"**　[商品]\n"+(descText?"> "+descText+"\n":"")+"**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
     });
     let chunk="", part=1;
@@ -3943,13 +3943,13 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","3DSエミュレータ",300],["エミュレータ","3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],["エミュレータ","Switch prod＆titleキー",200,1],
-    ["サービス","アプリ複製（1種類）",100],["サービス","3アプリ制限突破",200,1],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
-    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
-    ["Discord系","ツムツム貸出",500,1],["Discord系","ツムツムソスコ",500,1],
-    ["Discord系","ぷにぷに貸出",500,1],["Discord系","ぷにぷにソスコ",500,1],
-    ["Discord系","プロスピ貸出",500,1],["Discord系","プロスピソスコ",500,1],
-    ["Discord系","にゃんこ貸出",500,1],["Discord系","にゃんこソスコ",500,1],
-    ["Discord系","自販機BOT貸出",0,1],["Discord系","自販機BOTソスコ",1000,1],
+    ["サービス","アプリ複製（1種類）",100],["サービス","3アプリ制限突破",200,1],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",500,1],
+    ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",300,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
+    ["Discord系","ツムツム貸出",1000,1],["Discord系","ツムツムソスコ",1000,1],
+    ["Discord系","ぷにぷに貸出",1000,1],["Discord系","ぷにぷにソスコ",1000,1],
+    ["Discord系","プロスピ貸出",1000,1],["Discord系","プロスピソスコ",1000,1],
+    ["Discord系","にゃんこ貸出",1000,1],["Discord系","にゃんこソスコ",1000,1],
+    ["Discord系","自販機BOT貸出",0,1],["Discord系","自販機BOTソスコ",2000,1],
 ["課金・サブスク代行-sns・サブスク","Spotify Premium 3ヶ月",1600,1],
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 6ヶ月",2500,1],
       ["課金・サブスク代行-sns・サブスク","Spotify Premium 12ヶ月",3600,1],
@@ -5826,11 +5826,11 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     if(kakinChanged){ saveVending(); console.log("課金・サブスク代行商品を同期したよ"); }
     // ゲーム系・自販機BOTの貸出／ソスコを起動時に自動登録（既存は価格・カテゴリだけ同期）
     const RENTAL=[
-      ["Discord系","ツムツム貸出",500],["Discord系","ツムツムソスコ",500],
-      ["Discord系","ぷにぷに貸出",500],["Discord系","ぷにぷにソスコ",500],
-      ["Discord系","プロスピ貸出",500],["Discord系","プロスピソスコ",500],
-      ["Discord系","にゃんこ貸出",500],["Discord系","にゃんこソスコ",500],
-      ["Discord系","自販機BOT貸出",0],["Discord系","自販機BOTソスコ",1000],
+      ["Discord系","ツムツム貸出",1000],["Discord系","ツムツムソスコ",1000],
+      ["Discord系","ぷにぷに貸出",1000],["Discord系","ぷにぷにソスコ",1000],
+      ["Discord系","プロスピ貸出",1000],["Discord系","プロスピソスコ",1000],
+      ["Discord系","にゃんこ貸出",1000],["Discord系","にゃんこソスコ",1000],
+      ["Discord系","自販機BOT貸出",0],["Discord系","自販機BOTソスコ",2000],
     ];
     let rentalChanged=false;
     for(const [cat,nm,pr] of RENTAL){
@@ -5848,6 +5848,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     const EXTRA_PRODUCTS=[
       ["エミュレータ","Switch prod＆titleキー",200,1],
       ["サービス","3アプリ制限突破",200,1],
+      ["サービス","導入サポート",500,1],
+      ["サービス","完全サポート",300,1],
       // PSVitaと3DSは別商品。PSVitaはROM・firmware・フォントパッケージ、3DSはROM・firmware・seed＆keyがオプション。
       ["エミュレータ","PSVitaエミュレータ",300,0],
       ["エミュレータ","PSVita ROM（ソフト）",100,1],
