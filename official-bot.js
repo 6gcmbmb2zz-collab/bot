@@ -539,6 +539,15 @@ if (process.argv.includes("--self-test")) {
   if(!buyerRoleNameCandidates("Messenger Plus").includes("messenger-plus-購入者専用購入者")||!buyerRoleNameCandidates("ReGram").includes("regram-購入者専用購入者")||!buyerRoleNameCandidates("Spotify").includes("spotify-購入者専用購入者")||!buyerRoleNameCandidates("Discord Phoenix").includes("discordphoenix-購入者専用購入者")) throw new Error("購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("PSVitaエミュレータ").includes("psvitaエミュレータ購入者")||!buyerRoleNameCandidates("3DSエミュレータ").includes("3dsエミュレータ購入者")) throw new Error("PSVita/3DS購入者ロール名の候補が不正");
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
+  const buyerChTest=[
+    {id:"cat",type:4,name:"購入者専用",permission_overwrites:[{id:"role-1",type:0,allow:"1024",deny:"0"}]},
+    {id:"other",type:0,name:"雑談",parent_id:"cat2",position:0,permission_overwrites:[{id:"role-1",type:0,allow:"1024",deny:"0"}]},
+    {id:"buyer",type:0,name:"〔🎵〕┊spotify-購入者専用",parent_id:"cat",position:1,permission_overwrites:[{id:"role-1",type:0,allow:"1024",deny:"2048"},{id:"role-2",type:0,allow:"1024",deny:"0"}]},
+    {id:"deny",type:0,name:"x-購入者専用",parent_id:"cat",position:2,permission_overwrites:[{id:"role-3",type:0,allow:"0",deny:"1024"}]},
+  ];
+  if(!findBuyerChannelForRole(buyerChTest,"role-1","cat")||findBuyerChannelForRole(buyerChTest,"role-1","cat").id!=="buyer") throw new Error("購入者専用チャンネル特定（カテゴリ優先）が不正");
+  if(!findBuyerChannelForRole(buyerChTest,"role-2",null)||findBuyerChannelForRole(buyerChTest,"role-2",null).id!=="buyer") throw new Error("購入者専用チャンネル特定（名前）が不正");
+  if(findBuyerChannelForRole(buyerChTest,"role-3","cat")!==null||findBuyerChannelForRole(buyerChTest,"role-9","cat")!==null) throw new Error("購入者専用チャンネル特定（対象なし）が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(smmPriceFor(100,1000)!==400||smmPriceFor(0,100)!==300||smmPriceFor(250,2000)!==800||smmCategoryOf("Instagram Followers")!=="Instagram") throw new Error("SNS拡散の価格計算が不正");
   const smmCouponTest=smmTotal({payType:"money",qty:1000,couponCode:"DEV-TEST"},{costRate:100});
@@ -6000,6 +6009,20 @@ function memberHasBuyerRole(memberRoleIds, allRoles, candidates, savedIds){
   const candidateSet=new Set(candidates||[]);
   return (allRoles||[]).some(role=>memberSet.has(String(role.id))&&candidateSet.has(role.name));
 }
+// 購入者ロールに対応する購入者専用チャンネルを、閲覧許可の権限上書きから特定する。
+// カテゴリ配下を優先し、次に「-購入者専用」で終わる名前、最後に候補が1件だけならそれを使う。
+function findBuyerChannelForRole(channels, roleId, buyerCategoryId){
+  const candidates=(channels||[]).filter(ch=>ch&&ch.type===0&&(ch.permission_overwrites||[]).some(ow=>ow&&ow.type===0&&String(ow.id)===String(roleId)&&((BigInt(ow.allow||"0")&1024n)===1024n)));
+  if(!candidates.length) return null;
+  const sorted=[...candidates].sort((a,b)=>((a.position||0)-(b.position||0))||String(a.id).localeCompare(String(b.id)));
+  if(buyerCategoryId){
+    const inCategory=sorted.find(ch=>String(ch.parent_id||"")===String(buyerCategoryId));
+    if(inCategory) return inCategory;
+  }
+  const named=sorted.find(ch=>bareChannelName(ch.name).endsWith("-購入者専用"));
+  if(named) return named;
+  return sorted.length===1?sorted[0]:null;
+}
 function roleFailureText(failures){
   return failures.map(f=>f.name+(f.reason?"（"+f.reason+"）":"")).join("、");
 }
@@ -6032,6 +6055,20 @@ async function grantPermanentRolesInGuild(o, items, allowedIds, guildId){
     if(positions.length) botHighestPosition=Math.max(...positions);
   }catch(e){ console.error("botロール位置の確認に失敗:",e.message); }
   const failures=[];
+  // 新規に購入者ロールが付いた時だけ、対応する購入者専用チャンネルで個別メンションする。
+  let guildChannels=null;
+  const mentionedChannelIds=new Set();
+  const mentionNewBuyer=async(role)=>{
+    try{
+      if(guildChannels===null) guildChannels=await api("GET","/guilds/"+guildId+"/channels").catch(()=>[]);
+      const buyerCategoryId=(guildVendingConfig(guildId)||{}).buyerCategoryId
+        ||((guildChannels||[]).find(c=>c.type===4&&bareChannelName(c.name)==="購入者専用")||{}).id;
+      const ch=findBuyerChannelForRole(guildChannels,role.id,buyerCategoryId);
+      if(!ch||mentionedChannelIds.has(String(ch.id))) return;
+      mentionedChannelIds.add(String(ch.id));
+      await api("POST","/channels/"+ch.id+"/messages",{content:"<@"+o.userId+">",allowed_mentions:{users:[String(o.userId)]}});
+    }catch(e){ console.error("購入者専用チャンネルでのメンションに失敗:",e.message); }
+  };
   const targets=[]; const seen=new Set();
   const allowedSet=allowedIds?new Set(allowedIds):null;
   for(const it of items.filter(x=>(o.permanentIds||[]).includes(x.id)&&(!allowedSet||allowedSet.has(x.id)))){ if(!seen.has(it.id)){seen.add(it.id);targets.push(it);} }
@@ -6059,6 +6096,7 @@ async function grantPermanentRolesInGuild(o, items, allowedIds, guildId){
       await api("PUT","/guilds/"+guildId+"/members/"+o.userId+"/roles/"+role.id);
       if(Array.isArray(memberRoleIds)&&!memberRoleIds.includes(String(role.id))) memberRoleIds.push(String(role.id));
       if(vending.products[it.id]){ if(!vending.products[it.id].roleIdsByGuild)vending.products[it.id].roleIdsByGuild={}; vending.products[it.id].roleIdsByGuild[guildId]=role.id; }
+      await mentionNewBuyer(role);
     }catch(e){
       await refreshMemberRoles();
       if(markAlreadyGranted(it,candidates,savedId,role)) continue;
