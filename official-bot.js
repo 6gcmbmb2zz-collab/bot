@@ -1353,7 +1353,7 @@ async function handleSetupTalk(d) {
 
 // 購入者専用チャンネル＋ロールの対象（バージョンなしのアプリ名）
 const BUYER_APPS = [
-  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "netflix改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "ブロスタ改造版", "androidエミュレータ", "pspエミュレータ", "psvita・3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）",
+  "discord改造版", "spotify改造版", "telegram改造版", "tiktok改造版", "twitch改造版", "twitter-（x）改造版", "youtube改造版", "youtube-music改造版", "instagram改造版", "netflix改造版", "app-storeのipaを入手できる", "署名・jit用vpn", "サブスク見放題・画面共有可", "jit・エミュレータの高速化", "iphoneでdiscord-bot起動", "iphoneを軽くする", "ポケモンgo改造版", "roblox改造版", "minecraft", "妖怪ウォッチ1", "apexモバイル", "ブロスタ改造版", "androidエミュレータ", "pspエミュレータ", "psvita・3dsエミュレータ", "switchエミュレータ", "アプリ複製（1種類）", "3アプリ制限突破",
 ];
 const BUYER_CATEGORY_NAME = "購入者専用";
 const PERM_READ_HISTORY = 65536n; // 1<<16
@@ -3019,7 +3019,7 @@ const VENDING_OPTION_NAMES = {
   "有料証明書": ["1年保証"],
   "PSPエミュレータ": ["PSP ROM（ソフト）"],
   "PSVita・3DSエミュレータ": ["PSVita・3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
-  "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware"],
+  "Switchエミュレータ": ["Switch ROM（ソフト）", "Switch firmware", "Switch prod＆titleキー"],
   "サブスク見放題・画面共有可": ["サブスク見放題アドオン"],
   "Spotify Premium 3ヶ月": ["Spotify Premium 6ヶ月", "Spotify Premium 12ヶ月"],
   "Nintendo Switch Online 個人 12ヶ月": ["Nintendo Switch Online 個人＋追加パック 12ヶ月"],
@@ -3061,7 +3061,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita・3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
 function vendingOptionShortLabel(baseName, optionName) {
   let s = optionName.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題","");
   if (s.includes("＋追加パック")) return "追加パック";
@@ -3114,6 +3114,8 @@ const VENDING_DESCRIPTIONS = {
   "Switchエミュレータ": "セーブ・画面やボタンの並び替えができるSwitchエミュレータです。",
   "Switch ROM（ソフト）": "SwitchのROM（ソフト）1つ分です。",
   "Switch firmware": "Switchで必須のfirmwareです。",
+  "Switch prod＆titleキー": "",
+  "3アプリ制限突破": "",
   "アプリ複製（1種類）": "同じアプリを2つ以上入れて別アカウントで使えます。",
   "仕入れ先（1つ）": "安く仕入れられる仕入れ先1つ分です。",
   "導入サポート": "動画とファイルで導入を説明します。",
@@ -3140,7 +3142,8 @@ function vendingPanelMessages(catFilter) {
     const lines=items.filter(x=>(x.category||"その他")===c).map(x=>{
       const opts=vendingOptionLabels(x);
       const isKakin=String(x.category||"").startsWith("課金・サブスク代行");
-      return "**"+x.name+"**　[商品]\n> "+(VENDING_DESCRIPTIONS[x.name]||(isKakin?"課金・サブスク代行です。IPAではありません。":"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。"))+"\n**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
+      const descText=(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]:(isKakin?"課金・サブスク代行です。IPAではありません。":"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
+      return "**"+x.name+"**　[商品]\n"+(descText?"> "+descText+"\n":"")+"**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
     });
     let chunk="", part=1;
     for(const line of lines){
@@ -3355,12 +3358,12 @@ async function handleVendingSeedRenewal(d) {
     ["sns・サブスク","TikTok改造版",300],["sns・サブスク","Twitch改造版",300],["sns・サブスク","Twitter（X）改造版",300],
     ["sns・サブスク","YouTube改造版",300],["sns・サブスク","YouTube Music改造版",300],["sns・サブスク","Instagram改造版",300],["sns・サブスク","Netflix改造版",300],
     ["アプリ","App StoreのIPAを入手できる",300],["アプリ","署名・JIT用VPN",300],["アプリ","サブスク見放題・画面共有可",300],
-    ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],
+    ["アプリ","サブスク見放題アドオン",100,1],["アプリ","JIT・エミュレータの高速化",300],["アプリ","iPhoneでDiscord bot起動",300],["アプリ","iPhoneを軽くする",300],["アプリ","3アプリ制限突破",300],
     ["ゲーム","ポケモンGO改造版",300],["ゲーム","Roblox改造版",300],["ゲーム","Minecraft",500],["ゲーム","妖怪ウォッチ1",500],["ゲーム","Apexモバイル",300],["ゲーム","ブロスタ改造版",500],
     ["エミュレータ","Androidエミュレータ",300],["エミュレータ","APK（アプリ）",100,1],["エミュレータ","PSPエミュレータ",300],["エミュレータ","PSP ROM（ソフト）",100,1],
     ["エミュレータ","PSVita・3DSエミュレータ",300],["エミュレータ","PSVita・3DS ROM（ソフト）",100,1],
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
-    ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],
+    ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],["エミュレータ","Switch prod＆titleキー",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",200,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",100,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
     ["Discord系","ツムツム貸出",500,1],["Discord系","ツムツムソスコ",500,1],
@@ -5115,6 +5118,24 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
       if(!vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds.push(pid); rentalChanged=true; }
     }
     if(rentalChanged){ saveVending(); console.log("貸出・ソスコ商品を同期したよ"); }
+    // 追加商品を起動時に自動登録（既存は価格・カテゴリだけ同期）
+    // Switch prod＆titleキーはROM/firmwareと同じく永久更新対象外・オプション専用。
+    // 3アプリ制限突破は通常のアプリ商品（永久更新対象）。
+    const EXTRA_PRODUCTS=[
+      ["エミュレータ","Switch prod＆titleキー",200,1],
+      ["アプリ","3アプリ制限突破",300,0],
+    ];
+    let extraChanged=false;
+    for(const [cat,nm,pr,ex] of EXTRA_PRODUCTS){
+      const id=nm.toLowerCase().replace(/\s+/g,"-").slice(0,60);
+      const exist=vending.products[id]||Object.values(vending.products).find(x=>x.name===nm);
+      if(exist){ if(exist.price!==pr||exist.category!==cat){ exist.price=pr; exist.category=cat; extraChanged=true; } }
+      else { vending.products[id]={id,name:nm,price:pr,stock:-1,category:cat,deliveryText:VENDING_DEFAULT_DELIVERY,roleId:null}; extraChanged=true; }
+      const pid=(exist&&exist.id)||id;
+      if(ex && !vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds.push(pid); extraChanged=true; }
+      if(!ex && vending.config.permanentExcludedIds.includes(pid)){ vending.config.permanentExcludedIds=vending.config.permanentExcludedIds.filter(x=>x!==pid); extraChanged=true; }
+    }
+    if(extraChanged){ saveVending(); console.log("追加商品を同期したよ"); }
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
