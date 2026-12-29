@@ -326,6 +326,10 @@ function containsBannedWord(content){
   const text=String(content||"");
   return BANNED_WORDS.some(w=>text.includes(w));
 }
+// 禁止ワードの対象外は実績チャンネルだけ（名前に「実績」を含む。スレッドは親チャンネルで判定）
+function isAchievementChannelName(name){
+  return String(name||"").includes("実績");
+}
 function inviteNetCount(c){
   if(!c) return 0;
   return (Number(c.regular)||0)-(Number(c.left)||0)-(Number(c.fake)||0)+(Number(c.bonus)||0);
@@ -459,6 +463,7 @@ if (process.argv.includes("--self-test")) {
   if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
   if(JSON.stringify([verifyPanelBody(),supportTicketPanelBody()]).includes("公式bot")) throw new Error("パネルに公式bot表記が残っている");
   if(!containsBannedWord("これは詐欺です")||containsBannedWord("詐＃・迷惑報告")||containsBannedWord("普通の文")) throw new Error("禁止ワード判定が不正");
+  if(!isAchievementChannelName("〔🏆〕┊実績数-115")||!isAchievementChannelName("〔🏆〕┊実績-記入")||isAchievementChannelName("〔🎫〕┊購入お問い合わせ")||isAchievementChannelName("雑談")) throw new Error("実績チャンネル判定が不正");
   const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
   if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
   if(!COMMANDS.some(c=>c.name==="invites")||!COMMANDS.some(c=>c.name==="invite-ranking"&&c.default_member_permissions==="8")) throw new Error("招待コマンドがない");
@@ -1760,17 +1765,24 @@ async function handleBannedWordMessage(d){
     if(!isShopGuild(guildId)||!d.author||d.author.bot) return false;
     if(String(d.author.id)===String(botUserId)) return false;
     if(!containsBannedWord(d.content)) return false;
-    // チケット・購入者専用・触らない指定カテゴリ配下は対象外（相談・報告の文脈を消さない）
-    if(!ticketChannelParents.has(d.channel_id)) await refreshTicketChannelParents(guildId);
-    const parentId=String(ticketChannelParents.get(d.channel_id)||"");
-    if(BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(parentId)) return false;
-    const cfg=guildVendingConfig(guildId);
-    if(cfg&&parentId&&[cfg.categoryId,cfg.buyerCategoryId].filter(Boolean).map(String).includes(parentId)) return false;
-    const target=MOD_TARGETS[guildId];
-    if(target&&[target.opsCategoryId].includes(parentId)) return false;
+    // 実績チャンネル以外は全チャンネル対象（チケット・購入者専用・運営カテゴリ内も含む）。
+    // 対象外は実績チャンネル（スレッドは親チャンネルで判定）とモデレーションログ自身だけ。
     if(vending.config&&isPlainObject(vending.config.modLogChannels)
       &&String(vending.config.modLogChannels[guildId]||"")===String(d.channel_id)) return false;
-    if(supportTicketStore()[d.channel_id]) return false;
+    const cfg=guildVendingConfig(guildId);
+    if(cfg&&cfg.logChannelId&&String(cfg.logChannelId)===String(d.channel_id)) return false;
+    try{
+      const ch=await api("GET","/channels/"+d.channel_id);
+      if(ch&&(ch.type===11||ch.type===12)&&ch.parent_id){
+        if(cfg&&cfg.logChannelId&&String(cfg.logChannelId)===String(ch.parent_id)) return false;
+        if(vending.config&&isPlainObject(vending.config.modLogChannels)
+          &&String(vending.config.modLogChannels[guildId]||"")===String(ch.parent_id)) return false;
+        const parent=await api("GET","/channels/"+ch.parent_id);
+        if(parent&&isAchievementChannelName(parent.name)) return false;
+        if(parent&&bareChannelName(parent.name)==="モデレーションログ") return false;
+      }else if(ch&&isAchievementChannelName(ch.name)) return false;
+      else if(ch&&bareChannelName(ch.name)==="モデレーションログ") return false;
+    }catch(e){ /* チャンネル取得失敗時は削除側に倒す */ }
     if(await isModerationExempt(guildId,d.member,d.author.id)) return false;
     let deleted=false;
     try{ await api("DELETE","/channels/"+d.channel_id+"/messages/"+d.id); deleted=true; }
