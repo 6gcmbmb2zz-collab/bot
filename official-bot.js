@@ -302,7 +302,7 @@ const VERIFY_TICKET_TARGETS={
 const SUPPORT_TICKET_IDLE_MS=3*24*60*60*1000;
 const VERIFY_PANEL_MARKER="認証パネル（公式bot）";
 const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル（公式bot）";
-const SMM_DESCRIPTION_MARKER="SNS拡散について";
+const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -1358,13 +1358,13 @@ function supportTicketIdleExpired(ticket,now){
   const last=Number(ticket&&(ticket.lastCustomerAt||ticket.createdAt)||0);
   return !!last && Number(now||Date.now())-last>=SUPPORT_TICKET_IDLE_MS;
 }
-async function ensurePanelMessage(channelId,savedId,marker,body){
+async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){ const markers=[marker,...(altMarkers||[])]; const hasMarker=m=>markers.some(x=>String(m.content||"").includes(x));
   let mine=null;
   if(savedId){ try{ mine=await api("GET","/channels/"+channelId+"/messages/"+savedId); }catch(e){ mine=null; } }
-  if(mine && !(mine.author&&mine.author.bot&&String(mine.content||"").includes(marker))) mine=null;
+  if(mine && !(mine.author&&mine.author.bot&&hasMarker(mine))) mine=null;
   if(!mine){
     const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
-    mine=msgs.find(m=>m.author&&m.author.bot&&String(m.content||"").includes(marker))||null;
+    mine=msgs.find(m=>m.author&&m.author.bot&&hasMarker(m))||null;
   }
   if(mine) await api("PATCH","/channels/"+channelId+"/messages/"+mine.id,body);
   else mine=await api("POST","/channels/"+channelId+"/messages",body);
@@ -3068,7 +3068,7 @@ async function smmApi(params){
 function smmPanelBody(){
   const services=Object.values(smmStore().services);
   const cats=[...new Set(services.map(s=>s.category))];
-  return {content:"# 📈 SNS拡散（フォロワー・いいね等）\n\n> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。"+(services.length?"":"\n- 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")+"\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+  return {content:"# 📈 SNS拡散・フォロ爆（フォロワー・いいね等）\n\n> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。"+(services.length?"":"\n- 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")+"\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
     components:[{type:1,components:[
       {type:2,style:1,label:"購入する",custom_id:"smm-open",disabled:!services.length},
       {type:2,style:2,label:"状況確認",custom_id:"smm-status-open"},
@@ -3085,7 +3085,7 @@ function smmDescriptionBody(servicesArg){
     "> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n"+
     "> 減少保証あり／なしから選べます。\n\n"+
     "## ご購入の流れ\n"+
-    "- 自販機カテゴリのSNS拡散自販機チャンネルで「購入する」を押してください\n"+
+    "- 自販機カテゴリのSNS拡散・フォロ爆自販機チャンネルで「購入する」を押してください\n"+
     "- 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n"+
     "- 合計を確認して入金し、「支払い完了」を押してください\n"+
     "- マネーライトは＋20%です。入金確認後に発注いたします\n"+
@@ -3111,16 +3111,19 @@ async function ensureSmmShopChannels(){
       if(!serviceCat||!vendingCat){ console.error("SNS拡散チャンネル用カテゴリが見つからない: "+gid); continue; }
       async function ensureChannel(savedId,category,name){
         const existing=savedId?byId.get(String(savedId)):null;
-        if(existing&&existing.type===0&&String(existing.parent_id||"")===String(category.id)) return existing;
+        if(existing&&existing.type===0&&String(existing.parent_id||"")===String(category.id)){
+          if(existing.name!==name){ const renamed=await api("PATCH","/channels/"+existing.id,{name}); byId.set(String(renamed.id),renamed); return renamed; }
+          return existing;
+        }
         const overwrites=withBotChannelOverwrite(cloneOverwrites(category),botUserId);
         const created=await api("POST","/guilds/"+gid+"/channels",{name,type:0,parent_id:category.id,permission_overwrites:overwrites});
         byId.set(String(created.id),created);
         return created;
       }
-      const descCh=await ensureChannel(saved.descriptionChannelId,serviceCat,"〔📈〕┊sns拡散");
-      const vendCh=await ensureChannel(saved.vendingChannelId,vendingCat,"〔📈〕┊sns拡散自販機");
-      const descMsg=await ensurePanelMessage(descCh.id,saved.descriptionMessageId,SMM_DESCRIPTION_MARKER,smmDescriptionBody());
-      const panelMsg=await ensurePanelMessage(vendCh.id,(store.panels[gid]&&store.panels[gid].channelId===vendCh.id)?store.panels[gid].messageId:null,"SNS拡散（フォロワー・いいね等）",smmPanelBody());
+      const descCh=await ensureChannel(saved.descriptionChannelId,serviceCat,"〔📈〕┊sns拡散・フォロ爆");
+      const vendCh=await ensureChannel(saved.vendingChannelId,vendingCat,"〔📈〕┊sns拡散・フォロ爆自販機");
+      const descMsg=await ensurePanelMessage(descCh.id,saved.descriptionMessageId,SMM_DESCRIPTION_MARKER,smmDescriptionBody(),["SNS拡散について"]);
+      const panelMsg=await ensurePanelMessage(vendCh.id,(store.panels[gid]&&store.panels[gid].channelId===vendCh.id)?store.panels[gid].messageId:null,"SNS拡散・フォロ爆（フォロワー・いいね等）",smmPanelBody(),["SNS拡散（フォロワー・いいね等）"]);
       store.shopChannels[gid]={descriptionChannelId:descCh.id,descriptionChannelName:descCh.name,descriptionMessageId:descMsg.id,
         vendingChannelId:vendCh.id,vendingChannelName:vendCh.name};
       store.panels[gid]={channelId:vendCh.id,messageId:panelMsg.id};
@@ -3200,12 +3203,72 @@ async function handleSmmImport(d){
       category:smmCategoryOf((s.category||"")+" "+(s.name||"")),
       costRate:Number(s.rate)*smmRateToYen(),
       min:Math.floor(Number(s.min)), max:Math.floor(Number(s.max)),
-      guaranteed:!!s.refill||/保証|HQ/i.test(String(s.name||"")),
+      guaranteed:!!s.refill||/保証/.test(String(s.name||"")),
       updatedAt:Date.now(),
     };
   }
   saveVending(); await refreshSmmPanels();
   await editDeferred(d,"業者から"+matched.length+"件を取り込んだよ（全"+list.length+"件中、安い順・上限"+limit+"件）。登録済み合計"+Object.keys(store.services).length+"件。\n価格は仕入れ値＋利益300円以上・100円単位切り上げで自動設定したよ。客向け表示に仕入れ先名・仕入れ値は出ないよ。");
+}
+
+function smmCuratedPick(list){
+  const buckets=[
+    ["Instagram","followers",2],["Instagram","likes",2],
+    ["TikTok","followers",2],["TikTok","likes",2],["TikTok","views",1],
+    ["YouTube","subscribers",2],["YouTube","views",2],["YouTube","likes",1],
+    ["X","followers",2],["X","likes",1],["X","views",1],
+  ];
+  const picked=new Map();
+  for(const [cat,kw,limit] of buckets){
+    const matched=list.filter(s=>{
+      const name=String(s.name||"").toLowerCase(), category=String(s.category||"");
+      if(smmCategoryOf(category+" "+name)!==cat) return false;
+      if(!name.includes(kw)) return false;
+      if(/comment|live|story|stories|drip|custom|japan|日本|premium|real active|non drop|nondrop/.test(name)) return false;
+      const rate=Number(s.rate)*smmRateToYen();
+      return rate>0&&rate<=2000&&Number(s.min)>=10&&Number(s.min)<=1000&&Number(s.max)>=1000;
+    }).sort((a,b)=>{
+      const ga=(a.refill?0:1),gb=(b.refill?0:1);
+      if(cat==="Instagram"&&kw==="followers"&&ga!==gb) return ga-gb;
+      return Number(a.rate)-Number(b.rate);
+    }).slice(0,limit);
+    for(const s of matched) picked.set(String(s.service),s);
+  }
+  return [...picked.values()];
+}
+async function smmControlStatus(){
+  if(!smmApiKey()) return "smm key=unset services="+Object.keys(smmStore().services).length;
+  const bal=await smmApi({action:"balance"});
+  const list=await smmApi({action:"services"});
+  const rates=(Array.isArray(list)?list:[]).map(s=>Number(s.rate)).filter(n=>Number.isFinite(n)&&n>0).sort((a,b)=>a-b);
+  const med=rates.length?rates[Math.floor(rates.length/2)]:0;
+  return "smm key=set balance="+String(bal&&bal.balance)+" currency="+String(bal&&bal.currency)
+    +" vendorServices="+(Array.isArray(list)?list.length:0)+" rateMin="+(rates[0]||0)+" rateMedian="+med
+    +" registered="+Object.keys(smmStore().services).length;
+}
+async function smmControlImport(){
+  if(!smmApiKey()) throw new Error("APIキー未設定");
+  const bal=await smmApi({action:"balance"});
+  const currency=String(bal&&bal.currency||"");
+  if(currency!=="JPY"&&smmRateToYen()===1) throw new Error("通貨単位がJPYではないため取り込み中止 currency="+currency);
+  const list=await smmApi({action:"services"});
+  if(!Array.isArray(list)) throw new Error("商品一覧の形式が想定と違う");
+  const matched=smmCuratedPick(list);
+  if(!matched.length) throw new Error("厳選条件に合う商品なし vendor="+list.length);
+  const store=smmStore();
+  for(const s of matched){
+    const serviceId=String(s.service);
+    store.services[serviceId]={serviceId,name:String(s.name||("商品"+serviceId)).slice(0,100),
+      category:smmCategoryOf((s.category||"")+" "+(s.name||"")),costRate:Number(s.rate)*smmRateToYen(),
+      min:Math.floor(Number(s.min)),max:Math.floor(Number(s.max)),
+      guaranteed:!!s.refill||/保証/.test(String(s.name||"")),updatedAt:Date.now()};
+  }
+  if(!saveVending()) throw new Error("save failed");
+  await refreshSmmPanels();
+  const lines=Object.values(store.services).sort((a,b)=>a.category.localeCompare(b.category)||smmUnitPrice1000(a)-smmUnitPrice1000(b))
+    .map(s=>s.category+"|"+(s.guaranteed?"保証あり":"保証なし")+"|1000件"+smmUnitPrice1000(s)+"円|最小"+s.min+"|"+s.name.slice(0,45));
+  return "smm imported="+matched.length+" registered="+Object.keys(store.services).length
+    +" balance="+String(bal.balance)+" currency="+currency+"\n"+lines.join("\n");
 }
 const smmSelections=new Map(); // userId -> {payType,guaranteed,category,serviceId,qty,link,couponCode,total,guildId,checkoutId,expires}
 function smmSel(d){ const uid=d.member&&d.member.user?d.member.user.id:null; const sel=uid?smmSelections.get(uid):null; return sel&&sel.expires>Date.now()&&sel.guildId===d.guild_id?{uid,sel}:{uid,sel:null}; }
@@ -5618,6 +5681,10 @@ function connect() {
             result = "test-order id=" + order.id + " channel=" + order.channelId + " total=" + order.price
               + " status=" + order.status + " isTest=" + !!order.isTest
               + " seqBefore=" + seqBefore + " roleFailures=" + JSON.stringify(order.roleFailures || []);
+          } else if (cmd.action === "smm-status") {
+            result = await withVendingLock(() => smmControlStatus());
+          } else if (cmd.action === "smm-import-curated") {
+            result = await withVendingLock(() => smmControlImport());
           } else if (cmd.action === "paypay-status") {
             normalizeVending();
             const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
