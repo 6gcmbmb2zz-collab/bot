@@ -326,9 +326,23 @@ function containsBannedWord(content){
   const text=String(content||"");
   return BANNED_WORDS.some(w=>text.includes(w));
 }
-// 禁止ワードの対象外は実績チャンネルだけ（名前に「実績」を含む。スレッドは親チャンネルで判定）
-function isAchievementChannelName(name){
-  return String(name||"").includes("実績");
+// 禁止ワードの対象外は実績チャンネルだけ。名前ではなくチャンネルIDで判定する
+// （改名で判定が変わらず、類似名チャンネルは対象外にならない。スレッドは親IDで判定）。
+// 実IDは2026-12-30に両店のチャンネル一覧で確認（実績数・実績-記入）。
+const ACHIEVEMENT_CHANNEL_IDS={
+  "1543966492549320707":new Set(["1581248595582124046","1581256624901853256"]),
+  "1582929983246967015":new Set(["1582970847658909876","1582970839094272131"]),
+};
+const MOD_LOG_CHANNEL_IDS={
+  "1543966492549320707":"1587526586461065313",
+  "1582929983246967015":"1587526597160865893",
+};
+function isAchievementChannelId(guildId,channelId){
+  const set=ACHIEVEMENT_CHANNEL_IDS[String(guildId||"")];
+  return !!(set&&set.has(String(channelId||"")));
+}
+function isModLogChannelId(guildId,channelId){
+  return MOD_LOG_CHANNEL_IDS[String(guildId||"")]===String(channelId||"");
 }
 function inviteNetCount(c){
   if(!c) return 0;
@@ -542,7 +556,9 @@ if (process.argv.includes("--self-test")) {
   if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
   if(JSON.stringify([verifyPanelBody(),supportTicketPanelBody()]).includes("公式bot")) throw new Error("パネルに公式bot表記が残っている");
   if(!containsBannedWord("これは詐欺です")||containsBannedWord("詐＃・迷惑報告")||containsBannedWord("普通の文")) throw new Error("禁止ワード判定が不正");
-  if(!isAchievementChannelName("〔🏆〕┊実績数-115")||!isAchievementChannelName("〔🏆〕┊実績-記入")||isAchievementChannelName("〔🎫〕┊購入お問い合わせ")||isAchievementChannelName("雑談")) throw new Error("実績チャンネル判定が不正");
+  if(!isAchievementChannelId("1543966492549320707","1581248595582124046")||!isAchievementChannelId("1543966492549320707","1581256624901853256")||!isAchievementChannelId("1582929983246967015","1582970847658909876")||!isAchievementChannelId("1582929983246967015","1582970839094272131")) throw new Error("実績チャンネルID判定が不正");
+  if(isAchievementChannelId("1543966492549320707","1582970847658909876")||isAchievementChannelId("1543966492549320707","〔🏆〕┊実績数-115")||isAchievementChannelId("9999999999999999999","1581248595582124046")) throw new Error("実績チャンネルID判定が名前・他店に反応している");
+  if(!isModLogChannelId("1543966492549320707","1587526586461065313")||!isModLogChannelId("1582929983246967015","1587526597160865893")||isModLogChannelId("1543966492549320707","1587526597160865893")) throw new Error("モデレーションログID判定が不正");
   const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
   if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
   if(!COMMANDS.some(c=>c.name==="invites")||!COMMANDS.some(c=>c.name==="invite-ranking"&&c.default_member_permissions==="8")) throw new Error("招待コマンドがない");
@@ -1873,22 +1889,20 @@ async function handleBannedWordMessage(d){
     if(String(d.author.id)===String(botUserId)) return false;
     if(!containsBannedWord(d.content)) return false;
     // 実績チャンネル以外は全チャンネル対象（チケット・購入者専用・運営カテゴリ内も含む）。
-    // 対象外は実績チャンネル（スレッドは親チャンネルで判定）とモデレーションログ自身だけ。
-    if(vending.config&&isPlainObject(vending.config.modLogChannels)
-      &&String(vending.config.modLogChannels[guildId]||"")===String(d.channel_id)) return false;
+    // 対象外は実績チャンネルとモデレーションログ自身だけ。どちらもIDで判定し、
+    // スレッドは親チャンネルIDで判定する（名前は見ない）。
     const cfg=guildVendingConfig(guildId);
-    if(cfg&&cfg.logChannelId&&String(cfg.logChannelId)===String(d.channel_id)) return false;
+    const isExemptChannelId=cid=>{
+      if(isAchievementChannelId(guildId,cid)||isModLogChannelId(guildId,cid)) return true;
+      if(cfg&&cfg.logChannelId&&String(cfg.logChannelId)===String(cid)) return true;
+      if(vending.config&&isPlainObject(vending.config.modLogChannels)
+        &&String(vending.config.modLogChannels[guildId]||"")===String(cid)) return true;
+      return false;
+    };
+    if(isExemptChannelId(d.channel_id)) return false;
     try{
       const ch=await api("GET","/channels/"+d.channel_id);
-      if(ch&&(ch.type===11||ch.type===12)&&ch.parent_id){
-        if(cfg&&cfg.logChannelId&&String(cfg.logChannelId)===String(ch.parent_id)) return false;
-        if(vending.config&&isPlainObject(vending.config.modLogChannels)
-          &&String(vending.config.modLogChannels[guildId]||"")===String(ch.parent_id)) return false;
-        const parent=await api("GET","/channels/"+ch.parent_id);
-        if(parent&&isAchievementChannelName(parent.name)) return false;
-        if(parent&&bareChannelName(parent.name)==="モデレーションログ") return false;
-      }else if(ch&&isAchievementChannelName(ch.name)) return false;
-      else if(ch&&bareChannelName(ch.name)==="モデレーションログ") return false;
+      if(ch&&(ch.type===11||ch.type===12)&&ch.parent_id&&isExemptChannelId(ch.parent_id)) return false;
     }catch(e){ /* チャンネル取得失敗時は削除側に倒す */ }
     if(await isModerationExempt(guildId,d.member,d.author.id)) return false;
     let deleted=false;
