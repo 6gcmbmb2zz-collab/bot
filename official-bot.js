@@ -4717,15 +4717,16 @@ function connect() {
             // 影響を出さないテスト注文: 運営本人の isTest 注文だけを作り、入金確認まで進める。
             // isTest 注文は売上・在庫・ランキング・実績・ログに計上されない。
             normalizeVending();
-            const cfg = guildVendingConfig(MAIN_GUILD_ID);
+            const testGuildId = [MAIN_GUILD_ID, SECOND_GUILD_ID].includes(String(cmd.guildId || "")) ? String(cmd.guildId) : MAIN_GUILD_ID;
+            const cfg = guildVendingConfig(testGuildId);
             const userId = cfg && cfg.notifyUserId;
             const product = Object.values(vending.products).find(x => x.name === "PSVitaエミュレータ");
             if (!userId || !product) throw new Error("test order prerequisites missing");
             const checkoutId = Math.random().toString(36).slice(2, 12);
             vendingSelections.set(userId, { productIds: [product.id], quantities: [1], unitPrices: [product.price],
-              permanentIds: [product.id], permanentConfirmed: true, payType: "money", guildId: MAIN_GUILD_ID,
+              permanentIds: [product.id], permanentConfirmed: true, payType: "money", guildId: testGuildId,
               generation: 1, checkoutId, expires: Date.now() + 10 * 60 * 1000 });
-            const fake = { __testControl: true, guild_id: MAIN_GUILD_ID, channel_id: d.channel_id,
+            const fake = { __testControl: true, guild_id: testGuildId, channel_id: d.channel_id,
               application_id: botUserId, member: { user: { id: userId }, permissions: "8" },
               data: { custom_id: "vending-pay-modal:1:" + checkoutId,
                 components: [{ components: [{ custom_id: "paypay_link", value: "daiki.chibi@icloud.com" }] }] } };
@@ -4733,7 +4734,7 @@ function connect() {
             await withVendingLock(() => handleVendingPayModal(fake));
             const order = Object.values(vending.orders).find(o => o.isTest && o.userId === userId && (o.processedCheckoutIds || []).includes(checkoutId));
             if (!order) throw new Error("test order was not created: " + JSON.stringify(fake.__testReply || {}).slice(0, 200));
-            const confirmFake = { __testControl: true, guild_id: MAIN_GUILD_ID, channel_id: order.channelId,
+            const confirmFake = { __testControl: true, guild_id: testGuildId, channel_id: order.channelId,
               application_id: botUserId, member: { user: { id: userId }, permissions: "8" },
               data: { custom_id: "vending-confirm:" + order.id + ":" + order.pendingAmount } };
             await withVendingLock(() => handleVendingConfirm(confirmFake));
