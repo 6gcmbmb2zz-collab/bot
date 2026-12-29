@@ -316,8 +316,7 @@ const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル";
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
 // 禁止ワード自動モデレーション＋招待トラッカー＋入退室ログ（R.BOT / Invite Tracker / Unify の置き換え）
-const BANNED_WORDS=["詐欺"];
-const BANNED_WORD_TIMEOUT_MS=10*60*1000;
+const BANNED_WORDS=["詐欺"]; // 対応はメッセージ削除だけ（タイムアウトなし）
 const INVITE_RANKING_MARKER="招待数ランキング";
 const MOD_TARGETS={
   "1543966492549320707":{inviteChannelId:"1581258422781874186",joinChannelId:"1581328529956675767",leaveChannelId:"1585667244786978856",opsCategoryId:"1581248683574304808"},
@@ -1767,24 +1766,19 @@ async function handleBannedWordMessage(d){
       &&String(vending.config.modLogChannels[guildId]||"")===String(d.channel_id)) return false;
     if(supportTicketStore()[d.channel_id]) return false;
     if(await isModerationExempt(guildId,d.member,d.author.id)) return false;
-    let deleted=false,timedOut=false;
+    let deleted=false;
     try{ await api("DELETE","/channels/"+d.channel_id+"/messages/"+d.id); deleted=true; }
     catch(e){ console.error("禁止ワード削除失敗:",e.message); }
-    try{
-      await api("PATCH","/guilds/"+guildId+"/members/"+d.author.id,
-        {communication_disabled_until:new Date(Date.now()+BANNED_WORD_TIMEOUT_MS).toISOString()});
-      timedOut=true;
-    }catch(e){ console.error("禁止ワードタイムアウト失敗:",e.message); }
     try{
       const log=await ensureModLogChannel(guildId);
       if(log) await api("POST","/channels/"+log.id+"/messages",{content:"",embeds:[{
         title:"🛡️ 禁止ワード対応",
         description:"ユーザー: <@"+d.author.id+">（"+(d.author.username||"")+"）\nチャンネル: <#"+d.channel_id+">\n"
-          +"対応: "+(deleted?"メッセージ削除":"削除失敗")+" / "+(timedOut?"10分タイムアウト":"タイムアウト失敗")+"\n"
+          +"対応: "+(deleted?"メッセージ削除":"削除失敗")+"\n"
           +"内容: "+String(d.content||"").slice(0,500),
         color:0xED4245,timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}});
     }catch(e){ console.error("禁止ワードログ失敗:",e.message); }
-    console.log("禁止ワード対応: guild="+guildId+" user="+d.author.id+" deleted="+deleted+" timeout="+timedOut);
+    console.log("禁止ワード対応: guild="+guildId+" user="+d.author.id+" deleted="+deleted);
     return true;
   }catch(e){ console.error("禁止ワード処理失敗:",e.message); return false; }
 }
