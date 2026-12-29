@@ -300,8 +300,9 @@ const VERIFY_TICKET_TARGETS={
   "1582929983246967015":{verifyChannelId:"1582970783137792020",verifyTextMessageId:"1587433890006704182",inquiryChannelId:"1582970789320327169",aiChannelId:"1587473181378355370"},
 };
 const SUPPORT_TICKET_IDLE_MS=3*24*60*60*1000;
-const VERIFY_PANEL_MARKER="認証パネル（公式bot）";
-const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル（公式bot）";
+const VERIFY_PANEL_MARKER="認証パネル";
+const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル";
+const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
 function validateAnnouncementText(raw){
   const text=String(raw||"");
@@ -412,7 +413,9 @@ if (process.argv.includes("--self-test")) {
   if(verifyPanelBody().components[0].components[0].custom_id!=="verify") throw new Error("認証パネルのボタンが不正");
   if(supportTicketPanelBody().components[0].components[0].custom_id!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
-  if(smmDescriptionBody([]).content.includes("手数料込み")||!smmDescriptionBody([]).content.includes("準備中")) throw new Error("SNS拡散説明に手数料込み表記がある");
+  if(smmDescriptionBody([]).embeds[0].description.includes("手数料込み")||!smmDescriptionBody([]).embeds[0].description.includes("準備中")||smmDescriptionBody([]).embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("SNS拡散説明に手数料込み表記がある");
+  if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
+  if(JSON.stringify([verifyPanelBody(),supportTicketPanelBody()]).includes("公式bot")) throw new Error("パネルに公式bot表記が残っている");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
@@ -1340,12 +1343,12 @@ async function handleSetupVerify(d) {
 }
 
 function verifyPanelBody(){
-  return {content:"# 🔐 "+VERIFY_PANEL_MARKER+"\n\n> 下のボタンを押すと認証が完了して、サーバーのチャンネルが見えるようになります。",
+  return {content:"",embeds:[{title:"🔐 "+VERIFY_PANEL_MARKER,description:"下のボタンを押すと認証が完了して、サーバーのチャンネルが見えるようになります。",color:PANEL_EMBED_COLOR}],
     components:[{type:1,components:[{type:2,style:1,label:"認証する",custom_id:"verify"}]}],
     allowed_mentions:{parse:[]}};
 }
 function supportTicketPanelBody(){
-  return {content:"# 🎫 "+SUPPORT_TICKET_PANEL_MARKER+"\n\n> 購入・お問い合わせのチケットを作成します。\n> 下のボタンを押してください。運営とあなただけが見える専用チャンネルが開きます。",
+  return {content:"",embeds:[{title:"🎫 "+SUPPORT_TICKET_PANEL_MARKER,description:"購入・お問い合わせのチケットを作成します。\n下のボタンを押してください。運営とあなただけが見える専用チャンネルが開きます。",color:PANEL_EMBED_COLOR}],
     components:[{type:1,components:[{type:2,style:1,label:"チケットを作成",custom_id:"support-ticket-open"}]}],
     allowed_mentions:{parse:[]}};
 }
@@ -1358,7 +1361,7 @@ function supportTicketIdleExpired(ticket,now){
   const last=Number(ticket&&(ticket.lastCustomerAt||ticket.createdAt)||0);
   return !!last && Number(now||Date.now())-last>=SUPPORT_TICKET_IDLE_MS;
 }
-async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){ const markers=[marker,...(altMarkers||[])]; const hasMarker=m=>markers.some(x=>String(m.content||"").includes(x));
+async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){ const markers=[marker,...(altMarkers||[])]; const hasMarker=m=>{const texts=[String(m.content||""),...(m.embeds||[]).flatMap(e=>[e.title||"",e.description||"",(e.footer&&e.footer.text)||""])]; return markers.some(x=>texts.some(t=>t.includes(x)));};
   let mine=null;
   if(savedId){ try{ mine=await api("GET","/channels/"+channelId+"/messages/"+savedId); }catch(e){ mine=null; } }
   if(mine && !(mine.author&&mine.author.bot&&hasMarker(mine))) mine=null;
@@ -1385,8 +1388,8 @@ async function ensureVerifyTicketPanels(){
             {content:String(textMsg.content).replace("上のボタン","下のボタン"),allowed_mentions:{parse:[]}});
         }
       }catch(e){ console.error("認証文の調整失敗 "+gid+":",e.message); }
-      const verifyMsg=await ensurePanelMessage(target.verifyChannelId,saved.verifyMessageId,VERIFY_PANEL_MARKER,verifyPanelBody());
-      const ticketMsg=await ensurePanelMessage(target.inquiryChannelId,saved.ticketMessageId,SUPPORT_TICKET_PANEL_MARKER,supportTicketPanelBody());
+      const verifyMsg=await ensurePanelMessage(target.verifyChannelId,saved.verifyMessageId,VERIFY_PANEL_MARKER,verifyPanelBody(),["認証パネル（公式bot）"]);
+      const ticketMsg=await ensurePanelMessage(target.inquiryChannelId,saved.ticketMessageId,SUPPORT_TICKET_PANEL_MARKER,supportTicketPanelBody(),["チケット作成パネル（公式bot）"]);
       vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyMessageId:verifyMsg.id,
         inquiryChannelId:target.inquiryChannelId,ticketMessageId:ticketMsg.id};
       saveVending();
@@ -2959,8 +2962,8 @@ async function ensureCouponPanels(){
       const savedId=vending.config.couponPanels[gid];
       if(savedId){ try{ mine=await api("GET","/channels/"+ad.id+"/messages/"+savedId); }catch(e){ mine=null; } }
       if(!mine){ const msgs=await api("GET","/channels/"+ad.id+"/messages?limit=50");
-        mine=msgs.find(m=>m.author&&m.author.bot&&String(m.content||"").includes(COUPON_PANEL_MARKER)); }
-      const body={content:"# 🎟️ "+COUPON_PANEL_MARKER+"\n\n- **抽選を作成**：配布チャンネルに抽選を出します（当選者へクーポンをDM）\n- **クーポン生成**：金額引き／割合引きのクーポンを1枚作ります",components:couponPanelComponents(),allowed_mentions:{parse:[]}};
+        mine=msgs.find(m=>m.author&&m.author.bot&&(String(m.content||"").includes(COUPON_PANEL_MARKER)||(m.embeds||[]).some(e=>String(e.title||"").includes(COUPON_PANEL_MARKER)))); }
+      const body={content:"",embeds:[{title:"🎟️ "+COUPON_PANEL_MARKER,description:"- **抽選を作成**：配布チャンネルに抽選を出します（当選者へクーポンをDM）\n- **クーポン生成**：金額引き／割合引きのクーポンを1枚作ります",color:PANEL_EMBED_COLOR}],components:couponPanelComponents(),allowed_mentions:{parse:[]}};
       if(mine) await api("PATCH","/channels/"+ad.id+"/messages/"+mine.id,body);
       else mine=await api("POST","/channels/"+ad.id+"/messages",body);
       vending.config.couponPanels[gid]=mine.id; saveVending();
@@ -3068,7 +3071,7 @@ async function smmApi(params){
 function smmPanelBody(){
   const services=Object.values(smmStore().services);
   const cats=[...new Set(services.map(s=>s.category))];
-  return {content:"# 📈 SNS拡散・フォロ爆（フォロワー・いいね等）\n\n> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。"+(services.length?"":"\n- 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")+"\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+  return {content:"",embeds:[{title:"📈 SNS拡散・フォロ爆（フォロワー・いいね等）",description:"Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。"+(services.length?"":"\n- 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")+"\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),color:PANEL_EMBED_COLOR}],
     components:[{type:1,components:[
       {type:2,style:1,label:"購入する",custom_id:"smm-open",disabled:!services.length},
       {type:2,style:2,label:"状況確認",custom_id:"smm-status-open"},
@@ -3081,7 +3084,7 @@ function smmDescriptionBody(servicesArg){
   const priceLine=services.length
     ? "**価格：1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）**"
     : "**価格：準備が整い次第、自販機チャンネルでご案内いたします。**";
-  return {content:"# 📈 "+SMM_DESCRIPTION_MARKER+"\n\n"+
+  return {content:"",embeds:[{title:"📈 "+SMM_DESCRIPTION_MARKER,description:
     "> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n"+
     "> 減少保証あり／なしから選べます。\n\n"+
     "## ご購入の流れ\n"+
@@ -3094,7 +3097,7 @@ function smmDescriptionBody(servicesArg){
     "- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります\n"+
     "- 対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です\n"+
     "- 減少保証ありの商品は、保証期間内に減った分を補充申請できます\n\n"+
-    priceLine+"\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+    priceLine+"\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),color:PANEL_EMBED_COLOR}],
     allowed_mentions:{parse:[]}};
 }
 async function ensureSmmShopChannels(){
