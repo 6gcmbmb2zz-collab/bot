@@ -433,6 +433,75 @@ function startPublicProductsServer() {
   return server;
 }
 
+
+// ---- 手動パネルコマンドで古いパネルを残さないための共通処理 ----
+// spec: {customIds:[完全一致], customIdPrefixes:[前方一致], markers:[本文/埋め込みに含む], exactContent:"本文完全一致"}
+// bot自身の投稿だけを対象にする（客・運営の投稿は消さない）。
+function panelMessageCustomIds(m){
+  const ids=[];
+  for(const row of (m&&m.components)||[]) for(const c of (row&&row.components)||[]) if(c&&c.custom_id) ids.push(String(c.custom_id));
+  return ids;
+}
+function isPanelMessage(m,spec){
+  if(!m||!m.author||!m.author.bot||!spec) return false;
+  if(spec.exactContent!=null&&String(m.content||"")!==spec.exactContent) return false;
+  const ids=panelMessageCustomIds(m);
+  if((spec.customIds||[]).some(id=>ids.includes(id))) return true;
+  if((spec.customIdPrefixes||[]).some(pre=>ids.some(id=>id.startsWith(pre)))) return true;
+  const texts=[String(m.content||""),...(m.embeds||[]).flatMap(e=>[e.title||"",e.description||"",((e.footer||{}).text)||""])];
+  if((spec.markers||[]).some(x=>texts.some(t=>t.includes(x)))) return true;
+  return false;
+}
+// keepIds 以外の古い同種パネルを消す。savedRefs は別チャンネルに残った旧パネル用。
+async function deleteOldPanels(channelId,keepIds,spec,savedRefs){
+  const keep=new Set((keepIds||[]).map(String));
+  let deleted=0;
+  const tryDelete=async(cid,mid)=>{ if(!cid||!mid||keep.has(String(mid))) return;
+    try{ await api("DELETE","/channels/"+cid+"/messages/"+mid); deleted++; }catch(e){} };
+  try{
+    const msgs=await api("GET","/channels/"+channelId+"/messages?limit=100");
+    for(const m of (Array.isArray(msgs)?msgs:[])) if(isPanelMessage(m,spec)) await tryDelete(channelId,m.id);
+  }catch(e){ console.error("古いパネルの確認に失敗:",e.message); }
+  for(const ref of savedRefs||[]){
+    if(!ref||!ref.channelId||!ref.messageId||keep.has(String(ref.messageId))) continue;
+    if(String(ref.channelId)===String(channelId)) continue; // 上で確認済み
+    // 保存ID先は、bot投稿で同種パネルだと確認できた時だけ消す
+    try{ const m=await api("GET","/channels/"+ref.channelId+"/messages/"+ref.messageId);
+      if(isPanelMessage(m,spec)) await tryDelete(ref.channelId,ref.messageId);
+    }catch(e){}
+  }
+  return deleted;
+}
+// 新パネルを投稿してから古い同種パネルを消す（投稿失敗時にパネル無しにならない順序）
+async function postPanelReplacing(channelId,body,spec,savedRefs){
+  const msg=await api("POST","/channels/"+channelId+"/messages",body);
+  await deleteOldPanels(channelId,[msg.id],spec,savedRefs);
+  return msg;
+}
+const PANEL_SPECS={
+  verify:{customIds:["verify"]},
+  ticket:{customIds:["support-ticket-open"]},
+  smm:{customIds:["smm-open"]},
+  admin:{customIds:["admin-announcement","admin-panel-update"]},
+  guide:{customIdPrefixes:["guide-file:"],exactContent:"ガイドパネル"},
+  jisseki:{customIds:["jisseki-open"]},
+  vending:{customIds:["vending-panel-update"]},
+  coupon:{customIds:["coupon-create","coupon-lottery-create","coupon-lottery-both-create","coupon-winners-check"]},
+};
+// 合計0円の案内。クーポン割引で0円になった時だけ「全額割引」と書く。
+// 無料商品などクーポン未使用で0円の時は割引表示をしない。
+function zeroTotalPaymentNote(couponDiscount){
+  return (Number(couponDiscount)||0)>0
+    ? "クーポンで全額割引のため、お支払いはありません。下の「支払い完了」ボタンを押してください。"
+    : "お支払いはありません。下の「支払い完了」ボタンを押してください。";
+}
+// 古い入金確認ボタンを押した時の案内（追加注文・再抽選どちらでも誤解しない文面）
+function staleConfirmButtonMessage(pendingNow){
+  return "この入金確認ボタンは古いものです。追加注文や再抽選などで、確認する金額が変わっています。\n今回確認する金額は"+pendingNow+"円です。最新の投稿にある入金確認ボタンを押してください。";
+}
+// ガイドボタンは客にも見えるが、投稿は運営のみ（客が押しても案内だけ返す）
+const GUIDE_BUTTON_CUSTOMER_MESSAGE="このボタンは、運営が導入ガイドを投稿するためのものです。\nガイドをご希望の場合は、このチケットで運営へお声がけください。運営が確認してガイドをお送りします。";
+
 if (process.argv.includes("--self-test")) {
   const buttons=adminPanelComponents().flatMap(row=>row.components);
   if (sanitizeHealthText("err https://paypay.ne.jp/x a@b.com 123456789012345678 token=abc").includes("paypay")) throw new Error("health伏せ処理が不正");
@@ -492,6 +561,21 @@ if (process.argv.includes("--self-test")) {
   if(giveawayTestBody.content!=="@everyone"||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
   if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-create")) throw new Error("単店抽選ボタンが消えている");
+  if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-winners-check"&&b.label==="当選クーポン確認")) throw new Error("当選クーポン確認ボタンがない");
+  if(!staleConfirmButtonMessage(1000).includes("再抽選")||!staleConfirmButtonMessage(1000).includes("1000円")||staleConfirmButtonMessage(1000).includes("だよ")) throw new Error("古い入金確認ボタンの案内が不正");
+  if(zeroTotalPaymentNote(0).includes("割引")||!zeroTotalPaymentNote(300).includes("クーポンで全額割引")) throw new Error("合計0円の案内が不正");
+  if(!GUIDE_BUTTON_CUSTOMER_MESSAGE.includes("運営が導入ガイドを投稿")||!GUIDE_BUTTON_CUSTOMER_MESSAGE.includes("お声がけください")) throw new Error("ガイドボタンの客向け案内が不正");
+  const panelBotMsg=(id,content,customIds,embeds)=>({id,content,author:{bot:true},embeds:embeds||[],components:[{type:1,components:(customIds||[]).map(custom_id=>({type:2,custom_id}))}]});
+  if(!isPanelMessage(panelBotMsg("1","",["verify"]),PANEL_SPECS.verify)) throw new Error("認証パネル判定が不正");
+  if(isPanelMessage({id:"2",content:"",author:{bot:false},components:[{type:1,components:[{custom_id:"verify"}]}]},PANEL_SPECS.verify)) throw new Error("客の投稿をパネルと誤判定");
+  if(!isPanelMessage(panelBotMsg("3","ガイドパネル",["guide-file:01_SideInstaller.html"]),PANEL_SPECS.guide)) throw new Error("ガイドパネル判定が不正");
+  if(isPanelMessage(panelBotMsg("4","ご注文ありがとうございます",["guide-file:01_SideInstaller.html","vending-confirm:1:100"]),PANEL_SPECS.guide)) throw new Error("注文チケット投稿をガイドパネルと誤判定");
+  if(!isPanelMessage(panelBotMsg("5","",["vending-open","vending-panel-update"]),PANEL_SPECS.vending)) throw new Error("自販機パネル判定が不正");
+  if(isPanelMessage(panelBotMsg("6","",["vending-open","vending-confirm:1:100"]),PANEL_SPECS.vending)) throw new Error("注文投稿を自販機パネルと誤判定");
+  if(!isPanelMessage(panelBotMsg("7","",["smm-open"]),PANEL_SPECS.smm)||!isPanelMessage(panelBotMsg("8","",["support-ticket-open"]),PANEL_SPECS.ticket)||!isPanelMessage(panelBotMsg("9","",["admin-announcement"]),PANEL_SPECS.admin)||!isPanelMessage(panelBotMsg("10","",["jisseki-open"]),PANEL_SPECS.jisseki)||!isPanelMessage(panelBotMsg("11","# 📋 掲示板",["board_write:anon:123"]),{customIds:["board_write:anon:123"]})) throw new Error("手動パネル判定が不正");
+  const checkText=lotteryCouponCheckText({"m1":{ended:true,prize:"テスト賞品",wonAt:2000,winnerIds:["111","222"],coupon:{type:"yen",value:100},couponCodes:["DEV-AAA","DEV-BBB"],couponDmSent:[true,false],couponDmFailed:[false,true]}},{"DEV-AAA":{},"DEV-BBB":{}});
+  if(!checkText.includes("DEV-AAA")||!checkText.includes("DM送信済み")||!checkText.includes("DM失敗")||!checkText.includes("<@222>")) throw new Error("当選クーポン確認表示が不正");
+  if(lotteryCouponCheckText({},{}).includes("DEV-")) throw new Error("当選クーポン確認の空表示が不正");
   const rerollStore={"DEV-UNUSED":{usedAt:null,reservedOrderId:null},"DEV-RESERVED":{usedAt:null,reservedOrderId:"1"},"DEV-USED":{usedAt:1,reservedOrderId:null},"DEV-KEEP":{usedAt:null,reservedOrderId:null}};
   const rerollOrders={"1":{id:"1",status:"waiting",price:900,pendingAmount:900,couponCode:"DEV-RESERVED",couponDiscount:100},"2":{id:"2",status:"paid",price:900,pendingAmount:0,couponCode:null,couponUsedCode:"DEV-USED",couponDiscount:100}};
   const rerollAffected=invalidateCouponsForReroll(["DEV-UNUSED","DEV-RESERVED","DEV-USED"],rerollStore,rerollOrders);
@@ -754,10 +838,10 @@ async function handleBoardPanel(d) {
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   if(!(await boardTargetOk(d, opts.channel_id))){ await replyInteraction(d,{content:"投稿先はこのサーバーの通常チャンネルだけ指定できるよ（保護チャンネルは不可）。"}); return; }
   try {
-    await api("POST", "/channels/" + d.channel_id + "/messages", {
+    await postPanelReplacing(d.channel_id, {
       content: "# 📋 掲示板\n\n> 下のボタンから書き込めます。",
       components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名", custom_id: "board_write:anon:" + String(opts.channel_id) }, { type: 2, style: 2, label: "非匿名", custom_id: "board_write:named:" + String(opts.channel_id) }] }],
-    });
+    }, {customIds:["board_write:anon:"+String(opts.channel_id),"board_write:named:"+String(opts.channel_id)]});
     await replyInteraction(d, { content: "掲示板パネルを投稿したよ。" });
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
 }
@@ -1112,14 +1196,14 @@ function adminPanelBody(){
 async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await api("PATCH","/channels/"+d.channel_id+"/messages/"+d.message.id,adminPanelBody()); await replyInteraction(d,{content:"運営パネルを更新したよ。"});}
 async function handleAdminPanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  await api("POST", "/channels/" + d.channel_id + "/messages", adminPanelBody());
-  await replyInteraction(d, { content: "運営パネルを投稿したよ。" });
+  await postPanelReplacing(d.channel_id, adminPanelBody(), PANEL_SPECS.admin);
+  await replyInteraction(d, { content: "運営パネルを投稿したよ（古い運営パネルがあれば消したよ）。" });
 }
 async function handlePanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
-  await api("POST", "/channels/" + d.channel_id + "/messages", {
-    content: "ガイドパネル", components: guidePanelComponents() });
-  await replyInteraction(d, { content: "ガイドパネルを投稿したよ。" });
+  await postPanelReplacing(d.channel_id, {
+    content: "ガイドパネル", components: guidePanelComponents() }, PANEL_SPECS.guide);
+  await replyInteraction(d, { content: "ガイドパネルを投稿したよ（古いガイドパネルがあれば消したよ）。" });
 }
 const announcementRecent=new Map();
 const supportStatusRecent=new Map();
@@ -1503,10 +1587,11 @@ async function ensureVerifyTicketPanels(){
 async function handleVerifyPanel(d) {
   if (!(await requireAdmin(d))) return;
   if (!isShopGuild(d.guild_id) || !d.channel_id) { await replyInteraction(d, { content: "本店・2号店のサーバー内で実行してね。" }); return; }
-  const msg=await api("POST", "/channels/" + d.channel_id + "/messages", verifyPanelBody());
   if(!vending.config) vending.config={};
   if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
   const saved=vending.config.verifyTicketPanels[d.guild_id]||{};
+  const msg=await postPanelReplacing(d.channel_id, verifyPanelBody(), PANEL_SPECS.verify,
+    [{channelId:saved.verifyChannelId,messageId:saved.verifyMessageId}]);
   vending.config.verifyTicketPanels[d.guild_id]={...saved,verifyChannelId:d.channel_id,verifyMessageId:msg.id};
   saveVending();
   await replyInteraction(d, { content: "認証パネルを投稿したよ。" });
@@ -1514,10 +1599,11 @@ async function handleVerifyPanel(d) {
 async function handleTicketPanel(d) {
   if (!(await requireAdmin(d))) return;
   if (!isShopGuild(d.guild_id) || !d.channel_id) { await replyInteraction(d, { content: "本店・2号店のサーバー内で実行してね。" }); return; }
-  const msg=await api("POST", "/channels/" + d.channel_id + "/messages", supportTicketPanelBody());
   if(!vending.config) vending.config={};
   if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
   const saved=vending.config.verifyTicketPanels[d.guild_id]||{};
+  const msg=await postPanelReplacing(d.channel_id, supportTicketPanelBody(), PANEL_SPECS.ticket,
+    [{channelId:saved.inquiryChannelId,messageId:saved.ticketMessageId}]);
   vending.config.verifyTicketPanels[d.guild_id]={...saved,inquiryChannelId:d.channel_id,ticketMessageId:msg.id};
   saveVending();
   await replyInteraction(d, { content: "チケット作成パネルを投稿したよ。" });
@@ -3187,8 +3273,16 @@ function loadGiveaways() {
   catch (e) { giveaways = {}; }
   for (const [messageId, g] of Object.entries(giveaways)) {
     if (!g.ended) scheduleGiveawayEnd(messageId);
-    else if (g.coupon && g.winnerIds && g.winnerIds.length && (!Array.isArray(g.couponCodes) || g.couponCodes.length < g.winnerIds.length))
-      setTimeout(()=>deliverLotteryCoupons(g).catch(e=>console.error("抽選クーポン再送失敗:",e.message)),30000);
+    else if (g.coupon && g.winnerIds && g.winnerIds.length) {
+      // 旧データ（DM送信済みフラグなし）でコード発行済みの分は、再起動で再DMしないよう送信済み扱いにする。
+      // 実際に届いたか分からない分は、クーポンパネルの「当選クーポン確認」で運営が確認できる。
+      if (!Array.isArray(g.couponDmSent) && Array.isArray(g.couponCodes) && g.couponCodes.length >= g.winnerIds.length) {
+        g.couponDmSent = g.winnerIds.map(() => true); g.couponDmLegacy = true; saveGiveaways();
+      }
+      const sent = Array.isArray(g.couponDmSent) ? g.couponDmSent : [];
+      if (g.winnerIds.some((_, i) => !sent[i]))
+        setTimeout(()=>deliverLotteryCoupons(g).catch(e=>console.error("抽選クーポン再送失敗:",e.message)),30000);
+    }
   }
 }
 function scheduleGiveawayEnd(messageId) {
@@ -3369,7 +3463,7 @@ async function handleGiveawayReroll(d) {
       components:[{type:1,components:[{type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+o.id+":"+pending},{type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+o.id},{type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}]})
       .catch((e)=>console.error("再抽選クーポン無効化の案内投稿に失敗:",e.message));
   }
-  g.winnerIds = next; g.couponCodes = []; g.wonAt = Date.now();
+  g.winnerIds = next; g.couponCodes = []; g.couponDmSent = []; g.couponDmFailed = []; g.couponDmNoticeSent = false; g.wonAt = Date.now();
   saveGiveaways();
   await refreshGiveawayMessage(messageId);
   for (const c of giveawayChannels(g)) {
@@ -3466,6 +3560,7 @@ function couponPanelComponents(){return [{type:1,components:[
   {type:2,style:1,label:"抽選を作成",custom_id:"coupon-lottery-create"},
   {type:2,style:1,label:"両店抽選を作成",custom_id:"coupon-lottery-both-create"},
   {type:2,style:3,label:"クーポン生成",custom_id:"coupon-create"},
+  {type:2,style:2,label:"当選クーポン確認",custom_id:"coupon-winners-check"},
 ]}];}
 async function findShopChannel(guildId,bareName){
   const channels=await api("GET","/guilds/"+guildId+"/channels");
@@ -3488,10 +3583,12 @@ async function ensureCouponPanels(){
           {name:"抽選を作成",value:"この店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。",inline:true},
           {name:"両店抽選を作成",value:"本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。",inline:true},
           {name:"クーポン生成",value:"金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。",inline:true},
+          {name:"当選クーポン確認",value:"当選者・コード・DM送信状況を運営だけに見える形で確認します。\nDMを送れなかった当選者へは、チケットでコードをお渡しください。",inline:true},
         ],
         footer:{text:"クーポンは自販機のカート画面で入力できます。"}}],components:couponPanelComponents(),allowed_mentions:{parse:[]}};
       if(mine) await api("PATCH","/channels/"+ad.id+"/messages/"+mine.id,body);
       else mine=await api("POST","/channels/"+ad.id+"/messages",body);
+      await deleteOldPanels(ad.id,[mine.id],PANEL_SPECS.coupon);
       vending.config.couponPanels[gid]=mine.id; saveVending();
       console.log("クーポン・抽選パネル設置: "+gid+" "+ad.id);
     }catch(e){ console.error("クーポンパネル設置失敗 "+gid+":",e.message); }
@@ -3581,21 +3678,55 @@ async function handleLotteryBothCreateModal(d){
 async function deliverLotteryCoupons(g){
   if(!g.coupon||!g.winnerIds||!g.winnerIds.length) return;
   if(!Array.isArray(g.couponCodes)) g.couponCodes=[];
+  if(!Array.isArray(g.couponDmSent)) g.couponDmSent=[];
+  if(!Array.isArray(g.couponDmFailed)) g.couponDmFailed=[];
   const dmFailed=[];
   for(let i=0;i<g.winnerIds.length;i++){
     const uid=g.winnerIds[i];
     if(!g.couponCodes[i]){ g.couponCodes[i]=createCoupon(g.coupon.type,g.coupon.value,{source:"lottery",winnerId:uid,createdAt:g.wonAt||g.endsAt||Date.now()}); saveVending(); saveGiveaways(); }
+    if(g.couponDmSent[i]) continue; // 送信済みは再起動・再送でも再DMしない
     try{
       const dm=await api("POST","/users/@me/channels",{recipient_id:uid});
       const exp=couponExpiresAt(couponStore()[g.couponCodes[i]]);
       await api("POST","/channels/"+dm.id+"/messages",{content:"🎉 抽選に当選しました！\n\n**"+g.prize+"**\nクーポンコード: `"+g.couponCodes[i]+"`\n\n自販機の購入時にカート画面の「クーポンを使う」から入力してください。1回使い切りです。両店共通で使えます。\n有効期限は当選から30日"+(exp?"（"+couponExpiryDateLabel(exp)+"まで）":"")+"です。",allowed_mentions:{parse:[]}});
-    }catch(e){ dmFailed.push(uid); }
+      g.couponDmSent[i]=true; g.couponDmFailed[i]=false; saveGiveaways();
+    }catch(e){ g.couponDmFailed[i]=true; saveGiveaways(); dmFailed.push(uid); }
   }
-  if(dmFailed.length){
+  // DM不可の案内は1回だけ（再起動の再送で繰り返し投稿しない）
+  if(dmFailed.length&&!g.couponDmNoticeSent){
+    let posted=false;
     for(const c of giveawayChannels(g)){
-      await api("POST","/channels/"+c.channelId+"/messages",{content:dmFailed.map(id=>"<@"+id+">").join(" ")+" 当選おめでとうございます！DMを送れなかったため、運営へチケットでご連絡ください。クーポンコードはそちらでお渡しします。",allowed_mentions:{users:dmFailed,parse:[]}}).catch(()=>{});
+      const r=await api("POST","/channels/"+c.channelId+"/messages",{content:dmFailed.map(id=>"<@"+id+">").join(" ")+" 当選おめでとうございます！DMを送れなかったため、運営へチケットでご連絡ください。クーポンコードはそちらでお渡しします。",allowed_mentions:{users:dmFailed,parse:[]}}).then(()=>true).catch(()=>false);
+      if(r) posted=true;
     }
+    if(posted){ g.couponDmNoticeSent=true; saveGiveaways(); }
   }
+}
+// 運営向け: 当選者とクーポンコードの確認（DM不可の当選者へチケットで渡す用）。
+// コードはこの運営向け表示（ephemeral返信）だけに出し、公開チャンネルには出さない。
+function lotteryCouponCheckText(giveawaysObj,store){
+  const rows=[];
+  const list=Object.entries(giveawaysObj||{})
+    .filter(([,g])=>g&&g.ended&&g.coupon&&Array.isArray(g.winnerIds)&&g.winnerIds.length)
+    .sort((a,b)=>((b[1].wonAt||b[1].endsAt||0)-(a[1].wonAt||a[1].endsAt||0)))
+    .slice(0,10);
+  for(const [,g] of list){
+    rows.push("**"+g.prize+"**");
+    g.winnerIds.forEach((uid,i)=>{
+      const code=(g.couponCodes||[])[i]||null;
+      const c=code?(store||{})[code]:null;
+      const dm=(g.couponDmSent||[])[i] ? (g.couponDmLegacy?"DM送信済み扱い（旧データ・要確認）":"DM送信済み")
+        : (g.couponDmFailed||[])[i] ? "DM失敗（チケットでお渡しください）" : "DM未送信";
+      const state=!code?"コード未発行":!c?"無効（再抽選等）":c.usedAt?"使用済み":c.reservedOrderId?"予約中（注文作成済み）":isCouponExpired(c)?"期限切れ":"未使用";
+      rows.push("- <@"+uid+">："+(code?"`"+code+"`":"（なし）")+"／"+dm+"／"+state);
+    });
+  }
+  if(!rows.length) return "当選クーポンはまだありません。";
+  return ("当選クーポン確認（運営のみ・この表示だけに出ます）\n"+rows.join("\n")).slice(0,1950);
+}
+async function handleCouponWinnersCheck(d){
+  if(!(await requireAdmin(d))) return;
+  await replyInteraction(d,{content:lotteryCouponCheckText(giveaways,couponStore())});
 }
 
 
@@ -3716,7 +3847,9 @@ async function refreshSmmPanels(){
 async function handleSmmPanelCmd(d){
   if(!(await vendingAdminOnly(d))) return;
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えません。"}); return; }
-  const msg=await api("POST","/channels/"+d.channel_id+"/messages",smmPanelBody());
+  const savedSmm=smmStore().panels[d.guild_id]||{};
+  const msg=await postPanelReplacing(d.channel_id,smmPanelBody(),PANEL_SPECS.smm,
+    [{channelId:savedSmm.channelId,messageId:savedSmm.messageId}]);
   smmStore().panels[d.guild_id]={channelId:d.channel_id,messageId:msg.id};
   saveVending();
   await replyInteraction(d,{content:"SNS拡散パネルを投稿したよ。商品が0件の間は購入ボタンは押せないよ（/smm-add か /smm-import で登録してね）。"});
@@ -4888,6 +5021,10 @@ async function handleVendingPanel(d) {
     const msg=await api("POST","/channels/"+d.channel_id+"/messages",msgBody);
     ids.push(msg.id);
   }
+  const savedVendingRefs=catFilter
+    ? (((cfg.panelChannels||{})[catFilter]||{}).messageIds||[]).map(id=>({channelId:((cfg.panelChannels||{})[catFilter]||{}).channelId,messageId:id}))
+    : (cfg.panelMessageIds||[]).map(id=>({channelId:cfg.panelChannelId,messageId:id}));
+  await deleteOldPanels(d.channel_id,ids,PANEL_SPECS.vending,savedVendingRefs);
   if(catFilter){ if(!cfg.panelChannels) cfg.panelChannels={}; cfg.panelChannels[catFilter]={channelId:d.channel_id,messageIds:ids}; }
   else { cfg.panelChannelId=d.channel_id; cfg.panelMessageIds=ids; cfg.panelMessageId=ids[0]; }
   mirrorMainGuildConfig(); saveVending();
@@ -5474,7 +5611,7 @@ async function vendingFinalConfirm(d, sel) {
   const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
   for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
   if(couponF) lines.push("- **クーポン（"+couponLabel(couponF)+"）**：-"+(grossTotal-total)+"円");
-  const tail= total===0 ? "\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計：0円\n\nクーポンで全額割引のため、お支払いはありません。下の「支払い完了」ボタンを押してください。" : "\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
+  const tail= total===0 ? "\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計：0円\n\n"+zeroTotalPaymentNote(grossTotal-total) : "\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
     "\n\n**1. 下のリンクをタップしてください**\n"+paymentText+
     "\n\n**2. 金額に「"+total+"」と入力して送金してください**"+
     "\n※金額を間違えると確認に時間がかかります。"+
@@ -5721,8 +5858,8 @@ async function handleVendingPayModal(d) {
 
 async function handleJissekiPanel(d){
   if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
-  await api("POST","/channels/"+d.channel_id+"/messages",{content:"",embeds:[{title:"🏆 実績報告フォーム",color:PANEL_EMBED_COLOR,description:"購入した商品の実績を報告してください。",fields:[{name:"入力内容",value:"商品名・個数・感想・評価（1〜5）",inline:true},{name:"ご注意",value:"報告は10分に1回までです。",inline:true}],footer:{text:"ご報告ありがとうございます。"}}],components:[{type:1,components:[{type:2,style:1,label:"実績を報告する",custom_id:"jisseki-open"}]}],allowed_mentions:{parse:[]}});
-  await replyInteraction(d,{content:"実績報告パネルを投稿したよ。"});
+  await postPanelReplacing(d.channel_id,{content:"",embeds:[{title:"🏆 実績報告フォーム",color:PANEL_EMBED_COLOR,description:"購入した商品の実績を報告してください。",fields:[{name:"入力内容",value:"商品名・個数・感想・評価（1〜5）",inline:true},{name:"ご注意",value:"報告は10分に1回までです。",inline:true}],footer:{text:"ご報告ありがとうございます。"}}],components:[{type:1,components:[{type:2,style:1,label:"実績を報告する",custom_id:"jisseki-open"}]}],allowed_mentions:{parse:[]}},PANEL_SPECS.jisseki);
+  await replyInteraction(d,{content:"実績報告パネルを投稿したよ（古い実績報告パネルがあれば消したよ）。"});
 }
 async function handleJissekiOpen(d){
   const field=(id,label,style,max)=>({type:1,components:[{type:4,custom_id:id,label,style,required:true,max_length:max}]});
@@ -5871,7 +6008,7 @@ async function handleKousin(d) {
 }
 const guideRunning=new Set();
 async function handleGuideFile(d, fileName) {
-  if (!isAdmin(d)) { await replyInteraction(d, { content: "ガイドの表示は運営だけができます。運営にご連絡ください。" }); return; }
+  if (!isAdmin(d)) { await replyInteraction(d, { content: GUIDE_BUTTON_CUSTOMER_MESSAGE }); return; }
   const guideKey=d.channel_id+":"+fileName;
   if(guideRunning.has(guideKey)){ await replyInteraction(d,{content:"ガイド投稿中です。少しお待ちください。"}); return; }
   guideRunning.add(guideKey);
@@ -6029,7 +6166,7 @@ async function handleVendingConfirm(d) {
   if(o.status!=="waiting"&&o.status!=="confirming"){await replyInteraction(d,{content:"この注文はもう処理済みです（"+o.status+"）。"});return;}
   const pendingNow=o.pendingAmount!=null?o.pendingAmount:Math.max(0,(o.price||0)-(o.paidAmount||0));
   if(confirmParts[2]!=null && Number(confirmParts[2])!==pendingNow){
-    await replyInteraction(d,{content:"追加注文で金額が変わっているよ。今回確認する金額は"+pendingNow+"円だよ。最新の入金確認ボタン（追加注文の投稿にある方）を押してね。"});return;
+    await replyInteraction(d,{content:staleConfirmButtonMessage(pendingNow)});return;
   }
   await deferInteraction(d);
   const items=o.itemSnapshots&&o.itemSnapshots.length?o.itemSnapshots:(o.productIds||[o.productId]).map(id=>vending.products[id]).filter(Boolean);
@@ -6479,6 +6616,8 @@ function connect() {
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("admin-support-status:")) {
         try { await handleAdminSupportStatus(d, String(d.data.custom_id).slice("admin-support-status:".length)); } catch (e) { console.error("admin-support-statusに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-panel-update") { try{await handleAdminPanelUpdate(d);}catch(e){console.error(e.message);} } else if (d.type === 3 && d.data && ["admin-strip-channel","admin-strip-version","admin-del-buyer-roles","admin-fix-buyer","admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(d.data.custom_id)) { try{await replyInteraction(d,{content:"この旧ボタンは使えないよ。運営パネルを更新してね。"});}catch(e){}
+      } else if (d.type === 3 && d.data && d.data.custom_id === "coupon-winners-check") {
+        try { await handleCouponWinnersCheck(d); } catch (e) { console.error("当選クーポン確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "coupon-create") {
         try { await handleCouponCreateOpen(d); } catch (e) { console.error("クーポン生成に失敗:", e.message); }
       } else if (d.type === 5 && d.data && d.data.custom_id === "coupon-create-modal") {
@@ -6684,7 +6823,7 @@ function connect() {
       } else if (d.type === 3 && d.data && d.data.custom_id === "ranking-update") {
         try { await handleRankingUpdate(d); } catch (e) { console.error(e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "paypay-link-post") {
-        try { if (!isAdmin(d)) { await replyInteraction(d, { content: "運営だけができるよ。" }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; const payText2=(pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : ""; if(!payText2){ await editDeferred(d, "支払いリンクが未設定だよ。古いリンクは投稿してないよ。"); } else { await api("POST", "/channels/" + d.channel_id + "/messages", { content: payText2, allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
+        try { if (!isAdmin(d)) { await replyInteraction(d, { content: GUIDE_BUTTON_CUSTOMER_MESSAGE }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; const payText2=(pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : ""; if(!payText2){ await editDeferred(d, "支払いリンクが未設定だよ。古いリンクは投稿してないよ。"); } else { await api("POST", "/channels/" + d.channel_id + "/messages", { content: payText2, allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
