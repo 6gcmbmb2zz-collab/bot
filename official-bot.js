@@ -4452,11 +4452,6 @@ function vendingPanelComponents() {
       { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
       { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
     ] },
-    { type: 1, components: [
-      { type: 2, style: 1, label: "SNS拡散（フォロワー・いいね）", custom_id: "smm-open" },
-      { type: 2, style: 2, label: "SNS拡散の状況確認", custom_id: "smm-status-open" },
-      { type: 2, style: 2, label: "減少補充の申請", custom_id: "smm-refill-open" },
-    ] },
   ];
 }
 async function vendingRefreshPanel() {
