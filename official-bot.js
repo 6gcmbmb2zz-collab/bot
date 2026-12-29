@@ -481,6 +481,7 @@ async function registerCommands() {
 }
 
 async function replyInteraction(d, data) {
+  if (d && d.__testControl) { d.__testReply = data; return; }
   const body=Object.assign({ flags: 64, allowed_mentions:{parse:[]} }, data);
   if(typeof body.content==="string"&&body.content.length>2000) body.content=body.content.slice(0,1990)+"…";
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", { type: 4, data: body });
@@ -1099,6 +1100,7 @@ const SHOP_LAYOUT = [
 ];
 
 async function deferInteraction(d) {
+  if (d && d.__testControl) return;
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 5,
     data: { flags: 64 },
@@ -1106,6 +1108,7 @@ async function deferInteraction(d) {
 }
 
 async function editDeferred(d, content) {
+  if (d && d.__testControl) { d.__testReply = { content }; return; }
   await api("PATCH", "/webhooks/" + d.application_id + "/" + d.token + "/messages/@original", {
     content:String(content).slice(0,2000), allowed_mentions:{parse:[]},
   });
@@ -4710,6 +4713,33 @@ function connect() {
             mirrorMainGuildConfig();
             if (!saveVending()) throw new Error("save failed");
             result = "paypay set";
+          } else if (cmd.action === "vending-test-order") {
+            // 影響を出さないテスト注文: 運営本人の isTest 注文だけを作り、入金確認まで進める。
+            // isTest 注文は売上・在庫・ランキング・実績・ログに計上されない。
+            normalizeVending();
+            const cfg = guildVendingConfig(MAIN_GUILD_ID);
+            const userId = cfg && cfg.notifyUserId;
+            const product = Object.values(vending.products).find(x => x.name === "PSVitaエミュレータ");
+            if (!userId || !product) throw new Error("test order prerequisites missing");
+            const checkoutId = Math.random().toString(36).slice(2, 12);
+            vendingSelections.set(userId, { productIds: [product.id], quantities: [1], unitPrices: [product.price],
+              permanentIds: [product.id], permanentConfirmed: true, payType: "money", guildId: MAIN_GUILD_ID,
+              generation: 1, checkoutId, expires: Date.now() + 10 * 60 * 1000 });
+            const fake = { __testControl: true, guild_id: MAIN_GUILD_ID, channel_id: d.channel_id,
+              application_id: botUserId, member: { user: { id: userId }, permissions: "8" },
+              data: { custom_id: "vending-pay-modal:1:" + checkoutId,
+                components: [{ components: [{ custom_id: "paypay_link", value: "daiki.chibi@icloud.com" }] }] } };
+            const seqBefore = vending.seq;
+            await withVendingLock(() => handleVendingPayModal(fake));
+            const order = Object.values(vending.orders).find(o => o.isTest && o.userId === userId && (o.processedCheckoutIds || []).includes(checkoutId));
+            if (!order) throw new Error("test order was not created: " + JSON.stringify(fake.__testReply || {}).slice(0, 200));
+            const confirmFake = { __testControl: true, guild_id: MAIN_GUILD_ID, channel_id: order.channelId,
+              application_id: botUserId, member: { user: { id: userId }, permissions: "8" },
+              data: { custom_id: "vending-confirm:" + order.id + ":" + order.pendingAmount } };
+            await withVendingLock(() => handleVendingConfirm(confirmFake));
+            result = "test-order id=" + order.id + " channel=" + order.channelId + " total=" + order.price
+              + " status=" + order.status + " isTest=" + !!order.isTest
+              + " seqBefore=" + seqBefore + " roleFailures=" + JSON.stringify(order.roleFailures || []);
           } else if (cmd.action === "paypay-status") {
             normalizeVending();
             const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
