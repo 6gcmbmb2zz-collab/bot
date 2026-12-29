@@ -195,6 +195,17 @@ const COMMANDS = [
     type: 1, default_member_permissions: "8",
   },
   {
+    name: "invites",
+    description: "招待数を確認する",
+    type: 1,
+    options: [{ name: "user", description: "確認するユーザー（省略で自分）", type: 6, required: false }],
+  },
+  {
+    name: "invite-ranking",
+    description: "招待数ランキングを更新する（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -304,6 +315,38 @@ const VERIFY_PANEL_MARKER="認証パネル";
 const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル";
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
+// 禁止ワード自動モデレーション＋招待トラッカー＋入退室ログ（R.BOT / Invite Tracker / Unify の置き換え）
+const BANNED_WORDS=["詐欺"];
+const BANNED_WORD_TIMEOUT_MS=10*60*1000;
+const INVITE_RANKING_MARKER="招待数ランキング";
+const MOD_TARGETS={
+  "1543966492549320707":{inviteChannelId:"1581258422781874186",joinChannelId:"1581328529956675767",leaveChannelId:"1585667244786978856",opsCategoryId:"1581248683574304808"},
+  "1582929983246967015":{inviteChannelId:"1582970808987418704",joinChannelId:"1583067708600356874",leaveChannelId:"1585667251074498630",opsCategoryId:"1582970760689885224"},
+};
+function containsBannedWord(content){
+  const text=String(content||"");
+  return BANNED_WORDS.some(w=>text.includes(w));
+}
+function inviteNetCount(c){
+  if(!c) return 0;
+  return (Number(c.regular)||0)-(Number(c.left)||0)-(Number(c.fake)||0)+(Number(c.bonus)||0);
+}
+function parseInviteLeaderboard(text){
+  const out={};
+  const re=/<@!?(\d{15,20})>[^\n]*?\*\*(\d+)\*\*\s*invites\.\s*\(\*\*(\d+)\*\*\s*regular,\s*\*\*(\d+)\*\*\s*left,\s*\*\*(\d+)\*\*\s*fake,\s*\*\*(\d+)\*\*\s*bonus\)/g;
+  let m;
+  while((m=re.exec(String(text||"")))){
+    out[m[1]]={regular:Number(m[3]),left:Number(m[4]),fake:Number(m[5]),bonus:Number(m[6])};
+  }
+  return out;
+}
+function formatDurationJa(ms){
+  const sec=Math.max(0,Math.floor(Number(ms||0)/1000));
+  const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),min=Math.floor(sec%3600/60);
+  if(d>0) return d+"日 "+h+"時間 "+min+"分";
+  if(h>0) return h+"時間 "+min+"分";
+  return min+"分";
+}
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -416,6 +459,12 @@ if (process.argv.includes("--self-test")) {
   if(smmDescriptionBody([]).embeds[0].description.includes("手数料込み")||!smmDescriptionBody([]).embeds[0].description.includes("準備中")||smmDescriptionBody([]).embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("SNS拡散説明に手数料込み表記がある");
   if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
   if(JSON.stringify([verifyPanelBody(),supportTicketPanelBody()]).includes("公式bot")) throw new Error("パネルに公式bot表記が残っている");
+  if(!containsBannedWord("これは詐欺です")||containsBannedWord("詐＃・迷惑報告")||containsBannedWord("普通の文")) throw new Error("禁止ワード判定が不正");
+  const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
+  if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
+  if(!COMMANDS.some(c=>c.name==="invites")||!COMMANDS.some(c=>c.name==="invite-ranking"&&c.default_member_permissions==="8")) throw new Error("招待コマンドがない");
+  if(Object.keys(MOD_TARGETS).length!==2||Object.values(MOD_TARGETS).some(t=>!t.inviteChannelId||!t.joinChannelId||!t.leaveChannelId||!t.opsCategoryId)) throw new Error("モデレーション設置先が不正");
+  if(formatDurationJa(90061000)!=="1日 1時間 1分"||formatDurationJa(60000)!=="1分") throw new Error("在籍期間表示が不正");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
@@ -1533,6 +1582,309 @@ async function checkSupportTicketsIdle(){
     await closeSupportTicket(channelId,"idle-3days");
   }
 }
+
+
+// ---- 禁止ワード・招待トラッカー・入退室ログ ----
+function inviteTrackerStore(){
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.inviteTracker)) vending.config.inviteTracker={};
+  if(!isPlainObject(vending.config.inviteTracker.guilds)) vending.config.inviteTracker.guilds={};
+  return vending.config.inviteTracker;
+}
+function inviteGuildStore(guildId){
+  const store=inviteTrackerStore();
+  const gid=String(guildId);
+  if(!isPlainObject(store.guilds[gid])) store.guilds[gid]={invites:{},counts:{},members:{},rankingMessageId:null,seededAt:null};
+  const g=store.guilds[gid];
+  if(!isPlainObject(g.invites)) g.invites={};
+  if(!isPlainObject(g.counts)) g.counts={};
+  if(!isPlainObject(g.members)) g.members={};
+  return g;
+}
+function inviteCountOf(g,userId){
+  const id=String(userId);
+  if(!isPlainObject(g.counts[id])) g.counts[id]={regular:0,left:0,fake:0,bonus:0};
+  return g.counts[id];
+}
+async function fetchGuildInvites(guildId){
+  const list=await api("GET","/guilds/"+guildId+"/invites");
+  const out={};
+  for(const inv of Array.isArray(list)?list:[]){
+    if(!inv||!inv.code) continue;
+    out[String(inv.code)]={uses:Number(inv.uses)||0,inviterId:inv.inviter?String(inv.inviter.id):null,
+      maxUses:Number(inv.max_uses)||0,expiresAt:inv.expires_at||null};
+  }
+  return out;
+}
+async function refreshInviteCache(guildId){
+  const g=inviteGuildStore(guildId);
+  g.invites=await fetchGuildInvites(guildId);
+  saveVending();
+  return g.invites;
+}
+function inviteRankingBody(guildId){
+  const g=inviteGuildStore(guildId);
+  const rows=Object.entries(g.counts)
+    .map(([userId,c])=>({userId,net:inviteNetCount(c),c}))
+    .filter(r=>r.net!==0||(Number(r.c.regular)||0)>0)
+    .sort((a,b)=>b.net-a.net||(Number(b.c.regular)||0)-(Number(a.c.regular)||0))
+    .slice(0,20);
+  const lines=rows.length
+    ? rows.map((r,i)=>"`"+(i+1)+". ` <@"+r.userId+"> • **"+r.net+"** invites. (**"+(Number(r.c.regular)||0)+"** regular, **"+(Number(r.c.left)||0)+"** left, **"+(Number(r.c.fake)||0)+"** fake, **"+(Number(r.c.bonus)||0)+"** bonus)")
+    : ["まだ招待の記録がありません。"];
+  return {content:"",embeds:[{title:"👥 "+INVITE_RANKING_MARKER,description:lines.join("\n"),color:PANEL_EMBED_COLOR,
+    footer:{text:"/invites で自分の招待数を確認できます"}}],allowed_mentions:{parse:[]}};
+}
+async function updateInviteRanking(guildId){
+  const target=MOD_TARGETS[String(guildId)]; if(!target) return null;
+  const g=inviteGuildStore(guildId);
+  const msg=await ensurePanelMessage(target.inviteChannelId,g.rankingMessageId,INVITE_RANKING_MARKER,inviteRankingBody(guildId));
+  g.rankingMessageId=msg.id; saveVending();
+  return msg;
+}
+async function seedInviteCounts(guildId){
+  const g=inviteGuildStore(guildId);
+  if(g.seededAt) return false;
+  const target=MOD_TARGETS[String(guildId)]; if(!target) return false;
+  try{
+    const msgs=await api("GET","/channels/"+target.inviteChannelId+"/messages?limit=50");
+    const old=(Array.isArray(msgs)?msgs:[]).find(m=>m.author&&String(m.author.id)==="720351927581278219"
+      &&(m.embeds||[]).some(e=>String(e.description||"").includes("invites.")));
+    if(old){
+      const text=(old.embeds||[]).map(e=>String(e.description||"")).join("\n");
+      const parsed=parseInviteLeaderboard(text);
+      for(const [userId,c] of Object.entries(parsed)){
+        const cur=inviteCountOf(g,userId);
+        cur.regular=Math.max(Number(cur.regular)||0,c.regular);
+        cur.left=Math.max(Number(cur.left)||0,c.left);
+        cur.fake=Math.max(Number(cur.fake)||0,c.fake);
+        cur.bonus=Math.max(Number(cur.bonus)||0,c.bonus);
+      }
+      g.seededFromMessageId=old.id;
+      console.log("招待数引き継ぎ: "+guildId+" "+Object.keys(parsed).length+"人分");
+    }
+  }catch(e){ console.error("招待数引き継ぎ失敗 "+guildId+":",e.message); }
+  g.seededAt=Date.now(); saveVending();
+  return true;
+}
+async function ensureModLogChannel(guildId){
+  const gid=String(guildId);
+  const target=MOD_TARGETS[gid]; if(!target) return null;
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.modLogChannels)) vending.config.modLogChannels={};
+  const saved=vending.config.modLogChannels[gid];
+  if(saved){ try{ const ch=await api("GET","/channels/"+saved); if(ch&&String(ch.guild_id)===gid) return ch; }catch(e){} }
+  const channels=await api("GET","/guilds/"+gid+"/channels");
+  const existing=(Array.isArray(channels)?channels:[]).find(c=>c.type===0&&bareChannelName(c.name)==="モデレーションログ");
+  if(existing){ vending.config.modLogChannels[gid]=existing.id; saveVending(); return existing; }
+  const cat=(Array.isArray(channels)?channels:[]).find(c=>String(c.id)===target.opsCategoryId);
+  const overwrites=withBotChannelOverwrite(cat?cloneOverwrites(cat):[{id:gid,type:0,allow:"0",deny:"1024"}],botUserId);
+  const ch=await api("POST","/guilds/"+gid+"/channels",{name:"〔🛡️〕┊モデレーションログ",type:0,
+    parent_id:target.opsCategoryId,permission_overwrites:overwrites});
+  vending.config.modLogChannels[gid]=ch.id; saveVending();
+  console.log("モデレーションログ作成: "+gid+" "+ch.id);
+  return ch;
+}
+async function ensureModerationSetup(){
+  for(const gid of SHOP_GUILD_IDS){
+    try{
+      await seedInviteCounts(gid);
+      await refreshInviteCache(gid);
+      await ensureModLogChannel(gid);
+      await updateInviteRanking(gid);
+      console.log("禁止ワード・招待・入退室ログ準備OK: "+gid);
+    }catch(e){ console.error("モデレーション準備失敗 "+gid+":",e.message); }
+  }
+}
+const guildRolesCache=new Map(); // guildId -> {at, roles}
+async function guildRoles(guildId){
+  const gid=String(guildId);
+  const hit=guildRolesCache.get(gid);
+  if(hit&&Date.now()-hit.at<10*60*1000) return hit.roles;
+  const roles=await api("GET","/guilds/"+gid+"/roles");
+  const list=Array.isArray(roles)?roles:[];
+  guildRolesCache.set(gid,{at:Date.now(),roles:list});
+  return list;
+}
+async function isModerationExempt(guildId,member,userId){
+  const cfg=guildVendingConfig(guildId);
+  if(cfg&&cfg.notifyUserId&&String(cfg.notifyUserId)===String(userId)) return true;
+  let roleIds=(member&&member.roles)||[];
+  if(!roleIds.length){
+    try{ const m=await api("GET","/guilds/"+guildId+"/members/"+userId); roleIds=m.roles||[]; }catch(e){}
+  }
+  if(!roleIds.length) return false;
+  try{
+    const roles=await guildRoles(guildId);
+    for(const role of roles){
+      if(!roleIds.includes(role.id)) continue;
+      if(isStaffRoleName(role.name)) return true;
+      try{ if((BigInt(role.permissions||"0")&8n)===8n) return true; }catch(e){}
+    }
+  }catch(e){}
+  return false;
+}
+async function handleBannedWordMessage(d){
+  try{
+    const guildId=String(d.guild_id||"");
+    if(!isShopGuild(guildId)||!d.author||d.author.bot) return false;
+    if(String(d.author.id)===String(botUserId)) return false;
+    if(!containsBannedWord(d.content)) return false;
+    // チケット・購入者専用・触らない指定カテゴリ配下は対象外（相談・報告の文脈を消さない）
+    if(!ticketChannelParents.has(d.channel_id)) await refreshTicketChannelParents(guildId);
+    const parentId=String(ticketChannelParents.get(d.channel_id)||"");
+    if(BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(parentId)) return false;
+    const cfg=guildVendingConfig(guildId);
+    if(cfg&&parentId&&[cfg.categoryId,cfg.buyerCategoryId].filter(Boolean).map(String).includes(parentId)) return false;
+    const target=MOD_TARGETS[guildId];
+    if(target&&[target.opsCategoryId].includes(parentId)) return false;
+    if(vending.config&&isPlainObject(vending.config.modLogChannels)
+      &&String(vending.config.modLogChannels[guildId]||"")===String(d.channel_id)) return false;
+    if(supportTicketStore()[d.channel_id]) return false;
+    if(await isModerationExempt(guildId,d.member,d.author.id)) return false;
+    let deleted=false,timedOut=false;
+    try{ await api("DELETE","/channels/"+d.channel_id+"/messages/"+d.id); deleted=true; }
+    catch(e){ console.error("禁止ワード削除失敗:",e.message); }
+    try{
+      await api("PATCH","/guilds/"+guildId+"/members/"+d.author.id,
+        {communication_disabled_until:new Date(Date.now()+BANNED_WORD_TIMEOUT_MS).toISOString()});
+      timedOut=true;
+    }catch(e){ console.error("禁止ワードタイムアウト失敗:",e.message); }
+    try{
+      const log=await ensureModLogChannel(guildId);
+      if(log) await api("POST","/channels/"+log.id+"/messages",{content:"",embeds:[{
+        title:"🛡️ 禁止ワード対応",
+        description:"ユーザー: <@"+d.author.id+">（"+(d.author.username||"")+"）\nチャンネル: <#"+d.channel_id+">\n"
+          +"対応: "+(deleted?"メッセージ削除":"削除失敗")+" / "+(timedOut?"10分タイムアウト":"タイムアウト失敗")+"\n"
+          +"内容: "+String(d.content||"").slice(0,500),
+        color:0xED4245,timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}});
+    }catch(e){ console.error("禁止ワードログ失敗:",e.message); }
+    console.log("禁止ワード対応: guild="+guildId+" user="+d.author.id+" deleted="+deleted+" timeout="+timedOut);
+    return true;
+  }catch(e){ console.error("禁止ワード処理失敗:",e.message); return false; }
+}
+const inviteSurplus=new Map(); // 同時入室で使用回数が複数増えた分の繰り越し
+function snowflakeCreatedMs(id){
+  try{ return Number((BigInt(String(id))>>22n)+1420070400000n); }catch(e){ return 0; }
+}
+async function handleMemberJoinLog(d){
+  const guildId=String(d.guild_id||"");
+  if(!isShopGuild(guildId)||!d.user) return;
+  const userId=String(d.user.id);
+  const g=inviteGuildStore(guildId);
+  let inviterId=null,inviteCode=null;
+  const surplus=inviteSurplus.get(guildId);
+  if(surplus&&surplus.length){
+    const item=surplus[0];
+    inviterId=item.inviterId; inviteCode=item.code;
+    if(--item.count<=0) surplus.shift();
+  }
+  try{
+    const before=g.invites||{};
+    const after=await fetchGuildInvites(guildId);
+    if(!inviterId) for(const [code,inv] of Object.entries(after)){
+      const prev=before[code];
+      if(prev&&inv.uses>prev.uses){
+        inviterId=inv.inviterId; inviteCode=code;
+        const extra=inv.uses-prev.uses-1;
+        if(extra>0){
+          if(!inviteSurplus.has(guildId)) inviteSurplus.set(guildId,[]);
+          inviteSurplus.get(guildId).push({inviterId:inv.inviterId,code,count:extra});
+        }
+        break;
+      }
+    }
+    if(!inviterId){
+      for(const [code,prev] of Object.entries(before)){
+        if(!after[code]&&prev.maxUses>0&&prev.uses+1>=prev.maxUses){ inviterId=prev.inviterId; inviteCode=code; break; }
+      }
+    }
+    g.invites=after;
+  }catch(e){ console.error("招待特定失敗 "+guildId+":",e.message); }
+  const joinedAt=d.joined_at?Date.parse(d.joined_at):Date.now();
+  const accountAgeMs=Date.now()-snowflakeCreatedMs(userId);
+  const fake=accountAgeMs<7*24*60*60*1000||!!g.members[userId];
+  if(inviterId&&inviterId!==userId){
+    const c=inviteCountOf(g,inviterId);
+    c.regular=(Number(c.regular)||0)+1;
+    if(fake) c.fake=(Number(c.fake)||0)+1;
+  }
+  g.members[userId]={inviterId:inviterId||null,inviteCode:inviteCode||null,joinedAt,fake,leftAt:null};
+  saveVending();
+  const target=MOD_TARGETS[guildId];
+  if(target){
+    try{
+      let memberCount=null;
+      try{ const guild=await api("GET","/guilds/"+guildId+"?with_counts=true"); memberCount=guild.approximate_member_count; }catch(e){}
+      const createdMs=snowflakeCreatedMs(userId);
+      const desc="<@"+userId+"> がサーバーに参加しました\n\n"
+        +"👤 **招待者:** "+(inviterId?"<@"+inviterId+">":"不明")+"\n"
+        +"🕰️ **アカウント作成からの経過:**\n"+(createdMs?new Date(createdMs).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})+" JST\n経過: "+formatDurationJa(accountAgeMs):"不明")+"\n"
+        +(memberCount?"\n👥 **現在のサーバー人数:** "+memberCount:"");
+      await api("POST","/channels/"+target.joinChannelId+"/messages",{content:"",embeds:[{
+        description:desc,color:0x2ECC71,timestamp:new Date(joinedAt).toISOString(),
+        thumbnail:d.user.avatar?{url:"https://cdn.discordapp.com/avatars/"+userId+"/"+d.user.avatar+".png"}:undefined}],
+        allowed_mentions:{parse:[]}});
+    }catch(e){ console.error("入室ログ投稿失敗 "+guildId+":",e.message); }
+  }
+  try{ await updateInviteRanking(guildId); }catch(e){ console.error("招待ランキング更新失敗:",e.message); }
+}
+async function handleMemberLeaveLog(d){
+  const guildId=String(d.guild_id||"");
+  if(!isShopGuild(guildId)||!d.user) return;
+  const userId=String(d.user.id);
+  const g=inviteGuildStore(guildId);
+  const rec=g.members[userId]||null;
+  const now=Date.now();
+  if(rec&&rec.inviterId&&!rec.leftAt){
+    const c=inviteCountOf(g,rec.inviterId);
+    c.left=(Number(c.left)||0)+1;
+  }
+  if(rec){ rec.leftAt=now; }
+  saveVending();
+  const target=MOD_TARGETS[guildId];
+  if(target){
+    try{
+      const desc="<@"+userId+">（"+(d.user.username||"")+"）がサーバーから退出しました\n\n"
+        +"👤 **招待者:** "+(rec&&rec.inviterId?"<@"+rec.inviterId+">":"不明")+"\n"
+        +"🕰️ **在籍期間:** "+(rec&&rec.joinedAt?formatDurationJa(now-rec.joinedAt):"不明");
+      await api("POST","/channels/"+target.leaveChannelId+"/messages",{content:"",embeds:[{
+        description:desc,color:0xED4245,timestamp:new Date(now).toISOString(),
+        thumbnail:d.user.avatar?{url:"https://cdn.discordapp.com/avatars/"+userId+"/"+d.user.avatar+".png"}:undefined}],
+        allowed_mentions:{parse:[]}});
+    }catch(e){ console.error("退室ログ投稿失敗 "+guildId+":",e.message); }
+  }
+  try{ await updateInviteRanking(guildId); }catch(e){ console.error("招待ランキング更新失敗:",e.message); }
+}
+async function handleInvitesCommand(d){
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のサーバー内で実行してね。"}); return; }
+  const opts=vendingOpts(d);
+  const userId=String(opts.user||(d.member&&d.member.user&&d.member.user.id)||"");
+  const g=inviteGuildStore(d.guild_id);
+  const c=g.counts[userId]||{regular:0,left:0,fake:0,bonus:0};
+  await replyInteraction(d,{content:"<@"+userId+"> の招待数: **"+inviteNetCount(c)+"** invites. (**"+(Number(c.regular)||0)+"** regular, **"+(Number(c.left)||0)+"** left, **"+(Number(c.fake)||0)+"** fake, **"+(Number(c.bonus)||0)+"** bonus)"});
+}
+async function handleInviteRankingCommand(d){
+  if(!(await requireAdmin(d))) return;
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のサーバー内で実行してね。"}); return; }
+  await refreshInviteCache(d.guild_id).catch(()=>{});
+  await updateInviteRanking(d.guild_id);
+  await replyInteraction(d,{content:"招待数ランキングを更新したよ。"});
+}
+async function moderationStatusText(){
+  const parts=[];
+  for(const gid of SHOP_GUILD_IDS){
+    const g=inviteGuildStore(gid);
+    const top=Object.entries(g.counts).map(([u,c])=>[u,inviteNetCount(c)]).sort((a,b)=>b[1]-a[1])[0];
+    parts.push(gid+" seeded="+(g.seededAt?"yes":"no")+" counts="+Object.keys(g.counts).length
+      +" invitesCache="+Object.keys(g.invites||{}).length
+      +" rankingMsg="+(g.rankingMessageId||"-")
+      +" modLog="+((vending.config.modLogChannels||{})[gid]||"-")
+      +" top="+(top?top[0]+":"+top[1]:"-"));
+  }
+  return parts.join(" | ");
+}
+
 
 // /setup-talk の固定対象。指定カテゴリとその中は一切触らない。
 const TALK_SKIP_CATEGORY_IDS = new Set(["1581570613988818984", "1581252779140325427"]);
@@ -3632,7 +3984,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","inviteTracker","modLogChannels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -5596,7 +5948,7 @@ function connect() {
         op: 2, // Identify
         d: {
           token,
-          intents: 1 | 2 | 512 | 32768, // Guilds + GuildMembers（入室禁止対象の即BAN用） + GuildMessages + MessageContent（purge-word用）
+          intents: 1 | 2 | 64 | 512 | 32768, // Guilds + GuildMembers（即BAN・入退室ログ用） + GuildInvites（招待トラッカー用） + GuildMessages + MessageContent（禁止ワード用）
           properties: { os: "linux", browser: "official-bot-starter", device: "official-bot-starter" },
         },
       }));
@@ -5636,7 +5988,20 @@ function connect() {
       if (d.user && BANNED_USER_IDS.has(String(d.user.id))) {
         try { await banBannedUser(d.guild_id, d.user.id); }
         catch (e) { console.error("入室禁止対象の即BANに失敗 guild=" + d.guild_id + ": " + e.message); }
+      } else {
+        try { await withVendingLock(() => handleMemberJoinLog(d)); }
+        catch (e) { console.error("入室ログ・招待記録に失敗 guild=" + d.guild_id + ": " + e.message); }
       }
+    } else if (op === 0 && t === "GUILD_MEMBER_REMOVE") {
+      try { await withVendingLock(() => handleMemberLeaveLog(d)); }
+      catch (e) { console.error("退室ログに失敗 guild=" + d.guild_id + ": " + e.message); }
+    } else if (op === 0 && (t === "INVITE_CREATE" || t === "INVITE_DELETE")) {
+      if (isShopGuild(d.guild_id)) {
+        try { await withVendingLock(() => refreshInviteCache(d.guild_id)); }
+        catch (e) { console.error("招待キャッシュ更新に失敗 guild=" + d.guild_id + ": " + e.message); }
+      }
+    } else if (op === 0 && t === "MESSAGE_UPDATE") {
+      if (d.content) { try { await handleBannedWordMessage(d); } catch (e) { console.error("禁止ワード処理に失敗:", e.message); } }
     } else if (op === 0 && t === "MESSAGE_CREATE") {
       // 自分自身が制御チャンネルへ投稿した命令だけ受け付ける（PayPayリンク差し替え用）
       if (d.author && String(d.author.id) === String(botUserId) && String(d.channel_id) === "1586354538422603818"
@@ -5692,6 +6057,8 @@ function connect() {
             result = await withVendingLock(() => smmControlStatus());
           } else if (cmd.action === "smm-import-curated") {
             result = await withVendingLock(() => smmControlImport());
+          } else if (cmd.action === "moderation-status") {
+            result = await withVendingLock(async () => { await ensureModerationSetup(); return moderationStatusText(); });
           } else if (cmd.action === "paypay-status") {
             normalizeVending();
             const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
@@ -5702,6 +6069,7 @@ function connect() {
           await api("POST", "/channels/" + d.channel_id + "/messages", { content: "OFFICIAL_RESULT_V1 - error " + e.message, allowed_mentions: { parse: [] } }).catch(() => {});
         }
       }
+      if (await handleBannedWordMessage(d)) return;
       try{ const st=supportTicketStore()[d.channel_id];
         if(st&&!st.closedAt&&d.author&&!d.author.bot&&String(st.userId)===String(d.author.id)&&Date.now()-(st.lastCustomerAt||0)>60000){
           st.lastCustomerAt=Date.now(); saveVending();
@@ -5773,6 +6141,10 @@ function connect() {
         try { await handleVerifyPanel(d); } catch (e) { console.error("verify-panelに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "ticket-panel") {
         try { await handleTicketPanel(d); } catch (e) { console.error("ticket-panelに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "invites") {
+        try { await handleInvitesCommand(d); } catch (e) { console.error("invitesに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "invite-ranking") {
+        try { await withVendingLock(() => handleInviteRankingCommand(d)); } catch (e) { console.error("invite-rankingに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-talk") {
         try { await handleSetupTalk(d); } catch (e) { console.error("setup-talkに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-announcement") {
@@ -6245,6 +6617,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setTimeout(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),30000);
   setInterval(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),60*60*1000);
   setTimeout(()=>withVendingLock(()=>refreshSmmPanels()).catch(()=>{}),25000);
+  setTimeout(()=>withVendingLock(()=>ensureModerationSetup()).catch(()=>{}),27000);
+  setInterval(()=>{ for(const gid of SHOP_GUILD_IDS) withVendingLock(()=>refreshInviteCache(gid)).catch(()=>{}); },10*60*1000);
   withVendingLock(()=>expireWaitingOrders()).catch(()=>{});
   setInterval(()=>withVendingLock(()=>expireWaitingOrders()).catch(()=>{}),10*60*1000);
   setInterval(()=>{
