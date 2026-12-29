@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>Feather導入ガイド｜UDIDSignで署名して入れる方法</title>
+<style>
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:#ffffff;color:#111111;
+    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;
+    font-size:17px;line-height:1.85;-webkit-text-size-adjust:100%}
+  .wrap{max-width:840px;margin:0 auto;padding:22px 18px 72px}
+  h1{font-size:31px;line-height:1.35;margin:8px 0 12px}
+  h2{font-size:24px;line-height:1.45;margin:0}
+  h3{font-size:19px;line-height:1.55;margin:24px 0 6px}
+  p{margin:8px 0}
+  a{color:#0b5ed7;text-decoration:underline;text-underline-offset:3px;word-break:break-all}
+  strong{font-weight:800}
+  .badge{display:inline-block;background:#0b5ed7;color:#fff;font-size:13px;font-weight:800;
+    padding:3px 13px;border-radius:999px;line-height:1.7}
+  .lead{font-size:17px;color:#333}
+  .en{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.94em;
+    background:#eef2f8;border:1px solid #dbe3f0;border-radius:6px;padding:1px 7px;white-space:nowrap}
+  mark.hl{background:linear-gradient(transparent 52%,#ffe066 52%);color:inherit;font-weight:800;padding:0 2px}
+  .must{color:#b00020;font-weight:800;text-decoration:underline;text-decoration-thickness:3px;
+    text-decoration-color:#f2a3a3;text-underline-offset:4px}
+  .tag{display:inline-block;font-size:12.5px;font-weight:800;letter-spacing:.04em;padding:2px 10px;
+    border-radius:999px;line-height:1.7;vertical-align:2px;margin-right:8px;background:#c62828;color:#fff;white-space:nowrap}
+  .tag.blue{background:#0b5ed7}.tag.green{background:#1e7d32}.tag.amber{background:#a85d00}
+
+  /* 大きなリンクボタン */
+  .big-links{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:22px 0}
+  @media(max-width:620px){.big-links{grid-template-columns:1fr}}
+  .big-link{border:2px solid #0b5ed7;border-radius:18px;padding:18px;background:#f4f8ff}
+  .big-link .num{display:inline-block;background:#0b5ed7;color:#fff;font-weight:800;font-size:13px;
+    border-radius:999px;padding:2px 11px;margin-bottom:8px}
+  .big-link b{display:block;font-size:19px;line-height:1.55;margin-bottom:4px}
+  .big-link p{color:#444;font-size:15.5px;line-height:1.75;margin:4px 0 14px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:52px;
+    padding:11px 20px;border-radius:999px;background:#0b5ed7;color:#fff!important;font-weight:800;
+    font-size:16.5px;text-decoration:none;line-height:1.5;text-align:center}
+  .btn.sub{background:#fff;color:#0b5ed7!important;border:2px solid #0b5ed7}
+  .btn:active{background:#0847a3;color:#fff!important}
+  .url{display:block;margin-top:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:12.5px;color:#555;word-break:break-all;line-height:1.65}
+  .copy-btn{min-height:44px;padding:8px 16px;border-radius:999px;border:1.5px solid #0b5ed7;
+    background:#fff;color:#0b5ed7;font-weight:800;font-size:15px;cursor:pointer;font-family:inherit;margin-top:10px}
+  .copy-note{font-size:14.5px;color:#1e7d32;font-weight:700;margin-left:8px}
+
+  /* 必読ボックス */
+  .keybox{border:2.5px solid #e58a8a;background:#fff5f5;border-radius:18px;padding:18px 20px 10px;margin:24px 0}
+  .keybox h2{font-size:21px;color:#7a1414}
+  .key-list{list-style:none;margin:6px 0;padding:0;counter-reset:key}
+  .key-list li{counter-increment:key;position:relative;padding:11px 0 11px 46px;border-top:1px dashed #e58a8a}
+  .key-list li::before{content:counter(key);position:absolute;left:0;top:11px;width:32px;height:32px;
+    border-radius:50%;background:#c62828;color:#fff;font-weight:800;font-size:16px;line-height:32px;text-align:center}
+  .key-list b{font-size:17.5px;line-height:1.6}
+  .key-list span{display:block;font-size:15.5px;line-height:1.75}
+
+  /* 全体の流れ */
+  .flow{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px;padding:0;list-style:none}
+  .flow li{flex:1 1 118px;background:#f4f7fd;border:1px solid #dbe3f0;border-radius:14px;
+    padding:12px 10px;text-align:center;font-size:14px;line-height:1.55;font-weight:700}
+  .flow .n{display:block;width:28px;height:28px;margin:0 auto 6px;border-radius:50%;background:#0b5ed7;
+    color:#fff;font-size:15px;line-height:28px;font-weight:800}
+  .flow small{display:block;color:#555;font-weight:400;font-size:12.5px;margin-top:2px}
+  @media(max-width:560px){.flow li{flex-basis:calc(50% - 8px)}}
+
+  .toc{border:1px solid #dbe3f0;border-radius:16px;padding:16px 18px;margin:22px 0}
+  .toc h2{font-size:17px;margin-bottom:8px}
+  .toc ol{margin:0;padding-left:1.5em}
+  .toc a{display:inline-block;padding:5px 2px;min-height:36px;color:#111;text-decoration:none}
+  .toc a:hover{color:#0b5ed7;text-decoration:underline}
+
+  section.step{border:1px solid #dbe3f0;border-radius:18px;padding:22px 20px;margin:26px 0;
+    box-shadow:0 1px 3px rgba(15,40,90,.08);scroll-margin-top:16px}
+  .step-head{display:flex;gap:14px;align-items:flex-start;padding-bottom:12px;
+    border-bottom:2px solid #dbe3f0;margin-bottom:12px}
+  .step-num{flex:0 0 auto;width:42px;height:42px;border-radius:50%;background:#0b5ed7;color:#fff;
+    font-size:20px;font-weight:800;line-height:42px;text-align:center;margin-top:2px}
+  .step-head .sub{color:#555;font-size:14.5px;line-height:1.65;margin-top:2px}
+  .goal{border:1.5px dashed #0b5ed7;background:#f4f7fd;border-radius:12px;padding:10px 14px;
+    margin:12px 0;font-weight:700;line-height:1.75}
+
+  ol.proc{list-style:none;padding-left:0;counter-reset:proc;margin:8px 0}
+  ol.proc>li{counter-increment:proc;position:relative;margin:0;padding:12px 0 12px 48px;
+    border-bottom:1px dashed #dbe3f0}
+  ol.proc>li:last-child{border-bottom:none}
+  ol.proc>li::before{content:counter(proc);position:absolute;left:0;top:12px;width:34px;height:34px;
+    border-radius:50%;background:#0b5ed7;color:#fff;font-weight:800;font-size:17px;line-height:34px;text-align:center}
+  ul.plain{margin:10px 0;padding-left:1.4em}
+  ul.plain li{margin:6px 0}
+  ol.proc>li>ul.plain{margin:6px 0 2px}
+
+  .path{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:12px 0}
+  .path .chip{background:#eef2f8;border:1px solid #dbe3f0;border-radius:9px;padding:4px 11px;
+    font-weight:800;font-size:15px;line-height:1.6}
+  .path .arrow{color:#0b5ed7;font-weight:800}
+
+  .note{border:2px solid #0b5ed7;background:#eef4ff;border-radius:14px;padding:16px 18px;margin:16px 0}
+  .note.warn{border-color:#e8c15a;background:#fff8e6;color:#5c4300}
+  .note.danger{border-color:#e58a8a;background:#fff1f1;color:#6d1010}
+  .note.ok{border-color:#7fc48f;background:#ecf8ef;color:#14532d}
+  .note .t{font-weight:800;display:block;font-size:17.5px;line-height:1.6;margin-bottom:4px}
+  .note p{margin:4px 0}
+
+  .prep{list-style:none;margin:14px 0;padding:0}
+  .prep li{border:1px solid #dbe3f0;border-radius:14px;padding:13px 15px;margin:10px 0;background:#f4f7fd}
+  .prep b{display:block;line-height:1.55}
+  .prep span{color:#444;font-size:15px;line-height:1.75;display:block}
+
+  table.trouble{width:100%;border-collapse:collapse;margin:14px 0;font-size:15.5px;line-height:1.7}
+  .trouble th,.trouble td{border:1px solid #dbe3f0;padding:11px 12px;text-align:left;vertical-align:top}
+  .trouble th{background:#f4f7fd}
+  .trouble td:first-child{font-weight:800;width:34%;color:#0847a3}
+  @media(max-width:560px){
+    .trouble,.trouble tbody,.trouble tr,.trouble td{display:block;width:100%}
+    .trouble thead{display:none}
+    .trouble tr{border:1px solid #dbe3f0;border-radius:14px;margin:12px 0;padding:6px 4px}
+    .trouble td{border:none;padding:7px 12px}
+    .trouble td:first-child{width:100%;padding-bottom:0}
+    .trouble td:last-child{padding-top:0}
+    .trouble td:last-child::before{content:"対処：";font-weight:800}
+  }
+
+  details{border:1px solid #dbe3f0;border-radius:14px;margin:10px 0}
+  summary{cursor:pointer;font-weight:800;padding:14px 16px;min-height:44px;line-height:1.6;list-style:none;font-size:17px}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"Q. ";color:#0b5ed7;font-weight:800}
+  details .a{padding:0 16px 14px}
+  details .a::before{content:"A. ";color:#0b5ed7;font-weight:800}
+
+  .check{list-style:none;margin:14px 0;padding:0}
+  .check label{display:flex;gap:12px;align-items:flex-start;border:1px solid #dbe3f0;border-radius:14px;
+    padding:14px 16px;margin:10px 0;cursor:pointer;min-height:48px;background:#f4f7fd}
+  .check input{width:24px;height:24px;flex:0 0 auto;margin-top:3px;accent-color:#0b5ed7}
+  .check label.done{border-color:#7fc48f;background:#ecf8ef}
+  .progress{height:10px;border-radius:999px;background:#eef2f8;overflow:hidden;margin:14px 0 4px}
+  .progress i{display:block;height:100%;width:0;background:#0b5ed7;border-radius:999px;transition:width .3s}
+  .progress-label{font-size:14.5px;color:#555}
+
+  .link-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
+  @media(max-width:620px){.link-grid{grid-template-columns:1fr}}
+  .link-card{border:1px solid #dbe3f0;border-radius:14px;padding:16px;background:#f4f7fd}
+  .link-card b{display:block;line-height:1.55;margin-bottom:4px}
+  .link-card p{color:#444;font-size:15px;line-height:1.75;margin:4px 0 12px}
+
+  .to-top{position:fixed;right:16px;bottom:16px;z-index:10;width:48px;height:48px;border-radius:50%;
+    border:1px solid #dbe3f0;background:#fff;color:#0b5ed7;font-size:20px;cursor:pointer;
+    box-shadow:0 2px 8px rgba(15,40,90,.18)}
+  footer{color:#555;font-size:14.5px;text-align:center;margin-top:36px;line-height:1.8}
+  a:focus-visible,summary:focus-visible,button:focus-visible,input:focus-visible{
+    outline:3px solid #0b5ed7;outline-offset:2px;border-radius:6px}
+  @media(max-width:560px){
+    body{font-size:16.5px}h1{font-size:26px}section.step{padding:18px 16px}
+    ol.proc>li{padding-left:44px}.keybox{padding:16px 16px 6px}.key-list li{padding-left:42px}
+    .btn{width:100%}
+  }
+  @media print{.to-top,.copy-btn{display:none}section.step{box-shadow:none;break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <span class="badge">はじめての方へ｜iPhoneだけでできます</span>
+  <h1>Feather 導入ガイド</h1>
+  <p class="lead">このページでは、<strong>Feather（フェザー）</strong>というアプリを iPhone に入れ、その Feather を使ってアプリ（IPAファイル）を入れる方法を、最初から最後まで順番にご説明いたします。</p>
+  <p class="lead">最初の Feather は、<strong>UDIDSign</strong> というWebサイトで、あなたの有料証明書を使って署名してからインストールします。「署名（しょめい）」とは、アプリに「この iPhone で使ってよい」という許可の印を付ける作業のことです。パソコンも SideStore も不要で、すべて iPhone だけで完了いたします。</p>
+  <p class="lead">Feather の画面は、iPhone の言語設定によって<strong>日本語表示</strong>になる場合と<strong>英語表示</strong>になる場合がございます。このガイドでは「設定（Settings）」のように両方を併記しておりますので、お手元の画面に合う方をお探しください。バージョンによって表記が少し異なる場合もございます。</p>
+
+  <div class="note danger">
+    <span class="t"><span class="tag">大事</span>FeatherのIPAをタップしても、そのままでは入りません</span>
+    <p>公式ページからダウンロードした <span class="en">Feather.ipa</span> は、まだ署名されていないファイルです。タップしても「インストールしますか？」とは表示されません。</p>
+    <p>正しい順番は、<mark class="hl">Feather.ipa をダウンロードする → UDIDSign で証明書を使って署名する → 「Upload &amp; install」を押す → 「インストールしますか？」で入れる</mark>です。このガイドの上から順番に進めてください。</p>
+  </div>
+
+  <h3>使うリンクは、この2つです</h3>
+  <p>迷わないよう、最初に使うリンクを大きく置いておきます。どちらも<strong>Safari</strong>で開いてください。Discord の中で開いてしまった場合は、リンクを長押ししてコピーし、Safari のアドレス欄に貼り付けて開き直してください。</p>
+  <div class="big-links">
+    <div class="big-link">
+      <span class="num">リンク 1</span>
+      <b>Feather 公式ダウンロード</b>
+      <p>公式ページの <strong>Assets</strong> の中にある <span class="en">Feather.ipa</span> をダウンロードします（<a href="#step1">手順1</a>で使います）。</p>
+      <a class="btn" href="https://github.com/claration/feather/releases" target="_blank" rel="noopener noreferrer">Feather公式ページを開く ↗</a>
+      <span class="url">https://github.com/claration/feather/releases</span>
+      <button class="copy-btn" type="button" data-copy="https://github.com/claration/feather/releases">URLをコピー</button><span class="copy-note" role="status"></span>
+    </div>
+    <div class="big-link">
+      <span class="num">リンク 2</span>
+      <b>UDIDSign（署名するサイト）</b>
+      <p>Feather.ipa と証明書を選んで署名し、インストールします（<a href="#step2">手順2</a>で使います）。</p>
+      <a class="btn" href="https://udidsign.com/tools/ipa-signer" target="_blank" rel="noopener noreferrer">UDIDSignを開く ↗</a>
+      <span class="url">https://udidsign.com/tools/ipa-signer</span>
+      <button class="copy-btn" type="button" data-copy="https://udidsign.com/tools/ipa-signer">URLをコピー</button><span class="copy-note" role="status"></span>
+    </div>
+  </div>
+
+  <div class="keybox">
+    <h2><span class="tag">必読</span>失敗しないために、まずこの5つ</h2>
+    <p style="margin:4px 0 6px;font-size:15.5px">ここを間違えると、ほとんどのエラーにつながります。始める前に一度だけ目を通してください。</p>
+    <ol class="key-list">
+      <li><a href="#cleanup"><b>始める前に、古いアプリを全部消す</b></a>
+        <span>今までの導入で入れたアプリが残っていると、インストールできない原因になります。消したら iPhone を再起動してください。</span></li>
+      <li><a href="#step2"><b>UDIDSign は必ず Safari で開く</b></a>
+        <span>Discord や他のアプリの中のブラウザでは、インストールの確認が出ないことがあります。</span></li>
+      <li><a href="#step2"><b>パスワードは「証明書専用」のもの</b></a>
+        <span>Apple ID のパスワードでも、iPhone のパスコードでもありません。あわせて、<span class="must">.p12 と .mobileprovision を逆に入れない</span>でください。</span></li>
+      <li><a href="#step4"><b>Feather を入れた後、証明書をもう一度登録する</b></a>
+        <span>UDIDSign で署名して入れただけでは、Feather の中に証明書は入っていません。<mark class="hl">手順4の登録までやって、はじめて使えます。</mark></span></li>
+      <li><a href="#step6"><b>「インポート済み」から直接入れない</b></a>
+        <span>アプリを入れるときの順番は <mark class="hl">取り込む → 署名する → 「署名済み」からインストール</mark> です。署名を飛ばすと必ず失敗します。</span></li>
+    </ol>
+  </div>
+
+  <h3>全体の流れ（7つの工程）</h3>
+  <ol class="flow">
+    <li><span class="n">1</span>ファイルをそろえる<small>Feather.ipa と証明書</small></li>
+    <li><span class="n">2</span>UDIDSignで署名<small>Upload &amp; install</small></li>
+    <li><span class="n">3</span>警告への対処<small>信頼・デベロッパモード</small></li>
+    <li><span class="n">4</span>証明書を登録<small>Featherの中にもう一度</small></li>
+    <li><span class="n">5</span>IPAを取り込む<small>ライブラリに追加</small></li>
+    <li><span class="n">6</span>署名する<small>「署名」を押す</small></li>
+    <li><span class="n">7</span>インストール<small>署名済みから入れる</small></li>
+  </ol>
+  <p>手順1〜4は、Feather を使えるようにするための準備です。手順5〜7が、実際に入れたいアプリを入れる流れです。2回目以降は手順5〜7だけを繰り返します。</p>
+
+  <nav class="toc" aria-label="目次">
+    <h2>目次</h2>
+    <ol>
+      <li><a href="#cleanup"><span class="tag">必須</span>始める前に：今までの導入で入れたアプリを削除する</a></li>
+      <li><a href="#prep">用意するもの</a></li>
+      <li><a href="#step1">手順1　Feather.ipa と証明書をそろえる</a></li>
+      <li><a href="#step2">手順2　UDIDSign で署名して Feather を入れる</a></li>
+      <li><a href="#step3">手順3　「信頼されていないデベロッパ」とデベロッパモード</a></li>
+      <li><a href="#step4">手順4　Feather の中に証明書を登録する</a></li>
+      <li><a href="#step5">手順5　入れたいアプリ（IPA）を取り込む</a></li>
+      <li><a href="#step6">手順6　署名する</a></li>
+      <li><a href="#step7">手順7　インストールして確認する</a></li>
+      <li><a href="#again">2回目以降・更新のとき</a></li>
+      <li><a href="#trouble">困ったとき（トラブル対処表）</a></li>
+      <li><a href="#faq">よくあるご質問</a></li>
+      <li><a href="#contact">お問い合わせのときに送っていただくもの</a></li>
+      <li><a href="#links">リンク集</a></li>
+      <li><a href="#final">最後のチェック</a></li>
+    </ol>
+  </nav>
+
+  <!-- 事前削除 -->
+  <section class="step" id="cleanup">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">!</div>
+      <div>
+        <h2>始める前に：今までの導入で入れたアプリを削除する</h2>
+        <div class="sub">エラー対策のため、手順1に進む前に必ず行ってください。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>古いアプリを全部消して、iPhone を再起動した状態にすること</p>
+    <p>今までの導入方法で入れたアプリが iPhone に残っていると、Feather で同じアプリを入れ直すときに上書きできず、インストールに失敗したり、入れたアプリが開けなかったりすることがあります。そのため、<mark class="hl">今までの導入で入れたアプリは、原則すべて削除してから</mark>このガイドを始めてください。</p>
+    <h3>削除するアプリ</h3>
+    <ul class="plain">
+      <li><strong>今までの導入方法で入れたアプリすべて</strong>（改造版アプリなど）。今回入れ直すアプリと同じものは、特に必ず削除してください。</li>
+      <li><strong>今までの導入に使ったアプリ</strong>（SideStore、LiveContainer、Zeus、zContainer、StikDebug、以前入れた Feather など）。</li>
+      <li>今回入れるアプリと<strong>同じ名前のアプリ</strong>が既にある場合は、App Store 版であっても削除してください。同じアプリが残っていると上書きインストールできないことがあります。</li>
+    </ul>
+    <p>App Store から入れた、今回と関係のない通常のアプリは削除しなくて大丈夫です。証明書ファイル（.p12 / .mobileprovision）や IPA ファイルも削除しないでください。</p>
+    <p>この削除は、Feather での導入を始める前の一度だけ行うものです。Feather で入れたアプリを後日更新するときは、データを残すため削除せずに上書きしてください（<a href="#again">「2回目以降・更新のとき」</a>をご覧ください）。</p>
+    <div class="note danger">
+      <span class="t"><span class="tag">注意</span>削除するとアプリ内のデータも消えます</span>
+      <p>アプリを削除すると、そのアプリ内のデータやログイン状態も一緒に消えます。削除する前に、アカウント連携が済んでいるか、ログインに使う ID・パスワードを控えてあるかご確認ください。大切なデータがあって消してよいか分からない場合は、<mark class="hl">削除する前に運営へご相談ください</mark>。</p>
+    </div>
+    <h3>削除のしかた</h3>
+    <ol class="proc">
+      <li>ホーム画面で、削除するアプリのアイコンを<strong>長押し</strong>します。</li>
+      <li><strong>「Appを削除」</strong>をタップします。（<span class="must">「ホーム画面から取り除く」ではありません</span>のでご注意ください。）</li>
+      <li>確認画面でもう一度<strong>「Appを削除」</strong>をタップします。</li>
+      <li>削除するアプリが複数ある場合は、すべて同じように削除してください。</li>
+      <li>すべて削除できたら、<mark class="hl">iPhone を一度再起動</mark>してから手順1へお進みください。</li>
+    </ol>
+    <p>アイコンが見つからない場合や、うすいアイコンのまま消せない場合は、「設定」→「一般」→「iPhoneストレージ」からそのアプリを選び、「Appを削除」をタップしてください。「Appを削除」が表示されない場合は、「設定」→「スクリーンタイム」→「コンテンツとプライバシーの制限」→「iTunesおよびApp Storeでの購入」→「Appの削除」が「許可」になっているかご確認ください。</p>
+  </section>
+
+  <!-- 用意するもの -->
+  <section class="step" id="prep">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">✓</div>
+      <div>
+        <h2>用意するもの</h2>
+        <div class="sub">始める前に、次のものがそろっているかご確認ください。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>証明書2ファイル・パスワード・入れたいアプリのIPA がそろっていること</p>
+    <ul class="prep">
+      <li><b>証明書ファイル「.p12」</b><span>ファイル名の最後が <span class="en">.p12</span> で終わるファイルです。証明書の ZIP の中に入っています。</span></li>
+      <li><b>プロビジョニングファイル「.mobileprovision」</b><span>ファイル名の最後が <span class="en">.mobileprovision</span> で終わるファイルです。こちらも ZIP の中に入っています。</span></li>
+      <li><b>証明書専用のパスワード</b><span>証明書と一緒にお伝えするパスワードです。ZIP の中に <span class="en">password.txt</span> などのテキストファイルが入っている場合は、その中に書かれています。<span class="must">Apple ID のパスワードでも、iPhone のパスコード（画面ロックの数字）でもありません。</span></span></li>
+      <li><b>入れたいアプリの IPA ファイル</b><span>ファイル名の最後が <span class="en">.ipa</span> で終わるファイルです。Feather 自体の <span class="en">Feather.ipa</span> は、手順1で公式ページからダウンロードします。</span></li>
+      <li><b>安定した Wi-Fi</b><span>ダウンロード・署名・インストールの途中で通信が切れると失敗しやすくなります。Wi-Fi につないだ状態で進めてください。</span></li>
+      <li><b>iPhone の空き容量</b><span>入れるアプリの大きさの、およそ2〜3倍の空きがあると安心です。「設定」→「一般」→「iPhoneストレージ」で確認できます。くわしくは <a href="https://support.apple.com/ja-jp/guide/iphone/iph47c931112/26/ios/26" target="_blank" rel="noopener noreferrer">Appleサポート「iPhoneでストレージを管理する」↗</a> をご覧ください。</span></li>
+    </ul>
+    <div class="note">
+      <span class="t"><span class="tag blue">確認</span>始める前の確認（2つ）</span>
+      <p>① iPhone の日時がずれているとインストールに失敗することがあります。「設定」→「一般」→「日付と時刻」で<strong>「自動設定」がオン</strong>になっているかご確認ください。</p>
+      <p>② <strong>VPN・広告ブロック・DNSフィルタ</strong>をお使いの場合、インストールが途中で止まることがあります。うまくいかないときは、それらを一時的にオフにしてお試しください。</p>
+    </div>
+    <div class="note danger">
+      <span class="t"><span class="tag">禁止</span>証明書についての大切なお願い</span>
+      <p>証明書は、<mark class="hl">ご登録いただいた端末（その iPhone）専用</mark>です。他の方へ渡したり、別の端末で使ったりすることはできません。また、証明書ファイルとパスワードは<span class="must">他の方と共有しないでください</span>。共有されると証明書が使えなくなる場合がございます。</p>
+      <p>証明書ファイル（.p12 / .mobileprovision）とパスワードは、大切に保管してください。機種変更の際は、そのままでは使えませんので運営へご相談ください。</p>
+      <p>このガイドで使う署名サイトは <strong>UDIDSign</strong> だけです。<span class="must">知らない署名サイトに証明書ファイルやパスワードを入力・アップロードしないでください。</span></p>
+    </div>
+  </section>
+
+  <!-- 手順1 -->
+  <section class="step" id="step1">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">1</div>
+      <div>
+        <h2>Feather.ipa と証明書をそろえる</h2>
+        <div class="sub">Feather 本体のファイルと、証明書の2つのファイルを、「ファイル」アプリで見える状態にします。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>「ファイル」アプリで Feather.ipa、.p12、.mobileprovision の3つが見えていること</p>
+
+    <h3>1-1　Feather.ipa をダウンロードする</h3>
+    <p><a class="btn" href="https://github.com/claration/feather/releases" target="_blank" rel="noopener noreferrer">Feather公式ページを開く ↗</a></p>
+    <span class="url">https://github.com/claration/feather/releases</span>
+    <ol class="proc">
+      <li>上のボタンを押して、Feather 公式ページを <strong>Safari</strong> で開きます。（Discord の中で開いてしまった場合は、リンクをコピーして Safari に貼り付けてください。）</li>
+      <li>一番上の最新バージョンの欄にある <strong>「Assets」</strong> をタップして開きます。</li>
+      <li>一覧の中の <span class="en">Feather.ipa</span> をタップします。<span class="must">「Source code.zip」や「Feather_Catalyst.zip」ではありません。</span>名前が <span class="en">Feather.ipa</span> のものだけを選んでください。</li>
+      <li>「ダウンロードしますか？」と表示されたら<strong>「ダウンロード」</strong>をタップします。</li>
+      <li>Safari のアドレス欄の近くにある<strong>下向き矢印</strong>をタップすると、ダウンロードの進み具合が見えます。<mark class="hl">終わるまで待ってください。</mark>途中で止まったファイルは使えません。</li>
+      <li>ダウンロードが終わったら、そのファイルをタップして「ファイル」アプリで開き、<strong>「このiPhone内」→「ダウンロード」</strong>の中に <span class="en">Feather.ipa</span> があることを確認してください。iCloud の中だけにある状態（雲のマークが付いている状態）ではなく、iPhone 本体に保存されている状態にしてください。</li>
+    </ol>
+    <div class="note warn">
+      <span class="t"><span class="tag amber">注意</span>Feather.ipa をタップしても開けません</span>
+      <p>「ファイル」アプリで <span class="en">Feather.ipa</span> をタップしても、「インストールしますか？」とは表示されません。これは正常です。次の手順2で UDIDSign を使って署名してから入れますので、ここでは<strong>ダウンロードして置いておくだけ</strong>で大丈夫です。</p>
+    </div>
+
+    <h3>1-2　証明書の ZIP を解凍する</h3>
+    <p>証明書は ZIP という「圧縮された袋」に入って届くことが多いです。袋を開けて中身を取り出します。.p12 と .mobileprovision が直接届いた場合は、解凍は不要ですので「ファイル」アプリに保存だけしてください。</p>
+    <ol class="proc">
+      <li>運営から届いた<strong>証明書の ZIP ファイル</strong>（ファイル名の最後が <span class="en">.zip</span>）をタップしてダウンロードします。Discord の場合は、ファイル名をタップするとダウンロードが始まります。</li>
+      <li>ダウンロードが終わったら、共有ボタン（四角に上向き矢印のアイコン）から<strong>「“ファイル”に保存」</strong>を選び、保存先は<strong>「このiPhone内」→「ダウンロード」</strong>など、分かりやすい場所を選んで「保存」をタップします。</li>
+      <li>iPhone の<strong>「ファイル」</strong>アプリ（青いフォルダのアイコン）を開き、保存した ZIP ファイルを探します。</li>
+      <li>ZIP ファイルを<strong>1回タップ</strong>すると、自動で解凍（袋を開ける作業）が行われ、同じ場所に新しいフォルダができます。</li>
+      <li>できたフォルダを開き、中に次の2つのファイルがあることを確認してください。
+        <ul class="plain">
+          <li><span class="en">.p12</span> で終わるファイル</li>
+          <li><span class="en">.mobileprovision</span> で終わるファイル</li>
+        </ul>
+        <span><span class="en">password.txt</span> などのテキストファイルが入っている場合は、その中に証明書専用のパスワードが書かれています。開いて確認し、他の方に見せないようご注意ください。</span>
+      </li>
+    </ol>
+    <div class="note warn">
+      <span class="t"><span class="tag blue">補足</span>ファイル名が途中で切れて見える場合</span>
+      <p>ファイル名が長くて最後が見えないときは、ファイルを長押しして「情報を見る」を開くと、最後の部分（.p12 など）を確認できます。名前は変更せず、確認だけして閉じてください。</p>
+    </div>
+    <p>ZIP の開き方の Apple 公式説明は <a href="https://support.apple.com/ja-jp/102532" target="_blank" rel="noopener noreferrer">「iPhoneでZIPファイルを作成する／開く」↗</a> です。</p>
+    <p>3つのファイルが確認できたら、次の手順で UDIDSign を使って Feather を入れます。フォルダの場所は覚えておいてください（あとで選びます）。</p>
+  </section>
+
+  <!-- 手順2 -->
+  <section class="step" id="step2">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">2</div>
+      <div>
+        <h2>UDIDSign で署名して Feather を入れる</h2>
+        <div class="sub">ここが一番大切な工程です。画面の文字は英語ですが、このガイドの順番どおりに押せば大丈夫です。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>「インストールしますか？」で「インストール」を押し、ホーム画面に Feather が出ること</p>
+    <p><a class="btn" href="https://udidsign.com/tools/ipa-signer" target="_blank" rel="noopener noreferrer">UDIDSignを開く ↗</a></p>
+    <span class="url">https://udidsign.com/tools/ipa-signer</span>
+    <button class="copy-btn" type="button" data-copy="https://udidsign.com/tools/ipa-signer">URLをコピー</button><span class="copy-note" role="status"></span>
+
+    <div class="note danger">
+      <span class="t"><span class="tag">必須</span>必ず Safari で開いてください</span>
+      <p>Discord や他のアプリの中で開くと、最後の「インストールしますか？」が出ないことがあります。上のボタンを押して開いた画面が Safari でない場合は、URLをコピーして、Safari（コンパスのアイコンのブラウザ）のアドレス欄に貼り付けて開き直してください。</p>
+    </div>
+
+    <div class="path" aria-label="UDIDSignでの流れ">
+      <span class="chip">Feather.ipa を選ぶ</span><span class="arrow">›</span>
+      <span class="chip">Files</span><span class="arrow">›</span>
+      <span class="chip">.p12 と .mobileprovision</span><span class="arrow">›</span>
+      <span class="chip">パスワード</span><span class="arrow">›</span>
+      <span class="chip">Sign IPA for free</span><span class="arrow">›</span>
+      <span class="chip">Upload &amp; install</span>
+    </div>
+
+    <ol class="proc">
+      <li>上のボタンから <strong>UDIDSign</strong> を Safari で開きます。</li>
+      <li><strong>「1. iOS app package (.ipa)」</strong>と書かれた欄をタップして、手順1でダウンロードした <span class="en">Feather.ipa</span> を選びます。ファイルを選ぶ画面では、画面下の「ブラウズ」から「このiPhone内」→「ダウンロード」の順に探してください。</li>
+      <li>証明書の選び方で <strong>「Files」</strong> のタブを選びます。（「Order ID」は UDIDSign で証明書を買った方専用ですので、選ばないでください。）</li>
+      <li><span class="en">.p12</span> のファイルを選ぶ欄をタップして、手順1で解凍したフォルダから <span class="en">.p12</span> のファイルを選びます。</li>
+      <li><span class="en">.mobileprovision</span> のファイルを選ぶ欄をタップして、同じフォルダから <span class="en">.mobileprovision</span> のファイルを選びます。</li>
+      <li>パスワードの欄に、<strong>証明書専用のパスワード</strong>を入力します。
+        <div class="note warn" style="margin:10px 0 4px">
+          <span class="t"><span class="tag">大事</span>ここに入れるパスワードについて</span>
+          <p>Apple ID のパスワードでも、iPhone のパスコードでもありません。運営から証明書と一緒にお伝えしたパスワードを、そのまま入力してください。大文字・小文字や記号も、伝えられたとおりに正確に入力してください。コピー＆ペーストができると確実です（前後に空白が入らないようご注意ください）。</p>
+        </div>
+      </li>
+      <li>アプリ名や Bundle ID を変更する欄、拡張機能（.appex）の設定などが表示されている場合は、<strong>すべてそのまま</strong>にしてください。<span class="must">変更しないでください。</span></li>
+      <li>入力が終わったら、<strong>「Sign IPA for free」</strong>ボタンをタップします。署名が始まりますので、<mark class="hl">このタブを開いたまま、画面を切り替えずにお待ちください</mark>。少し時間がかかることがあります。</li>
+      <li>署名が終わると、準備完了の画面が表示されます。そこで <strong>「Upload &amp; install」</strong> をタップします。</li>
+      <li><strong>「Ready to install」</strong>と表示されたら、iPhone の確認画面で<strong>「インストール」</strong>をタップします。「“Feather”をインストールしますか？」のような表示が出ます。確認画面が自動で出ない場合は、画面の <strong>「Install now」</strong> をタップしてください。</li>
+      <li>ホーム画面に戻ると、Feather のアイコンが追加されています。アイコンがうすく表示されている間はインストール中ですので、<strong>色がはっきりするまでお待ちください</strong>。アイコンが見当たらない場合は、ホーム画面を一番左までスワイプした「Appライブラリ」もご確認ください。</li>
+      <li>インストールが終わったら、Feather のアイコンをタップして開いてみてください。</li>
+    </ol>
+
+    <div class="note warn">
+      <span class="t"><span class="tag amber">注意</span>インストール用リンクは15分だけ有効です</span>
+      <p>「Upload &amp; install」を押すと、インストール用のリンクが作られます。このリンクは<strong>15分で切れます</strong>。切れてしまった場合は、手順2を最初からやり直してください。また、リンクを知っている人はその間ダウンロードできてしまいますので、<span class="must">リンクを他の方に送らないでください</span>。</p>
+    </div>
+    <div class="note">
+      <span class="t"><span class="tag blue">補足</span>証明書ファイルの扱いについて</span>
+      <p>UDIDSign の説明では、署名は iPhone のブラウザの中で行われ、<span class="en">.p12</span> とパスワードはサイトへ送られません。「Upload &amp; install」を押したときに一時的に送られるのは、署名が終わった Feather 本体だけです。とはいえ外部のサイトですので、このガイドに書かれたリンク以外は使わないでください。証明書の状態を調べる別の機能（チェッカー）は、証明書とパスワードをサイトへ送る仕組みですので、<span class="must">使わないでください</span>。</p>
+    </div>
+    <div class="note danger">
+      <span class="t"><span class="tag">注意</span>ファイルを取り違えないようご注意ください</span>
+      <p>IPA の欄には <span class="en">Feather.ipa</span>、証明書の欄には <span class="en">.p12</span>、プロビジョニングの欄には <span class="en">.mobileprovision</span> です。<span class="must">逆に入れるとエラーになります。</span>エラーが出た場合は、まずこの取り違えがないかご確認ください。</p>
+    </div>
+    <p>Feather がそのまま開けた方は、<a href="#step4">手順4</a>へお進みください。「信頼されていないデベロッパ」や「デベロッパモードが必要です」と表示された方は、次の手順3をご覧ください。</p>
+  </section>
+
+  <!-- 手順3 -->
+  <section class="step" id="step3">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">3</div>
+      <div>
+        <h2>「信頼されていないデベロッパ」とデベロッパモード</h2>
+        <div class="sub">Feather を開こうとして警告が出た場合の対処です。警告が出ずに開けた方は、この手順は不要ですので飛ばしてください。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>警告が消えて、Feather が開けるようになること</p>
+
+    <h3>「信頼されていないデベロッパ」と表示された場合</h3>
+    <p>これは「このアプリの作り手を、まだ許可していません」という iPhone からの確認です。次の手順で許可してください。</p>
+    <ol class="proc">
+      <li>iPhone の<strong>「設定」</strong>アプリを開きます。</li>
+      <li><strong>「一般」</strong>をタップします。</li>
+      <li><strong>「VPNとデバイス管理」</strong>をタップします。（表示名が「プロファイルとデバイス管理」の場合もあります。）</li>
+      <li>「エンタープライズAPP」などの欄にある、Feather に関係する名前をタップします。心当たりのない名前しかない場合は、信頼せずに運営へご確認ください。</li>
+      <li><strong>「“○○”を信頼」</strong>をタップし、確認画面でもう一度<strong>「信頼」</strong>をタップします。</li>
+      <li>ホーム画面に戻り、Feather を開いてください。</li>
+    </ol>
+    <div class="path" aria-label="設定の開き方">
+      <span class="chip">設定</span><span class="arrow">›</span>
+      <span class="chip">一般</span><span class="arrow">›</span>
+      <span class="chip">VPNとデバイス管理</span><span class="arrow">›</span>
+      <span class="chip">信頼</span>
+    </div>
+    <p>Apple 公式の説明は <a href="https://support.apple.com/ja-jp/118254" target="_blank" rel="noopener noreferrer">「iOSでカスタムのエンタープライズアプリをインストールする」↗</a> にもございます。</p>
+
+    <h3>「デベロッパモードが必要です」と表示された場合</h3>
+    <p>iOS 16 以降では、デベロッパモードをオンにする必要がある場合がございます。</p>
+    <ol class="proc">
+      <li>「設定」→「プライバシーとセキュリティ」を開きます。</li>
+      <li>一番下の方にある<strong>「デベロッパモード」</strong>をタップします。</li>
+      <li>スイッチを<strong>オン</strong>にします。</li>
+      <li>「再起動しますか？」と聞かれたら<strong>「再起動」</strong>をタップし、iPhone が再起動するのをお待ちください。</li>
+      <li>再起動後、「デベロッパモードをオンにしますか？」と表示されたら<strong>「オンにする」</strong>をタップし、パスコードを入力します。</li>
+      <li>その後、Feather を開いてください。</li>
+    </ol>
+    <div class="path" aria-label="デベロッパモードの開き方">
+      <span class="chip">設定</span><span class="arrow">›</span>
+      <span class="chip">プライバシーとセキュリティ</span><span class="arrow">›</span>
+      <span class="chip">デベロッパモード</span><span class="arrow">›</span>
+      <span class="chip">オン</span>
+    </div>
+    <div class="note">
+      <span class="t"><span class="tag blue">補足</span>「デベロッパモード」が見つからない場合</span>
+      <p>先に Feather を一度開こうとして警告を出すと、設定の中に項目が現れることがあります。それでも見つからない場合は、無理に進めず、表示された画面のスクリーンショットを添えて運営へご連絡ください。Apple 公式の説明（英語）は <a href="https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device" target="_blank" rel="noopener noreferrer">Enabling Developer Mode on a device ↗</a> です。</p>
+    </div>
+  </section>
+
+  <!-- 手順4 -->
+  <section class="step" id="step4">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">4</div>
+      <div>
+        <h2>Feather の中に証明書を登録する</h2>
+        <div class="sub">手順2で使った証明書を、今度は Feather の中にも登録します。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>証明書の一覧に登録され、有効期限を確認できたこと</p>
+    <div class="note warn">
+      <span class="t"><span class="tag">大事</span>この手順を飛ばすと、アプリを入れられません</span>
+      <p>手順2の UDIDSign では、Feather 本体を入れるために証明書を使いました。ただし、その証明書が Feather の中へ自動で入るわけではありません。Feather で他のアプリを署名できるようにするため、<mark class="hl">同じ証明書を Feather の中にもう一度登録</mark>してください。</p>
+    </div>
+    <div class="path" aria-label="証明書登録の開き方">
+      <span class="chip">設定（Settings）</span><span class="arrow">›</span>
+      <span class="chip">証明書（Certificates）</span><span class="arrow">›</span>
+      <span class="chip">＋</span>
+    </div>
+    <ol class="proc">
+      <li>Feather を開き、画面下の<strong>「設定（Settings）」</strong>をタップします。</li>
+      <li><strong>「証明書（Certificates）」</strong>をタップします。</li>
+      <li>画面の<strong>「＋」</strong>ボタンをタップします。「新しい証明書（New Certificate）」の画面が開きます。（証明書がまだ何もない場合は、インポートのボタンが表示されることもあります。）</li>
+      <li><strong>「証明書ファイルをインポート（Import Certificate File）」</strong>をタップし、手順1で解凍したフォルダから <span class="en">.p12</span> のファイルを選びます。</li>
+      <li>次に<strong>「プロビジョニングファイルをインポート（Import Provisioning File）」</strong>をタップし、同じフォルダから <span class="en">.mobileprovision</span> のファイルを選びます。</li>
+      <li><strong>「パスワード（Password）」</strong>の欄に、手順2と同じ<strong>証明書専用のパスワード</strong>を入力します。Apple ID のパスワードでも、iPhone のパスコードでもありません。大文字・小文字や記号も正確に入力してください。</li>
+      <li>「ニックネーム（任意）（Nickname (Optional)）」の欄は、空欄でも大丈夫です。分かりやすい名前を付けておくと、後で確認しやすくなります。</li>
+      <li>すべて入力できたら、<strong>「保存（Save）」</strong>をタップします。</li>
+      <li>証明書の一覧に、登録した証明書が表示されていれば成功です。あわせて<strong>「有効期限（Expires）」</strong>の日付もご確認ください。期限が近い・過ぎている場合は、進めずに運営へご連絡ください。期限の日付はメモしておくと安心です。</li>
+    </ol>
+    <div class="note danger">
+      <span class="t"><span class="tag">注意</span>ファイルを取り違えないようご注意ください</span>
+      <p><strong>「証明書ファイルをインポート」には .p12</strong>、<strong>「プロビジョニングファイルをインポート」には .mobileprovision</strong> です。<span class="must">逆に入れるとエラーになります。</span>パスワードの欄を空欄にしてよいのは、パスワードなしの証明書の場合だけです。運営からパスワードをお伝えしている場合は、必ず入力してください。</p>
+    </div>
+    <p>証明書の登録は、基本的に<strong>最初の一度だけ</strong>です。次回からはこの手順を飛ばして、IPA の取り込みから始められます。</p>
+  </section>
+
+  <!-- 手順5 -->
+  <section class="step" id="step5">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">5</div>
+      <div>
+        <h2>入れたいアプリ（IPA）を取り込む</h2>
+        <div class="sub">入れたいアプリの IPA ファイルを Feather の中に取り込みます。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>ライブラリの「インポート済み」にアプリが出ていること（まだインストールしません）</p>
+    <div class="path" aria-label="IPA取り込みの開き方">
+      <span class="chip">ライブラリ（Library）</span><span class="arrow">›</span>
+      <span class="chip">＋</span><span class="arrow">›</span>
+      <span class="chip">ファイルからインポート</span>
+    </div>
+    <ol class="proc">
+      <li>まず、入れたいアプリの <span class="en">.ipa</span> ファイルが iPhone の「ファイル」アプリに保存されていることを確認してください。まだの場合は、ダウンロードして「“ファイル”に保存」しておいてください。ZIP で届いた場合は、先にタップして解凍し、中の <span class="en">.ipa</span> を取り出してください。</li>
+      <li>Feather を開き、画面下の<strong>「ライブラリ（Library）」</strong>をタップします。</li>
+      <li>画面の<strong>「＋」</strong>ボタンをタップします。</li>
+      <li><strong>「ファイルからインポート（Import from Files）」</strong>をタップします。（運営からダウンロード用URLをお渡しした場合のみ、「URLからインポート（Import from URL）」もお使いいただけます。知らないURLは入力しないでください。）</li>
+      <li>ファイルを選ぶ画面が開いたら、保存しておいた <span class="en">.ipa</span> ファイルをタップして選びます。ファイルが見つからない場合は、画面下の「ブラウズ」から「このiPhone内」→保存したフォルダの順に探してください。</li>
+      <li>取り込みが終わるまで少しお待ちください。終わると、ライブラリの<strong>「インポート済み（Imported）」</strong>の一覧にアプリが表示されます。</li>
+    </ol>
+    <div class="note warn">
+      <span class="t"><span class="tag">まだ押さない</span>ここではまだ「インストール」を押さないでください</span>
+      <p>インポート済みに表示されたアプリには「インストール（Install）」というボタンが見えることがありますが、<mark class="hl">先に署名が必要です</mark>。<span class="must">この段階でインストールを押すと失敗いたします。</span>次の手順6へお進みください。</p>
+      <p>別の取り込み方として、「ファイル」アプリで IPA を長押しし、共有メニューから Feather を選んで送る方法もございます。</p>
+    </div>
+  </section>
+
+  <!-- 手順6 -->
+  <section class="step" id="step6">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">6</div>
+      <div>
+        <h2>署名する</h2>
+        <div class="sub">取り込んだアプリに、あなたの証明書で「許可の印」を付けます。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>ライブラリの「署名済み」にアプリが出ていること</p>
+    <ol class="proc">
+      <li>ライブラリの<strong>「インポート済み（Imported）」</strong>にある、入れたいアプリをタップします。（またはアプリを長押ししてメニューを開きます。）</li>
+      <li><strong>「署名（Sign）」</strong>をタップします。署名の設定画面が開きます。</li>
+      <li>画面に表示されている<strong>証明書の名前</strong>を確認してください。手順4で登録した証明書が選ばれていれば大丈夫です。別の証明書が選ばれている場合は、タップして正しい証明書に切り替えてください。証明書が何も選べない場合は、手順4の登録が終わっていない可能性がありますので、<a href="#step4">手順4</a>に戻ってご確認ください。</li>
+      <li>その他の設定項目は、<strong>基本的にそのまま</strong>で大丈夫です。アプリ名や Bundle ID（アプリの識別名）を変更すると、別のアプリとして扱われてデータが引き継げなくなる場合がありますので、<span class="must">変更しないでください</span>。</li>
+      <li>画面下の<strong>「署名を開始（Start Signing）」</strong>をタップします。</li>
+      <li>署名が始まります。アプリの大きさによっては少し時間がかかりますので、<mark class="hl">画面を閉じずにそのままお待ちください</mark>。</li>
+      <li>完了すると、ライブラリの<strong>「署名済み（Signed）」</strong>の一覧にアプリが表示されます。</li>
+    </ol>
+    <div class="note">
+      <span class="t"><span class="tag amber">注意</span>署名中に気をつけること</span>
+      <p>署名の途中で Feather を閉じたり、他のアプリに切り替えたりすると失敗することがあります。終わるまで Feather の画面を開いたままお待ちください。Wi-Fi もつないだままにしてください。</p>
+    </div>
+  </section>
+
+  <!-- 手順7 -->
+  <section class="step" id="step7">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">7</div>
+      <div>
+        <h2>インストールして確認する</h2>
+        <div class="sub">署名済みのアプリを、ホーム画面に入れます。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>ホーム画面のアプリをタップして、開くこと</p>
+    <ol class="proc">
+      <li>Feather のライブラリで<strong>「署名済み（Signed）」</strong>の一覧を開きます。</li>
+      <li>署名したアプリをタップし、<strong>「インストール（Install）」</strong>をタップします。</li>
+      <li>Feather がインストールの準備を始めます。準備が終わると、プレビュー画面に<strong>「準備完了（Ready）」</strong>と表示されることがあります。そのまま少しお待ちください。</li>
+      <li>「このページを“iTunes”で開きますか？（Open this page in iTunes?）」のような確認が表示されたら、<strong>「開く（Open）」</strong>をタップしてください。これは正常な表示ですので、<span class="must">キャンセルしないでください</span>。</li>
+      <li>続けて「“○○”をインストールしますか？」と表示されたら、<strong>「インストール」</strong>をタップします。確認が表示されるまで、Feather を閉じずにお待ちください。</li>
+      <li>ホーム画面に戻り、アプリのアイコンが追加されていることを確認してください。アイコンがうすい間はインストール中です。見当たらない場合は「Appライブラリ」もご確認ください。</li>
+      <li>インストールが終わったら、アイコンをタップしてアプリが開くことを確認してください。</li>
+    </ol>
+    <div class="note ok">
+      <span class="t"><span class="tag green">完了</span>アプリが開けたら完了です</span>
+      <p>お疲れさまでした。ここまでできれば導入は完了です。Feather と証明書のファイルは、次回のためにそのまま残しておいてください。</p>
+    </div>
+    <p>「信頼されていないデベロッパ」と表示されてアプリが開けない場合は、<a href="#step3">手順3</a>の方法で信頼してください。「準備完了（Ready）」のまま進まない場合は、<a href="#trouble">困ったとき</a>の「準備完了（Ready）で止まる」をご覧ください。</p>
+  </section>
+
+  <!-- 2回目以降 -->
+  <section class="step" id="again">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">↻</div>
+      <div>
+        <h2>2回目以降・更新のとき</h2>
+        <div class="sub">別のアプリを入れるときや、新しいバージョンに更新するときの流れです。</div>
+      </div>
+    </div>
+    <p class="goal"><span class="tag blue">ゴール</span>UDIDSign と証明書登録はやり直さず、手順5 → 6 → 7 を繰り返すこと</p>
+    <h3>別のアプリを新しく入れる場合</h3>
+    <p>Feather と証明書は登録済みですので、<a href="#step5">手順5（IPAの取り込み）</a>から始めてください。UDIDSign を使う必要はありません。手順5 → 手順6 → 手順7 の順番は毎回同じです。</p>
+    <h3>アプリを新しいバージョンに更新する場合</h3>
+    <ol class="proc">
+      <li>新しいバージョンの <span class="en">.ipa</span> ファイルを用意し、「ファイル」アプリに保存します。</li>
+      <li>手順5〜7と同じ流れで、取り込み → 署名 → インストールを行います。</li>
+      <li>同じアプリの上書きインストールになるため、<strong>基本的にはアプリ内のデータはそのまま残ります</strong>。ただし、念のため大切なデータは事前に控えておくと安心です。</li>
+    </ol>
+    <div class="note warn">
+      <span class="t"><span class="tag amber">注意</span>更新時のご注意</span>
+      <ul class="plain" style="margin:4px 0">
+        <li>古いバージョンのアプリを先に削除してしまうと、データも一緒に消えてしまいます。<mark class="hl">削除せずに、そのまま上書き</mark>してください。</li>
+        <li>署名のときに証明書を変更すると、別のアプリとして扱われてデータが引き継げない場合があります。証明書は今までと同じものをお使いください。</li>
+        <li>Feather 自体が開けなくなった場合は、証明書の期限切れなどが考えられます。自己判断で削除せず、運営へご相談ください。</li>
+      </ul>
+    </div>
+    <h3>Feather 自体を新しいバージョンに更新する場合</h3>
+    <ol class="proc">
+      <li><a href="https://github.com/claration/feather/releases" target="_blank" rel="noopener noreferrer">Feather公式ページ ↗</a> の Assets から最新版の <span class="en">Feather.ipa</span> をダウンロードし、「ファイル」アプリに保存します。</li>
+      <li>今の Feather の中で、手順5〜7と同じ流れ（取り込み → 署名 → インストール）で新しい Feather を<strong>上書きインストール</strong>します。UDIDSign は不要です。</li>
+      <li>古い Feather を先に削除してしまうと、登録した証明書や取り込んだアプリも一緒に消えてしまいます。<mark class="hl">削除せずに上書き</mark>してください。更新の必要があるかどうか分からない場合は、運営へご確認ください。</li>
+    </ol>
+    <h3>証明書の有効期限について</h3>
+    <p>証明書には有効期限がございます。期限を過ぎたり、証明書が失効したりすると、<span class="must">Feather を含め、その証明書で入れたアプリがすべて開けなくなります</span>。Feather の「設定（Settings）」→「証明書（Certificates）」で有効期限を確認できますので、期限が近づいてきましたら、切れる前に運営へご相談ください。</p>
+  </section>
+
+  <!-- トラブル -->
+  <section class="step" id="trouble">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">?</div>
+      <div>
+        <h2>困ったとき（トラブル対処表）</h2>
+        <div class="sub">症状に近いものを探して、対処をお試しください。</div>
+      </div>
+    </div>
+    <table class="trouble">
+      <thead><tr><th>症状</th><th>対処方法</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Feather.ipa をタップしても「インストールしますか？」が出ない</td>
+          <td>それは正常です。ダウンロードしただけの IPA は未署名のため、そのままでは入りません。<a href="#step2">手順2</a>のとおり、UDIDSign で証明書を使って署名し、「Upload &amp; install」を押してください。</td>
+        </tr>
+        <tr>
+          <td>公式ページで、どれをダウンロードすればよいか分からない</td>
+          <td><strong>Assets</strong> の中にある <span class="en">Feather.ipa</span> だけをダウンロードしてください。「Source code.zip」「Feather_Catalyst.zip」は使いません。</td>
+        </tr>
+        <tr>
+          <td>UDIDSign でファイルが選べない／灰色で押せない</td>
+          <td>ファイルが「このiPhone内」に保存されているかご確認ください。iCloud の中だけにある場合は、先に「ファイル」アプリでタップしてダウンロードを終わらせてください。ZIP のままでは選べませんので、解凍してから選んでください。</td>
+        </tr>
+        <tr>
+          <td>UDIDSign の署名でエラーになる</td>
+          <td>IPA の欄に <span class="en">Feather.ipa</span>、証明書の欄に <span class="en">.p12</span>、プロビジョニングの欄に <span class="en">.mobileprovision</span> を入れているか、パスワードが正確か（大文字・小文字・記号・前後の空白）をご確認ください。Feather.ipa のダウンロードが途中で切れている場合も失敗しますので、削除して Safari でダウンロードし直してください。</td>
+        </tr>
+        <tr>
+          <td>「Upload &amp; install」を押しても「インストールしますか？」が出ない</td>
+          <td><strong>Safari</strong> で開いているかご確認ください。Discord などの中で開いている場合は、URLをコピーして Safari で開き直し、手順2をやり直してください。「Ready to install」と表示されている場合は <strong>「Install now」</strong> をタップしてください。リンクは15分で切れますので、切れていたら最初からやり直してください。</td>
+        </tr>
+        <tr>
+          <td>パスワードが違うと言われる</td>
+          <td>Apple ID のパスワードやパスコードではなく、<strong>証明書専用のパスワード</strong>を入力しているかご確認ください。コピー＆ペーストで入力すると確実です。</td>
+        </tr>
+        <tr>
+          <td>「信頼されていないデベロッパ」と出て開けない</td>
+          <td><a href="#step3">手順3</a>のとおり、「設定」→「一般」→「VPNとデバイス管理」から「信頼」をタップしてください。</td>
+        </tr>
+        <tr>
+          <td>「デベロッパモードが必要です」と出る</td>
+          <td><a href="#step3">手順3</a>のとおり、「設定」→「プライバシーとセキュリティ」→「デベロッパモード」をオンにして、再起動後に許可してください。</td>
+        </tr>
+        <tr>
+          <td>ZIP をタップしても解凍されない／中身が見えない</td>
+          <td>「ファイル」アプリで ZIP を探し、1回タップしてください。それでも開けない場合は、ZIP を長押しして「解凍」を選んでください。ダウンロードが途中で止まっていないかもご確認ください。</td>
+        </tr>
+        <tr>
+          <td>Feather への証明書登録でエラーになる</td>
+          <td>.p12 と .mobileprovision を<strong>逆に入れていないか</strong>、パスワードが正確かをご確認ください。証明書は登録した端末専用のため、別の端末では登録できません。</td>
+        </tr>
+        <tr>
+          <td>署名の画面で証明書が選べない</td>
+          <td><a href="#step4">手順4</a>の、Feather の中への証明書登録が終わっていない可能性があります。「設定（Settings）」→「証明書（Certificates）」に証明書が表示されているかご確認ください。</td>
+        </tr>
+        <tr>
+          <td>IPA が取り込めない／ファイルが選べない</td>
+          <td>ファイルの最後が <span class="en">.ipa</span> になっているかご確認ください。ZIP のままでは取り込めませんので、先に解凍してください。空き容量が足りない場合も失敗いたします。</td>
+        </tr>
+        <tr>
+          <td>インポート済みからインストールしたら失敗した</td>
+          <td>先に<strong>署名</strong>が必要です。<a href="#step6">手順6</a>のとおり「署名（Sign）」→「署名を開始（Start Signing）」を行い、「署名済み（Signed）」からインストールしてください。</td>
+        </tr>
+        <tr>
+          <td>署名（「署名を開始」）でエラーになる／止まる</td>
+          <td>Wi-Fi につないだ状態で、Feather を開いたままもう一度お試しください。空き容量の確保、iPhone の再起動も効果的です。証明書が正しく選ばれているかもご確認ください。</td>
+        </tr>
+        <tr>
+          <td>インストールを押してもホーム画面に入らない</td>
+          <td>少し待ってからホーム画面の最後のページや App ライブラリもご確認ください。入らない場合は、空き容量と Wi-Fi を確認して、「署名済み（Signed）」からもう一度インストールをお試しください。</td>
+        </tr>
+        <tr>
+          <td>「準備完了（Ready）」のままインストールが始まらない</td>
+          <td>まず <strong>VPN・広告ブロック・DNSフィルタをオフ</strong>にし、Wi-Fi を切り替えて（またはモバイル通信にして）もう一度お試しください。それでも止まる場合は、Feather の「設定（Settings）」→「インストール（Installation）」を開き、<strong>「SSL証明書をアップデート（Update SSL Certificates）」</strong>をタップしてから、もう一度インストールをお試しください。それでも直らない場合は、同じ画面でサーバーの種類を「セミローカル（Semi Local）」に切り替える方法もございますが、設定を変える前に運営へご相談いただくと確実です。</td>
+        </tr>
+        <tr>
+          <td>「整合性を確認できませんでした」と出てインストールできない</td>
+          <td>まず、<a href="#cleanup">今までの導入で入れたアプリ（同じアプリを含む）が残っていないか</a>ご確認ください。それでも直らない場合は、証明書の期限切れ・失効、証明書にその端末が登録されていない、IPA ファイルの破損などが考えられます。繰り返し試さず、エラー画面を添えて運営へご連絡ください。</td>
+        </tr>
+        <tr>
+          <td>入れたアプリがすぐに落ちる／開けない</td>
+          <td>iPhone を再起動してからお試しください。それでも開けない場合は、IPA 自体の問題や証明書の期限切れが考えられますので、エラー画面を添えて運営へご連絡ください。</td>
+        </tr>
+        <tr>
+          <td>Feather 自体が開けなくなった</td>
+          <td>証明書の期限切れなどが考えられます。Feather や証明書を削除する前に、運営へご相談ください。削除すると再登録が必要になる場合があります。</td>
+        </tr>
+        <tr>
+          <td>「Missing Pairing」と表示される</td>
+          <td>インストール方法が上級者向けの設定に切り替わっています。Feather の「設定（Settings）」→「インストール（Installation）」で、方法を<strong>「サーバー（Server）」</strong>に戻してください。ペアリングファイルや VPN は、通常の導入では不要です。</td>
+        </tr>
+        <tr>
+          <td>Feather が iPhone の容量をたくさん使っている</td>
+          <td>取り込んだアプリや署名済みアプリが残っていると容量を使います。不要なものはライブラリから削除してください。また「設定（Settings）」→「リセット（Reset）」から「作業キャッシュをリセット」「ネットワークキャッシュをリセット」でキャッシュを消すこともできます。証明書そのものは削除しないでください。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>上記を試しても解決しない場合は、無理に繰り返さず、<a href="#contact">お問い合わせのときに送っていただくもの</a>をご用意のうえ、運営へご連絡ください。</p>
+  </section>
+
+  <!-- FAQ -->
+  <section class="step" id="faq">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">Q</div>
+      <div>
+        <h2>よくあるご質問</h2>
+        <div class="sub">質問をタップすると答えが開きます。</div>
+      </div>
+    </div>
+    <details>
+      <summary>パソコンや SideStore は必要ですか？</summary>
+      <div class="a">必要ございません。最初の Feather は UDIDSign を Safari で開いて署名して入れていただき、その後の作業もすべて iPhone だけで完了いたします。</div>
+    </details>
+    <details>
+      <summary>なぜ Feather.ipa をタップしても入らないのですか？</summary>
+      <div class="a">ダウンロードしただけの IPA は、まだ署名されていないファイルだからです。あなたの証明書で署名してはじめて、その iPhone にインストールできるようになります。最初の Feather は UDIDSign で署名し、その後は Feather 自身が署名を行います。</div>
+    </details>
+    <details>
+      <summary>UDIDSign に証明書を送っても大丈夫ですか？</summary>
+      <div class="a">UDIDSign の説明では、署名は iPhone のブラウザの中で行われ、.p12 とパスワードはサイトへ送られません。「Upload &amp; install」で一時的に送られるのは、署名が終わった Feather 本体だけです。ただし外部のサイトですので、このガイドに書かれたリンク以外は使わず、証明書の状態を調べる別の機能（チェッカー）も使わないでください。ご不安な場合は、進める前に運営へご相談ください。</div>
+    </details>
+    <details>
+      <summary>証明書のパスワードは、Apple ID のパスワードですか？</summary>
+      <div class="a">いいえ、違います。証明書専用のパスワードですので、運営から証明書と一緒にお伝えしたものを入力してください。iPhone のパスコード（画面ロックの数字）とも違います。</div>
+    </details>
+    <details>
+      <summary>Feather を入れた後、なぜ証明書をもう一度登録するのですか？</summary>
+      <div class="a">UDIDSign での署名は、Feather 本体をホーム画面に入れるためのものです。その証明書が Feather の中へ自動で入るわけではありません。Feather で他のアプリを署名できるようにするため、手順4でもう一度登録していただきます。</div>
+    </details>
+    <details>
+      <summary>証明書を家族や友だちの iPhone でも使えますか？</summary>
+      <div class="a">お使いいただけません。証明書はご登録いただいた端末専用です。他の方への共有は禁止しております。共有されると証明書が使えなくなる場合がございます。</div>
+    </details>
+    <details>
+      <summary>機種変更したらどうなりますか？</summary>
+      <div class="a">証明書は前の端末専用のため、新しい端末ではそのまま使えません。機種変更の際は、事前に運営へご相談ください。</div>
+    </details>
+    <details>
+      <summary>アプリを更新するとデータは消えますか？</summary>
+      <div class="a">同じ証明書で署名して上書きインストールすれば、基本的にはデータはそのまま残ります。古いアプリを先に削除したり、証明書を変更したりするとデータが消える場合がありますのでご注意ください。大切なデータは念のため控えておくと安心です。</div>
+    </details>
+    <details>
+      <summary>Feather や証明書のファイルは削除してもよいですか？</summary>
+      <div class="a">削除しないでください。次回アプリを入れたり更新したりするときに必要です。証明書ファイル（.p12 / .mobileprovision）とパスワードは、大切に保管してください。</div>
+    </details>
+    <details>
+      <summary>署名の設定項目は変更した方がよいですか？</summary>
+      <div class="a">基本的にはそのままで大丈夫です。分からない項目は変更せず、証明書が正しく選ばれていることだけご確認のうえ「署名を開始（Start Signing）」を押してください。</div>
+    </details>
+    <details>
+      <summary>「インポート済み」と「署名済み」の違いは何ですか？</summary>
+      <div class="a">「インポート済み（Imported）」は取り込んだだけの状態、「署名済み（Signed）」は署名が終わってインストールできる状態です。必ず署名してから、署名済みの方からインストールしてください。</div>
+    </details>
+    <details>
+      <summary>証明書の有効期限はどこで確認できますか？</summary>
+      <div class="a">Feather の「設定（Settings）」→「証明書（Certificates）」で、「有効期限（Expires）」の日付を確認できます。期限を過ぎると Feather を含めアプリが開けなくなりますので、近づいてきましたら切れる前に運営へご相談ください。</div>
+    </details>
+    <details>
+      <summary>VPN を使ったまま作業してもよいですか？</summary>
+      <div class="a">通常は問題ございませんが、VPN・広告ブロック・DNSフィルタが原因でインストールが止まることがあります。その場合は一時的にオフにしてお試しください。</div>
+    </details>
+  </section>
+
+  <!-- 問い合わせ -->
+  <section class="step" id="contact">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">✉</div>
+      <div>
+        <h2>お問い合わせのときに送っていただくもの</h2>
+        <div class="sub">次の情報を添えていただくと、確認がスムーズになります。</div>
+      </div>
+    </div>
+    <h3>送っていただきたいもの</h3>
+    <ul class="plain">
+      <li>どの手順で止まっているか（例：「手順2で Upload &amp; install を押したらエラーが出ます」）</li>
+      <li>エラー画面のスクリーンショット（文字が読めるもの）</li>
+      <li>iPhone の機種名と iOS のバージョン（「設定」→「一般」→「情報」で確認できます）</li>
+      <li>入れようとしているアプリ名</li>
+      <li>証明書の有効期限の日付（Feather の「設定」→「証明書」で確認できます）</li>
+      <li>すでに試したこと（例：「再起動しました」「Wi-Fi で試しました」「Safari で開き直しました」）</li>
+    </ul>
+    <p><a class="btn" href="https://discord.gg/6psEP5qZ" target="_blank" rel="noopener noreferrer">運営へ相談する（Discord）↗</a></p>
+    <span class="url">https://discord.gg/6psEP5qZ</span>
+    <p>リンクが開けない場合は、Discord で運営へ直接メッセージをお送りください。</p>
+    <div class="note danger">
+      <span class="t"><span class="tag">禁止</span>送らないでください</span>
+      <p><span class="must">証明書ファイル（.p12 / .mobileprovision）と、証明書専用のパスワードは送らないでください。</span>Apple ID のパスワードや iPhone のパスコードも同様です。運営からこれらをお聞きすることはございません。スクリーンショットにパスワードが写っている場合は、隠してからお送りください。</p>
+    </div>
+  </section>
+
+  <!-- リンク集 -->
+  <section class="step" id="links">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">↗</div>
+      <div>
+        <h2>リンク集</h2>
+        <div class="sub">このガイドで使うリンクだけを集めています。ボタンは新しいタブで開きます。</div>
+      </div>
+    </div>
+    <div class="link-grid">
+      <div class="link-card">
+        <b>① Feather 公式ダウンロード</b>
+        <p>Assets の中にある <span class="en">Feather.ipa</span> をダウンロードします。タップしただけでは入りませんので、<a href="#step2">手順2</a>で UDIDSign を使って署名してください。</p>
+        <a class="btn" href="https://github.com/claration/feather/releases" target="_blank" rel="noopener noreferrer">Feather公式ページを開く ↗</a>
+        <span class="url">https://github.com/claration/feather/releases</span>
+        <button class="copy-btn" type="button" data-copy="https://github.com/claration/feather/releases">URLをコピー</button><span class="copy-note" role="status"></span>
+      </div>
+      <div class="link-card">
+        <b>② UDIDSign（署名するサイト）</b>
+        <p>Feather.ipa、.p12、.mobileprovision、パスワードを選んで「Sign IPA for free」→「Upload &amp; install」の順に押します。必ず Safari で開いてください。</p>
+        <a class="btn" href="https://udidsign.com/tools/ipa-signer" target="_blank" rel="noopener noreferrer">UDIDSignを開く ↗</a>
+        <span class="url">https://udidsign.com/tools/ipa-signer</span>
+        <button class="copy-btn" type="button" data-copy="https://udidsign.com/tools/ipa-signer">URLをコピー</button><span class="copy-note" role="status"></span>
+      </div>
+      <div class="link-card">
+        <b>UDIDSign の Feather 導入説明（英語）</b>
+        <p>UDIDSign 公式の説明ページです。このガイドと同じ流れが英語で書かれています。</p>
+        <a class="btn sub" href="https://udidsign.com/guides/how-to-install-feather-first-time-ota" target="_blank" rel="noopener noreferrer">説明ページを開く ↗</a>
+        <span class="url">https://udidsign.com/guides/how-to-install-feather-first-time-ota</span>
+      </div>
+      <div class="link-card">
+        <b>Feather 公式 GitHub（開発元）</b>
+        <p>Feather の開発元ページです。機能の説明や更新履歴を確認できます。</p>
+        <a class="btn sub" href="https://github.com/claration/feather" target="_blank" rel="noopener noreferrer">GitHub を開く ↗</a>
+        <span class="url">https://github.com/claration/feather</span>
+      </div>
+      <div class="link-card">
+        <b>「信頼されていないデベロッパ」の対処（Apple公式）</b>
+        <p>「設定」→「一般」→「VPNとデバイス管理」から信頼する手順の公式説明です。</p>
+        <a class="btn sub" href="https://support.apple.com/ja-jp/118254" target="_blank" rel="noopener noreferrer">Appleサポートを開く ↗</a>
+        <span class="url">https://support.apple.com/ja-jp/118254</span>
+      </div>
+      <div class="link-card">
+        <b>デベロッパモードのオンの仕方（Apple公式・英語）</b>
+        <p>「デベロッパモードが必要です」と表示された場合の公式説明です。</p>
+        <a class="btn sub" href="https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device" target="_blank" rel="noopener noreferrer">Apple Developer を開く ↗</a>
+        <span class="url">https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device</span>
+      </div>
+      <div class="link-card">
+        <b>ZIPファイルの開き方（Apple公式）</b>
+        <p>証明書の ZIP を「ファイル」アプリで解凍する方法の公式説明です。</p>
+        <a class="btn sub" href="https://support.apple.com/ja-jp/102532" target="_blank" rel="noopener noreferrer">Appleサポートを開く ↗</a>
+        <span class="url">https://support.apple.com/ja-jp/102532</span>
+      </div>
+      <div class="link-card">
+        <b>iPhoneの空き容量の確認（Apple公式）</b>
+        <p>ストレージの空き容量を確認・増やす方法の公式説明です。</p>
+        <a class="btn sub" href="https://support.apple.com/ja-jp/guide/iphone/iph47c931112/26/ios/26" target="_blank" rel="noopener noreferrer">Appleサポートを開く ↗</a>
+        <span class="url">https://support.apple.com/ja-jp/guide/iphone/iph47c931112/26/ios/26</span>
+      </div>
+      <div class="link-card">
+        <b>Feather 公式トラブル対処（英語）</b>
+        <p>「準備完了（Ready）」で止まる場合や「整合性を確認できませんでした」の公式説明です。</p>
+        <a class="btn sub" href="https://github.com/claration/feather/wiki/Troubleshooting" target="_blank" rel="noopener noreferrer">公式Wikiを開く ↗</a>
+        <span class="url">https://github.com/claration/feather/wiki/Troubleshooting</span>
+      </div>
+      <div class="link-card">
+        <b>運営へ相談する（Discord）</b>
+        <p>手順で止まってしまったときは、エラー画面のスクリーンショットを添えてこちらへご連絡ください。</p>
+        <a class="btn" href="https://discord.gg/6psEP5qZ" target="_blank" rel="noopener noreferrer">Discord を開く ↗</a>
+        <span class="url">https://discord.gg/6psEP5qZ</span>
+        <button class="copy-btn" type="button" data-copy="https://discord.gg/6psEP5qZ">URLをコピー</button><span class="copy-note" role="status"></span>
+      </div>
+    </div>
+    <p>Feather を名乗る別のサイトからダウンロードしないでください。公式の配布先は上の GitHub だけです。署名サイトも、このガイドに書かれた UDIDSign 以外は使わないでください。</p>
+  </section>
+
+  <!-- 最終チェック -->
+  <section class="step" id="final">
+    <div class="step-head">
+      <div class="step-num" aria-hidden="true">★</div>
+      <div>
+        <h2>最後のチェック</h2>
+        <div class="sub">終わったものにチェックを入れて、漏れがないかご確認ください。</div>
+      </div>
+    </div>
+    <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+    <p class="progress-label" id="progressLabel">0 / 9 完了</p>
+    <ul class="check" id="checklist">
+      <li><label><input type="checkbox"><span><mark class="hl">今までの導入で入れたアプリをすべて削除し、iPhone を再起動した</mark></span></label></li>
+      <li><label><input type="checkbox">Feather.ipa、.p12、.mobileprovision の3つが「ファイル」アプリにある</label></li>
+      <li><label><input type="checkbox">UDIDSign で署名し、「Upload &amp; install」から Feather を入れた</label></li>
+      <li><label><input type="checkbox">Feather がホーム画面にあり、開くことができる</label></li>
+      <li><label><input type="checkbox">証明書（.p12 と .mobileprovision）を Feather の中にも登録した</label></li>
+      <li><label><input type="checkbox">入れたいアプリの IPA を取り込み、「インポート済み」に表示されている</label></li>
+      <li><label><input type="checkbox">署名して、「署名済み」に表示されている</label></li>
+      <li><label><input type="checkbox">署名済みからインストールし、入れたアプリが開くことを確認した</label></li>
+      <li><label><input type="checkbox">証明書の有効期限を確認し、メモした</label></li>
+    </ul>
+    <div class="note ok" id="doneNote" hidden>
+      <span class="t"><span class="tag green">完了</span>すべて完了です</span>
+      <p>導入お疲れさまでした。Feather と証明書のファイルは、次回のためにそのまま残しておいてください。ご不明な点がございましたら、お気軽に運営へご連絡ください。</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>このガイドの手順で進めても解決しない場合は、エラー画面のスクリーンショットを添えて運営へご連絡ください。<br>証明書ファイルとパスワードは、他の方と共有しないようお願いいたします。</p>
+  </footer>
+</div>
+
+<button class="to-top" id="toTop" aria-label="ページの先頭へ戻る" hidden>↑</button>
+<script>
+(function(){
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('#checklist input[type="checkbox"]'));
+  var bar = document.getElementById('bar');
+  var label = document.getElementById('progressLabel');
+  var done = document.getElementById('doneNote');
+  function update(){
+    var n = 0;
+    boxes.forEach(function(b){
+      b.closest('label').classList.toggle('done', b.checked);
+      if (b.checked) n++;
+    });
+    bar.style.width = (boxes.length ? (n / boxes.length * 100) : 0) + '%';
+    label.textContent = n + ' / ' + boxes.length + ' 完了';
+    done.hidden = n !== boxes.length;
+  }
+  boxes.forEach(function(b){ b.addEventListener('change', update); });
+  update();
+
+  Array.prototype.forEach.call(document.querySelectorAll('.copy-btn[data-copy]'), function(btn){
+    btn.addEventListener('click', function(){
+      var url = btn.getAttribute('data-copy');
+      var note = btn.nextElementSibling;
+      function ok(){ if (note) note.textContent = 'コピーしました'; }
+      function fail(){ if (note) note.textContent = 'コピーできませんでした。URLを長押ししてコピーしてください'; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(ok, fail);
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy') ? ok() : fail(); } catch(e){ fail(); }
+        document.body.removeChild(ta);
+      }
+    });
+  });
+
+  var toTop = document.getElementById('toTop');
+  window.addEventListener('scroll', function(){
+    toTop.hidden = window.scrollY < 600;
+  }, {passive:true});
+  toTop.addEventListener('click', function(){
+    window.scrollTo({top:0, behavior:'smooth'});
+  });
+})();
+</script>
+</body>
+</html>

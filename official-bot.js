@@ -305,7 +305,7 @@ function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
     {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
     {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
-    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"}]}];}
+    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 const VERIFY_TICKET_TARGETS={
   "1543966492549320707":{verifyChannelId:"1581253433296425102",verifyTextMessageId:"1587433835392405589",inquiryChannelId:"1581248530805297162",aiChannelId:"1587473169239773286"},
   "1582929983246967015":{verifyChannelId:"1582970783137792020",verifyTextMessageId:"1587433890006704182",inquiryChannelId:"1582970789320327169",aiChannelId:"1587473181378355370"},
@@ -434,7 +434,7 @@ if (process.argv.includes("--self-test")) {
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
   if(COMMANDS.some(c=>["sort-channels","sort-ticket-channels","delete-channels-form","post-product-messages","create-product-channel"].includes(c.name))) throw new Error("削除済みコマンドが残っている");
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
-  if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク,新導入") throw new Error("ガイドパネルのボタンが不正");
+  if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("ガイドパネルのボタンが不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
@@ -3892,7 +3892,7 @@ async function handleSmmPayModal(d){
     {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
     {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
     {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
-    guidePanelComponents()[0]];
+    guidePanelComponents()[0],guidePanelComponents()[1]];
   try{ await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:{users:[...new Set([uid,cfg.notifyUserId].filter(Boolean))],parse:[]}}); }
   catch(e){ console.error("SNS拡散注文文投稿失敗",e.message); }
   await postVendingLogAll({embeds:[{title:"自販機ログ（SNS拡散・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
@@ -5575,7 +5575,7 @@ async function handleVendingPayModal(d) {
     {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
     {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
     {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
-    guidePanelComponents()[0]];
+    guidePanelComponents()[0],guidePanelComponents()[1]];
   const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean))],parse:[]};
   const full=orderHead+itemLines.join("\n")+orderTail;
   try{
@@ -5756,7 +5756,7 @@ async function handleGuideFile(d, fileName) {
   try{ await handleGuideFileInner(d,fileName); } finally { guideRunning.delete(guideKey); }
 }
 async function handleGuideFileInner(d, fileName) {
-  const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html","05_Zeus.html"];
+  const allowed = ["01_SideInstaller.html","02_LiveContainer.html","03_iLoader.html","04_VPN.html","05_Zeus.html","06_SideStoreFix.html","07_Feather.html"];
   if (!allowed.includes(fileName)) { await replyInteraction(d, { content: "そのファイルはないよ。" }); return; }
   await deferInteraction(d);
   if(!vending.config) vending.config={};

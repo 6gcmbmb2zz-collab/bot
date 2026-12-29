@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SideStore修正版 導入ガイド</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#111;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:16px;line-height:1.75}
+main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:26px;line-height:1.35;margin:8px 0;color:#0b2a5b}
+.subtitle{color:#444;margin:0 0 20px}
+h2{font-size:20px;margin:32px 0 12px;padding:10px 12px;background:#0b5ed7;color:#fff;border-radius:8px;line-height:1.4}
+h3{font-size:17px;margin:24px 0 8px;padding-left:10px;border-left:5px solid #0b5ed7;color:#0b2a5b}
+p{margin:6px 0;overflow-wrap:anywhere}
+.step{background:#f4f8ff;border:1px solid #cfe0f7;border-radius:8px;padding:10px 12px;margin:8px 0}
+.num{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;margin-right:8px;border-radius:999px;background:#0b5ed7;color:#fff;font-weight:700;font-size:14px;vertical-align:middle}
+.bullet{padding-left:8px}
+.note{color:#333;background:#fff8e1;border:1px solid #f0dfa0;border-radius:8px;padding:8px 12px}
+a{color:#0b5ed7;word-break:break-all}
+.copybox{display:flex;gap:8px;align-items:stretch;background:#f4f8ff;border:1px solid #9dbfe8;border-radius:8px;padding:10px;margin:10px 0}
+.copybox code,.copybox a{flex:1;min-width:0;overflow-wrap:anywhere;word-break:break-all;font-size:15px;line-height:1.5;align-self:center}
+.copybox code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#111}
+.copybtn{flex:0 0 auto;align-self:center;background:#0b5ed7;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer;min-height:44px}
+.copybtn:active{background:#084298}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0b2a5b;color:#fff;padding:10px 18px;border-radius:999px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+@media (prefers-color-scheme:dark){
+body{background:#000;color:#fff}
+h1,h3{color:#9ec5ff}
+.subtitle{color:#ccc}
+.step,.copybox{background:#101828;border-color:#2b4a73}
+.copybox code{color:#fff}
+.note{background:#2a2408;border-color:#6b5d1f;color:#fff}
+a{color:#9ec5ff}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>SideStore修正版 導入ガイド</h1>
+<p class="subtitle">SideInstallerの入れ方から、修正版LiveContainer + SideStore v1.0.1のログイン・IPAインストール・7日更新まで</p>
+<h2>最初に読んでください</h2>
+<p>このガイドは、SideStoreでログインできない場合の新しい導入方法です。</p>
+<p>使用するのは、有志が作った修正版LiveContainer + SideStore v1.0.1です。SideStore、LiveContainerの公式チームが配布している公式版ではなく、非公式版です。</p>
+<p>運営側では、ログイン、IPAのインストール、7日更新ができることを確認しています。ただし、Apple側の判定によっては、修正版でもログインできない場合があります。その場合は、時間を置いてからもう一度だけお試しください。短時間に何度も試すと制限がかかることがあります。</p>
+<p>すでに従来の方法でログインできていて、更新もできている方は、無理に入れ直さないでください。ログアウトや設定のリセットもしないでください。</p>
+<p>Apple Accountのメールアドレス、パスワード、確認コードは、運営を含め誰にも送らないでください。スクリーンショットにも写さないでください。</p>
+<p class="note">※SideStoreを開いた直後に出る最初のログイン画面では、ログインしません。「Skip」または「Close」を押して飛ばしてください。ログインは、後の手順で設定画面から行います。</p>
+<h2>使うもの</h2>
+<p class="bullet">・iPhone（Wi-Fiに接続できる状態）</p>
+<p class="bullet">・Apple Account（メールアドレス、パスワード、確認コードを受け取れる状態）</p>
+<p class="bullet">・WireGuard（App Storeの無料アプリ）</p>
+<p class="bullet">・a-Shell mini（App Storeの無料アプリ）</p>
+<p class="bullet">・SideInstaller 2.7.2</p>
+<p class="bullet">・修正版 LiveContainer+SideStore.ipa v1.0.1</p>
+<p>対応iOSの目安は次のとおりです。</p>
+<p class="bullet">・iOS 27以降：このガイドのままiPhoneだけで進められます。</p>
+<p class="bullet">・iOS 26.4〜26.7：PCで作ったremote pairingファイルが必要です。</p>
+<p class="bullet">・iOS 17.4〜26.3：PCで作ったペアリングファイルが必要です。</p>
+<p class="bullet">・iOS 17.4未満：対応していません。</p>
+<p>iOSのバージョンは「設定 → 一般 → 情報 → iOSバージョン」で確認できます。</p>
+<h2>入手先</h2>
+<p>SideInstaller公式サイト</p>
+<div class="copybox"><a href="https://sideinstaller.net/" target="_blank" rel="noopener noreferrer">https://sideinstaller.net/</a><button type="button" class="copybtn" data-copy="https://sideinstaller.net/">コピー</button></div>
+<p>SideInstaller公式GitHub</p>
+<div class="copybox"><a href="https://github.com/FrizzleM/SideInstaller" target="_blank" rel="noopener noreferrer">https://github.com/FrizzleM/SideInstaller</a><button type="button" class="copybtn" data-copy="https://github.com/FrizzleM/SideInstaller">コピー</button></div>
+<p>修正版の最新リリース</p>
+<div class="copybox"><a href="https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest" target="_blank" rel="noopener noreferrer">https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest</a><button type="button" class="copybtn" data-copy="https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest">コピー</button></div>
+<p class="note">※sideinstaller.com は公式ではありません。開かないでください。</p>
+<p class="note">※Discord、Telegram、動画の説明欄、ミラーサイトなどから入手しないでください。同名・同アイコンの改変版で、Apple Accountとパスワードを盗まれる危険があります。</p>
+<h2>手順1：始める前の確認</h2>
+<p class="step"><span class="num">1</span>iPhoneをWi-Fiにつないでください。モバイル通信だけでは進めないでください。</p>
+<p class="step"><span class="num">2</span>機内モードをOFFにしてください。</p>
+<p class="step"><span class="num">3</span>ほかのVPNがONになっている場合は、OFFにしてください。VPNは同時に1つしか使えないため、競合して失敗することがあります。</p>
+<p class="step"><span class="num">4</span>Apple Accountのメールアドレス、パスワード、確認コードの受け取り方法を確認してください。パスワードを何度も間違えると、アカウントがロックされることがあります。</p>
+<p class="step"><span class="num">5</span>すでにLiveContainer + SideStoreが入っている場合は、消さないでください。修正版は同じアプリへ上書きする形で入れます。消すと、中のアプリやデータも消える可能性があります。</p>
+<h2>手順2：必要なアプリを入れる</h2>
+<p class="step"><span class="num">1</span>App Storeで「WireGuard」を入れてください。無料アプリです。</p>
+<p class="step"><span class="num">2</span>App Storeで「a-Shell mini」を入れてください。無料アプリです。</p>
+<p class="note">※「a-Shell」でも大丈夫です。名前が似ている別のアプリと間違えないでください。</p>
+<h2>手順3：WireGuardにLoopbackを設定する</h2>
+<p>すでにWireGuardへLoopbackが入っている方は、設定し直さず、ONになっているかだけ確認してください。</p>
+<p class="step"><span class="num">1</span>Safariで次のページを開いてください。</p>
+<div class="copybox"><a href="https://sideinstaller.net/loopback.html" target="_blank" rel="noopener noreferrer">https://sideinstaller.net/loopback.html</a><button type="button" class="copybtn" data-copy="https://sideinstaller.net/loopback.html">コピー</button></div>
+<p class="step"><span class="num">2</span>「Loopback.conf」をダウンロードしてください。</p>
+<p class="step"><span class="num">3</span>WireGuardを開いてください。</p>
+<p class="step"><span class="num">4</span>右上などの「＋」を押してください。</p>
+<p class="step"><span class="num">5</span>「ファイル、アーカイブから作成」を押してください。</p>
+<p class="step"><span class="num">6</span>ダウンロードした「Loopback.conf」を選んでください。</p>
+<p class="step"><span class="num">7</span>VPN構成の追加を聞かれたら、許可してください。パスコードやFace IDを求められたら入力してください。</p>
+<p class="step"><span class="num">8</span>WireGuardの一覧で「Loopback」をONにしてください。</p>
+<p class="note">※ファイル名が「Loopback.conf.txt」になっている場合は、最後の「.txt」を消して「Loopback.conf」にしてください。</p>
+<p class="note">※Loopbackは、作業が終わるまでONのままにしてください。</p>
+<p>オンデマンド接続がONだと、意図しないタイミングでLoopbackへ切り替わることがあります。「設定 → 一般 → VPNとデバイス管理 → VPN → Loopbackの右側の『i』」を開き、「オンデマンド接続」がONの場合はOFFにしてください。</p>
+<h2>手順4：デベロッパモードをONにする</h2>
+<p>すでにONの方は、この手順を飛ばしてください。</p>
+<p class="step"><span class="num">1</span>「設定 → プライバシーとセキュリティ → デベロッパモード」を開いてください。</p>
+<p class="step"><span class="num">2</span>デベロッパモードをONにしてください。</p>
+<p class="step"><span class="num">3</span>再起動を求められたら再起動してください。</p>
+<p class="step"><span class="num">4</span>再起動後、Wi-Fiにつながっているか確認してください。</p>
+<p class="step"><span class="num">5</span>WireGuardのLoopbackを、もう一度ONにしてください。</p>
+<p class="note">※この時点で「デベロッパモード」が出てこない場合があります。その場合は無理に探さず、次の手順へ進んでください。ペアリング待ちになった時に出てくることがあります。</p>
+<h2>手順5：SideInstallerを入れる</h2>
+<p>すでにSideInstaller 2.7.2が入っている方は、この手順を飛ばして手順6へ進んでください。</p>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっていることと、WireGuardのLoopbackがONになっていることを確認してください。</p>
+<p class="step"><span class="num">2</span>a-Shell miniを開いてください。</p>
+<p class="step"><span class="num">3</span>下のコマンドを、そのまま貼り付けてください。</p>
+<div class="copybox"><code>curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh</code><button type="button" class="copybtn" data-copy="curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh">コピー</button></div>
+<p class="step"><span class="num">4</span>Returnを押してください。</p>
+<p class="note">※コマンドは1文字も変えず、そのまま貼ってください。最後の「| sh」まで入っているか確認してください。</p>
+<p class="note">※アドレスが「FrizzleM/siboot」になっているものだけ使ってください。動画の説明欄などにある別のアドレスのコマンドは使わないでください。</p>
+<p class="step"><span class="num">5</span>ローカルネットワークの許可が出たら、「許可」を押してください。出ない場合は「設定 → プライバシーとセキュリティ → ローカルネットワーク」で、a-Shell miniがONになっているか確認してください。</p>
+<p class="step"><span class="num">6</span>a-Shell miniの画面で「Install」タブを開いてください。</p>
+<p class="step"><span class="num">7</span>「SideInstaller」を選んでください。</p>
+<p class="step"><span class="num">8</span>「Install」を押してください。</p>
+<p class="note">※ここで入るのはSideInstallerだけです。まだ修正版LiveContainer + SideStoreは入りません。</p>
+<p class="note">※作業中はa-Shell miniを画面の前に出したままにしてください。小さい画面が出ている場合は、閉じないでください。</p>
+<h3>ペアリングの画面が出た場合</h3>
+<p class="step"><span class="num">1</span>「Start pairing」を押してください。</p>
+<p class="step"><span class="num">2</span>設定アプリを開き、「設定 → プライバシーとセキュリティ → デベロッパモード」を開いてください。</p>
+<p class="step"><span class="num">3</span>一番下までスクロールし、「Pair with siboot」を押してください。</p>
+<p class="step"><span class="num">4</span>iPhoneのパスコードを入れてください。</p>
+<p class="step"><span class="num">5</span>画面に表示された6桁のコードを入れてください。コードには時間制限があります。時間が過ぎたら最初からやり直してください。</p>
+<p class="step"><span class="num">6</span>ペアリングが終わったら、a-Shell miniに戻ってください。</p>
+<h3>インストールを終える</h3>
+<p class="step"><span class="num">1</span>Apple Accountのメールアドレスとパスワードを入れてください。</p>
+<p class="step"><span class="num">2</span>確認コードが届いたら、そのコードを入れてください。</p>
+<p class="step"><span class="num">3</span>インストールが終わるまで、そのまま待ってください。初回ログインは平均40秒くらい、長くて2分半くらいかかる場合があります。画面が止まって見えても、キャンセルや連打をしないでください。</p>
+<p class="step"><span class="num">4</span>「設定 → 一般 → VPNとデバイス管理」を開いてください。</p>
+<p class="step"><span class="num">5</span>ご自身のApple Accountを押してください。</p>
+<p class="step"><span class="num">6</span>「信頼」を押してください。これをしないとSideInstallerを開くことができません。</p>
+<h2>手順6：SideInstallerのバージョンを確認する</h2>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっていることを確認し、WireGuardのLoopbackをONにしてください。</p>
+<p class="step"><span class="num">2</span>SideInstallerを開いてください。</p>
+<p class="step"><span class="num">3</span>バージョンが2.7.2か確認してください。古い版ではログインできないことがあります。その場合は手順5から入れ直してください。</p>
+<p class="step"><span class="num">4</span>SideInstallerでApple Accountへログインしてください。</p>
+<p class="note">※証明書の失効（Revoke）を求められた場合は、内容をよく確認してください。失効すると、その証明書で署名したほかのアプリの署名も切れることがあります。分からない場合は、失効せずに運営へご相談ください。</p>
+<h2>手順7：修正版IPAをダウンロードする</h2>
+<p class="step"><span class="num">1</span>Safariで次のページを開いてください。</p>
+<div class="copybox"><a href="https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest" target="_blank" rel="noopener noreferrer">https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest</a><button type="button" class="copybtn" data-copy="https://github.com/itzzArshad/livecontainer-sidestore-fix/releases/latest">コピー</button></div>
+<p class="step"><span class="num">2</span>バージョンがv1.0.1か確認してください。</p>
+<p class="step"><span class="num">3</span>「Assets」を開いてください。</p>
+<p class="step"><span class="num">4</span>次のファイルをダウンロードしてください。</p>
+<div class="copybox"><code>LiveContainer+SideStore.ipa</code><button type="button" class="copybtn" data-copy="LiveContainer+SideStore.ipa">コピー</button></div>
+<p class="step"><span class="num">5</span>ダウンロードが終わったら、「ファイル」アプリのダウンロードフォルダに保存されているか確認してください。</p>
+<p class="note">※ファイル名が違うものは使わないでください。</p>
+<p class="note">※公式版のIPAや、別の場所で配られている同名ファイルは使わないでください。</p>
+<h2>手順8：修正版IPAを入れる</h2>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっていることと、WireGuardのLoopbackがONになっていることを確認してください。</p>
+<p class="step"><span class="num">2</span>SideInstallerを開き、ログインできていることを確認してください。</p>
+<p class="step"><span class="num">3</span>「Install」タブを開いてください。</p>
+<p class="step"><span class="num">4</span>「Custom .ipa」など、IPAファイルを選ぶ項目を開いてください。表示名はバージョンや言語で少し違う場合があります。</p>
+<p class="note">※「Install SideStore + LiveContainer」を選ぶと公式版が入ってしまいます。手順7でダウンロードした修正版IPAを選んでください。</p>
+<p class="step"><span class="num">5</span>「ファイル」から、次のファイルを選んでください。</p>
+<div class="copybox"><code>LiveContainer+SideStore.ipa</code><button type="button" class="copybtn" data-copy="LiveContainer+SideStore.ipa">コピー</button></div>
+<p class="step"><span class="num">6</span>App IDやアプリ枠の表示が出た場合は、内容を確認してください。</p>
+<p class="note">※無料Apple Accountでは、同時に3アプリまでです。SideInstallerとLiveContainer + SideStoreで、すでに2枠を使います。</p>
+<p class="note">※App IDは7日で10個まで登録できます。何度も入れ直すと枠を消費します。</p>
+<p class="step"><span class="num">7</span>「Install」を押してください。</p>
+<p class="step"><span class="num">8</span>インストールが終わるまで、そのまま待ってください。途中でSideInstallerを閉じないでください。LoopbackとWi-FiはONのままにしてください。</p>
+<p class="step"><span class="num">9</span>インストールが終わったら、「設定 → 一般 → VPNとデバイス管理」を開いてください。</p>
+<p class="step"><span class="num">10</span>ご自身のApple Accountを押して、「信頼」を押してください。すでに信頼済みの場合は飛ばして大丈夫です。</p>
+<p class="step"><span class="num">11</span>デベロッパモードがONになっているか確認してください。「設定 → プライバシーとセキュリティ → デベロッパモード」で確認できます。</p>
+<h2>手順9：SideStoreを開く（最初のログインは飛ばします）</h2>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっていることを確認し、WireGuardのLoopbackをONにしてください。</p>
+<p class="step"><span class="num">2</span>LiveContainerを開いてください。</p>
+<p class="step"><span class="num">3</span>左上のSideStoreボタンを押してください。</p>
+<p class="step"><span class="num">4</span>「Welcome to SideStore」などの最初のログイン画面が出たら、ここではログインしません。「Skip」または「Close」を押して飛ばしてください。</p>
+<p class="note">※「Device Registration Error」などのエラー画面が出た場合も、ここでは「Skip」を押して飛ばしてください。</p>
+<p class="note">※最初のログイン画面でメールアドレスやパスワードを入れないでください。ログインは次の手順で、設定画面から行います。</p>
+<h2>手順10：EMProxyとWireGuardをONにする</h2>
+<p>ログインを飛ばしたあと、次の順番で進めてください。</p>
+<p class="step"><span class="num">1</span>LiveContainerを開き、左上のSideStoreボタンを押してください。</p>
+<p class="step"><span class="num">2</span>「Settings」→「User Customizations」を開いてください。</p>
+<p class="step"><span class="num">3</span>下へスクロールし、「EMPROXY &amp; WIREGUARD」のところにある「EMProxy (WireGuard) Server」をONにしてください。</p>
+<p class="note">※「Restart required to apply changes」と書かれている場合があります。その場合は、LiveContainerを一度完全に閉じて、開き直してください。</p>
+<p class="step"><span class="num">4</span>同じ画面の「Export WireGuard Config」を押してください。</p>
+<p class="step"><span class="num">5</span>「SideStore.conf」をダウンロード（保存）してください。</p>
+<p class="step"><span class="num">6</span>WireGuardを開いてください。</p>
+<p class="step"><span class="num">7</span>右上などの「＋」を押してください。</p>
+<p class="step"><span class="num">8</span>「ファイル、アーカイブから作成」を押してください。</p>
+<p class="step"><span class="num">9</span>ダウンロードした「SideStore.conf」を選んでください。</p>
+<p class="step"><span class="num">10</span>VPN構成の追加を聞かれたら、許可してください。パスコードやFace IDを求められたら入力してください。</p>
+<p class="step"><span class="num">11</span>WireGuardの一覧で、追加した「SideStore」をONにしてください。</p>
+<p class="note">※この時、WireGuardでONにするのはLoopbackではなく、今追加した「SideStore」です。VPNは同時に1つしか使えないため、「SideStore」をONにするとLoopbackはOFFになります。</p>
+<p class="step"><span class="num">12</span>LiveContainerに戻り、左上のSideStoreボタンを押してください。</p>
+<p class="step"><span class="num">13</span>「Settings」→「Developer Options」を開いてください。</p>
+<p class="step"><span class="num">14</span>「Start EMProxy」を押してください。</p>
+<p class="step"><span class="num">15</span>このあと、手順11でログインしてください。</p>
+<h2>手順11：設定画面からログインする</h2>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっていることを確認し、WireGuardの「SideStore」がONになっていることを確認してください。</p>
+<p class="step"><span class="num">2</span>LiveContainerを開き、左上のSideStoreボタンを押してください。</p>
+<p class="step"><span class="num">3</span>SideStoreの「Settings」を開いてください。</p>
+<p class="step"><span class="num">4</span>Apple Accountのサインイン画面を開いてください。すでにサインイン済みの場合は、この手順を飛ばしてください。</p>
+<p class="step"><span class="num">5</span>メールアドレスとパスワードを入れてください。</p>
+<p class="step"><span class="num">6</span>サインインボタンを1回だけ押してください。</p>
+<p class="step"><span class="num">7</span>そのまま待ってください。修正版は、Appleに拒否された場合に自動で再試行するため、通常より時間がかかる場合があります。画面が止まって見えても、ボタンを連打しないでください。連打すると制限やアカウントロックの原因になります。</p>
+<p class="step"><span class="num">8</span>確認コードが求められたら、コードを入れてください。コードは信頼済みデバイス、SMS、電話などで届く場合があります。コードを誰にも送らないでください。</p>
+<p class="step"><span class="num">9</span>サインインが終わるまで待ってください。</p>
+<h2>手順12：IPAを入れる</h2>
+<p class="step"><span class="num">1</span>LiveContainerを開いてください。</p>
+<p class="step"><span class="num">2</span>「＋」を押してください。</p>
+<p class="step"><span class="num">3</span>入れたいIPAファイルを選んでください。</p>
+<p class="step"><span class="num">4</span>インストールが終わるまで待ってください。</p>
+<p class="step"><span class="num">5</span>入れたアプリを起動して、開けるか確認してください。</p>
+<p class="note">※LiveContainer内へ入れる方法は、3アプリ制限の枠を使いません。</p>
+<p class="note">※SideStoreの「My Apps」から直接入れる方法は、3アプリ制限の枠を使います。</p>
+<h3>証明書の取り込みを求められた場合</h3>
+<p class="step"><span class="num">1</span>LiveContainerを一度完全に閉じて、開き直してください。</p>
+<p class="step"><span class="num">2</span>LiveContainerの設定を開いてください。</p>
+<p class="step"><span class="num">3</span>「Import Certificate From SideStore」を押してください。</p>
+<p class="step"><span class="num">4</span>SideStoreが開いて確認が出たら、「Export」を押してください。</p>
+<p class="note">※確認が出ない時は、SideStoreを開いたままLiveContainerに戻って、もう一度「Import Certificate From SideStore」を押してください。</p>
+<h2>手順13：7日更新（Refresh）</h2>
+<p>無料Apple Accountで入れたアプリは、7日ごとに更新が必要です。期限が切れる前に、次の手順で更新してください。</p>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっていることを確認し、WireGuardのLoopbackをONにしてください。</p>
+<p class="step"><span class="num">2</span>SideInstallerを開いてください。開いたまま閉じないでください。</p>
+<p class="step"><span class="num">3</span>LiveContainerを開き、左上のSideStoreボタンを押してください。</p>
+<p class="step"><span class="num">4</span>「My Apps」を開いてください。</p>
+<p class="step"><span class="num">5</span>LiveContainerの残り日数を確認してください。</p>
+<p class="step"><span class="num">6</span>LiveContainerの横にある「7 DAYS」を押してください。</p>
+<p class="step"><span class="num">7</span>サインインを求められたら、設定画面からログインしたApple Accountでサインインしてください。</p>
+<p class="step"><span class="num">8</span>確認コードが求められたら、コードを入れてください。</p>
+<p class="step"><span class="num">9</span>更新が終わるまで、そのまま待ってください。更新中はWi-FiとLoopbackをONのままにし、ボタンを連打しないでください。</p>
+<p class="step"><span class="num">10</span>更新後、残り日数が7日近くに戻っているか確認してください。</p>
+<h2>できない時の確認</h2>
+<h3>503、-20970、-29004が出る</h3>
+<p class="step"><span class="num">1</span>SideInstallerが2.7.2か確認してください。</p>
+<p class="step"><span class="num">2</span>修正版がv1.0.1か確認してください。公式版を入れていないかも確認してください。</p>
+<p class="step"><span class="num">3</span>メールアドレスに打ち間違いや余分な空白がないか確認してください。</p>
+<p>パスワードが正しくても出ることがあります。パスワードを何度も入れ直さないでください。アカウントロックの原因になります。1回失敗した場合は、時間を置いてからもう1回だけ試してください。</p>
+<h3>確認コードが届かない</h3>
+<p class="step"><span class="num">1</span>信頼済みデバイスに表示されていないか確認してください。</p>
+<p class="step"><span class="num">2</span>SMSや電話の受け取り方法へ切り替えられるか確認してください。</p>
+<p class="step"><span class="num">3</span>Apple Accountの設定から、手動で確認コードを出せるか確認してください。</p>
+<p>コードを何度も再送しないでください。制限がかかることがあります。</p>
+<h3>ReachableがN/Aになる</h3>
+<p class="step"><span class="num">1</span>Wi-Fiにつながっているか、機内モードがOFFか確認してください。</p>
+<p class="step"><span class="num">2</span>ほかのVPNがOFFか、WireGuardのLoopbackがONか確認してください。</p>
+<p class="step"><span class="num">3</span>SideInstallerを開いたままにしてください。</p>
+<p class="step"><span class="num">4</span>SideStoreの「Connection Config」で「Use Local VPN」がONか確認してください。</p>
+<p>それでも直らない場合は、iPhoneを再起動し、Wi-Fiにつなぎ、LoopbackをONにして、SideInstallerを開いてから、もう一度「Connection Config」を確認してください。</p>
+<h3>アプリが開けない</h3>
+<p class="step"><span class="num">1</span>「設定 → 一般 → VPNとデバイス管理」で、ご自身のApple Accountを信頼しているか確認してください。</p>
+<p class="step"><span class="num">2</span>デベロッパモードがONか確認してください。</p>
+<p class="step"><span class="num">3</span>7日期限が切れていないか確認してください。切れている場合は手順13で更新してください。</p>
+<h3>App ID上限、3アプリ制限が出る</h3>
+<p>無料Apple Accountでは、同時に3アプリまでです。SideInstallerとLiveContainer + SideStoreで、すでに2枠を使います。App IDは7日で10個まで登録できます。上限が出た場合は、無理に繰り返さず、空く日までお待ちください。</p>
+<h3>証明書がすでにある、と出る</h3>
+<p>無料Apple Accountの開発証明書は1つだけです。別の署名ツールや別端末が先に使っていると出ることがあります。失効（Revoke）すると、その証明書で署名したほかのアプリの署名も切れることがあります。分からない場合は、失効せずに運営へご相談ください。</p>
+<h2>注意点まとめ</h2>
+<p class="bullet">・修正版は公式版ではありません。有志が作った非公式ビルドです。</p>
+<p class="bullet">・Apple側の判定によっては、修正版でもログインできない場合があります。再び止まる可能性もあります。</p>
+<p class="bullet">・公式版へ更新すると、修正は消えます。</p>
+<p class="bullet">・すでに従来の方法でログインできていて更新もできている方は、入れ直さないでください。</p>
+<p class="bullet">・入手先は、SideInstaller公式と修正版のGitHub Releasesだけにしてください。sideinstaller.com は公式ではありません。</p>
+<p class="bullet">・パスワード、確認コード、ペアリングファイル、証明書ファイルは誰にも送らないでください。</p>
+<p class="bullet">・困った場合は、エラー番号と画面の文面を運営へお知らせください。パスワードや確認コードが写ったスクリーンショットは送らないでください。</p>
+</main>
+<div class="toast" id="toast">コピーしました</div>
+<script>
+document.querySelectorAll('.copybtn').forEach(function(btn){
+  btn.addEventListener('click', async function(){
+    var text = btn.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); }
+    catch(e){
+      var ta=document.createElement('textarea');
+      ta.value=text; ta.style.position='fixed'; ta.style.opacity='0';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+    }
+    var old=btn.textContent; btn.textContent='コピー済み';
+    var toast=document.getElementById('toast'); toast.classList.add('show');
+    setTimeout(function(){btn.textContent=old; toast.classList.remove('show');},1500);
+  });
+});
+</script>
+</body>
+</html>
