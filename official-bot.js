@@ -185,6 +185,16 @@ const COMMANDS = [
     options: [{ name: "service_id", description: "業者側の商品ID", type: 3, required: true, max_length: 50 }],
   },
   {
+    name: "verify-panel",
+    description: "このチャンネルに認証パネルを投稿する（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+  },
+  {
+    name: "ticket-panel",
+    description: "このチャンネルにチケット作成パネルを投稿する（管理者のみ）",
+    type: 1, default_member_permissions: "8",
+  },
+  {
     name: "ticket-delete",
     description: "このチャンネル（チケット）を消す（管理者のみ・確認ボタン付き）",
     type: 1,
@@ -285,6 +295,14 @@ function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
     {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
     {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"}]}];}
+const VERIFY_TICKET_TARGETS={
+  "1543966492549320707":{verifyChannelId:"1581253433296425102",verifyTextMessageId:"1587433835392405589",inquiryChannelId:"1581248530805297162",aiChannelId:"1587473169239773286"},
+  "1582929983246967015":{verifyChannelId:"1582970783137792020",verifyTextMessageId:"1587433890006704182",inquiryChannelId:"1582970789320327169",aiChannelId:"1587473181378355370"},
+};
+const SUPPORT_TICKET_IDLE_MS=3*24*60*60*1000;
+const VERIFY_PANEL_MARKER="認証パネル（公式bot）";
+const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル（公式bot）";
+const SMM_DESCRIPTION_MARKER="SNS拡散について";
 function validateAnnouncementText(raw){
   const text=String(raw||"");
   if(!text.trim()) return {ok:false,error:"お知らせ文を入れてね。"};
@@ -389,6 +407,12 @@ if (process.argv.includes("--self-test")) {
   if(!memberHasBuyerRole(["role-1"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])||memberHasBuyerRole(["role-2"],[{id:"role-1",name:"roblox-購入者専用購入者"}],buyerRoleNameCandidates("Roblox"),[])) throw new Error("購入者ロール付与済み判定が不正");
   if(!isShopGuild(MAIN_GUILD_ID)||isShopGuild("123")) throw new Error("guild許可リストが不正");
   if(smmPriceFor(100,1000)!==400||smmPriceFor(0,100)!==300||smmPriceFor(250,2000)!==800||smmCategoryOf("Instagram Followers")!=="Instagram") throw new Error("SNS拡散の価格計算が不正");
+  if(!COMMANDS.some(c=>c.name==="verify-panel"&&c.default_member_permissions==="8")||!COMMANDS.some(c=>c.name==="ticket-panel"&&c.default_member_permissions==="8")) throw new Error("認証・チケットパネルコマンドがない");
+  if(Object.keys(VERIFY_TICKET_TARGETS).length!==2||Object.values(VERIFY_TICKET_TARGETS).some(t=>!t.verifyChannelId||!t.inquiryChannelId||!t.aiChannelId)) throw new Error("認証・チケット設置先が不正");
+  if(verifyPanelBody().components[0].components[0].custom_id!=="verify") throw new Error("認証パネルのボタンが不正");
+  if(supportTicketPanelBody().components[0].components[0].custom_id!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
+  if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
+  if(smmDescriptionBody([]).content.includes("手数料込み")||!smmDescriptionBody([]).content.includes("準備中")) throw new Error("SNS拡散説明に手数料込み表記がある");
   if(couponDiscountAmount(1000,{type:"yen",value:300})!==300||couponDiscountAmount(200,{type:"yen",value:300})!==200||couponDiscountAmount(1000,{type:"percent",value:10})!==100||couponDiscountAmount(0,{type:"percent",value:100})!==0) throw new Error("クーポン割引計算が不正");
   if(isStaffRoleName("運営ファン")||!isStaffRoleName("運営")) throw new Error("スタッフ判定が不正");
   if(bareChannelName("〔🛒〕┊自販機")!=="自販機"||bareChannelName("👑┊運営")!=="運営"||bareChannelName("spotify")!=="spotify"||bareChannelName("〔🎵〕┊spotify-購入者専用")!=="spotify-購入者専用") throw new Error("装飾付きチャンネル名の判定が不正");
@@ -1217,7 +1241,7 @@ async function handleSetupShop(d) {
 
 async function getOrCreateVerifyRole(guildId) {
   const roles = await api("GET", "/guilds/" + guildId + "/roles");
-  let role = roles.find((r) => r.name === "客") || roles.find((r) => r.name === "認証済み");
+  let role = roles.find((r) => r.name === "認証済み") || roles.find((r) => r.name === "客");
   if (!role) {
     role = await api("POST", "/guilds/" + guildId + "/roles", { name: "認証済み", color: 0x7B6DC5, mentionable: false });
   }
@@ -1315,28 +1339,196 @@ async function handleSetupVerify(d) {
   await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、未認証は #認証 だけ見えるようにしたよ（" + changed + "個を設定、運営・チケットなど非公開" + keptPrivate + "個は客ロールからも見えないまま、触らないカテゴリ配下" + skipped + "個はそのまま）。\n次は #認証 で Unify の /verify を打ってね。");
 }
 
+function verifyPanelBody(){
+  return {content:"# 🔐 "+VERIFY_PANEL_MARKER+"\n\n> 下のボタンを押すと認証が完了して、サーバーのチャンネルが見えるようになります。",
+    components:[{type:1,components:[{type:2,style:1,label:"認証する",custom_id:"verify"}]}],
+    allowed_mentions:{parse:[]}};
+}
+function supportTicketPanelBody(){
+  return {content:"# 🎫 "+SUPPORT_TICKET_PANEL_MARKER+"\n\n> 購入・お問い合わせのチケットを作成します。\n> 下のボタンを押してください。運営とあなただけが見える専用チャンネルが開きます。",
+    components:[{type:1,components:[{type:2,style:1,label:"チケットを作成",custom_id:"support-ticket-open"}]}],
+    allowed_mentions:{parse:[]}};
+}
+function supportTicketStore(){
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.supportTickets)) vending.config.supportTickets={};
+  return vending.config.supportTickets;
+}
+function supportTicketIdleExpired(ticket,now){
+  const last=Number(ticket&&(ticket.lastCustomerAt||ticket.createdAt)||0);
+  return !!last && Number(now||Date.now())-last>=SUPPORT_TICKET_IDLE_MS;
+}
+async function ensurePanelMessage(channelId,savedId,marker,body){
+  let mine=null;
+  if(savedId){ try{ mine=await api("GET","/channels/"+channelId+"/messages/"+savedId); }catch(e){ mine=null; } }
+  if(mine && !(mine.author&&mine.author.bot&&String(mine.content||"").includes(marker))) mine=null;
+  if(!mine){
+    const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
+    mine=msgs.find(m=>m.author&&m.author.bot&&String(m.content||"").includes(marker))||null;
+  }
+  if(mine) await api("PATCH","/channels/"+channelId+"/messages/"+mine.id,body);
+  else mine=await api("POST","/channels/"+channelId+"/messages",body);
+  return mine;
+}
+async function ensureVerifyTicketPanels(){
+  for(const gid of SHOP_GUILD_IDS){
+    try{
+      const target=VERIFY_TICKET_TARGETS[gid]; if(!target) continue;
+      if(!vending.config) vending.config={};
+      if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
+      const saved=vending.config.verifyTicketPanels[gid]||{};
+      // 統合文の「上のボタン」は、公式botパネルが文の下に来るため最小変更で合わせる
+      try{
+        const textMsg=await api("GET","/channels/"+target.verifyChannelId+"/messages/"+target.verifyTextMessageId);
+        if(textMsg&&String(textMsg.content||"").includes("上のボタン")){
+          await api("PATCH","/channels/"+target.verifyChannelId+"/messages/"+target.verifyTextMessageId,
+            {content:String(textMsg.content).replace("上のボタン","下のボタン"),allowed_mentions:{parse:[]}});
+        }
+      }catch(e){ console.error("認証文の調整失敗 "+gid+":",e.message); }
+      const verifyMsg=await ensurePanelMessage(target.verifyChannelId,saved.verifyMessageId,VERIFY_PANEL_MARKER,verifyPanelBody());
+      const ticketMsg=await ensurePanelMessage(target.inquiryChannelId,saved.ticketMessageId,SUPPORT_TICKET_PANEL_MARKER,supportTicketPanelBody());
+      vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyMessageId:verifyMsg.id,
+        inquiryChannelId:target.inquiryChannelId,ticketMessageId:ticketMsg.id};
+      saveVending();
+      console.log("認証・チケットパネル設置: "+gid+" verify="+verifyMsg.id+" ticket="+ticketMsg.id);
+    }catch(e){ console.error("認証・チケットパネル設置失敗 "+gid+":",e.message); }
+  }
+}
 async function handleVerifyPanel(d) {
   if (!(await requireAdmin(d))) return;
-  if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
-  await api("POST", "/channels/" + d.channel_id + "/messages", {
-    embeds: [{ title: "認証", description: "下のボタンを押すと認証が完了して、チャンネルが見えるようになります。", color: 0x7B6DC5 }],
-    components: [{ type: 1, components: [{ type: 2, style: 1, label: "認証する", custom_id: "verify" }] }],
-  });
+  if (!isShopGuild(d.guild_id) || !d.channel_id) { await replyInteraction(d, { content: "本店・2号店のサーバー内で実行してね。" }); return; }
+  const msg=await api("POST", "/channels/" + d.channel_id + "/messages", verifyPanelBody());
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
+  const saved=vending.config.verifyTicketPanels[d.guild_id]||{};
+  vending.config.verifyTicketPanels[d.guild_id]={...saved,verifyChannelId:d.channel_id,verifyMessageId:msg.id};
+  saveVending();
   await replyInteraction(d, { content: "認証パネルを投稿したよ。" });
 }
-
+async function handleTicketPanel(d) {
+  if (!(await requireAdmin(d))) return;
+  if (!isShopGuild(d.guild_id) || !d.channel_id) { await replyInteraction(d, { content: "本店・2号店のサーバー内で実行してね。" }); return; }
+  const msg=await api("POST", "/channels/" + d.channel_id + "/messages", supportTicketPanelBody());
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
+  const saved=vending.config.verifyTicketPanels[d.guild_id]||{};
+  vending.config.verifyTicketPanels[d.guild_id]={...saved,inquiryChannelId:d.channel_id,ticketMessageId:msg.id};
+  saveVending();
+  await replyInteraction(d, { content: "チケット作成パネルを投稿したよ。" });
+}
 async function handleVerifyButton(d) {
   const guildId = d.guild_id;
   const userId = d.member && d.member.user ? d.member.user.id : null;
-  if (!guildId || !userId) { await replyInteraction(d, { content: "サーバー内で押してね。" }); return; }
-  const role = await getOrCreateVerifyRole(guildId);
-  if (roleHasDangerousPerms(role)) { await replyInteraction(d, { content: "認証ロールの権限が強すぎるため止めたよ。運営に連絡してね。" }); return; }
-  if ((d.member.roles || []).includes(role.id)) {
-    await replyInteraction(d, { content: "もう認証済みだよ。" });
-    return;
+  if (!isShopGuild(guildId) || !userId) { await replyInteraction(d, { content: "本店・2号店のサーバー内で押してください。" }); return; }
+  if (d.member.user.bot) { await replyInteraction(d, { content: "BOTは認証できません。" }); return; }
+  try{
+    const role = await getOrCreateVerifyRole(guildId);
+    if (roleHasDangerousPerms(role)) { await replyInteraction(d, { content: "認証ロールの権限が強すぎるため止めました。運営にご連絡ください。" }); return; }
+    if ((d.member.roles || []).includes(role.id)) {
+      await replyInteraction(d, { content: "すでに認証済みです。" });
+      return;
+    }
+    await api("PUT", "/guilds/" + guildId + "/members/" + userId + "/roles/" + role.id);
+    await replyInteraction(d, { content: "認証が完了しました。チャンネルが見えるようになりました。" });
+  }catch(e){
+    console.error("認証ボタン処理失敗:",e.message);
+    await replyInteraction(d, { content: "認証に失敗しました。少し待ってからもう一度お試しください。" }).catch(()=>{});
   }
-  await api("PUT", "/guilds/" + guildId + "/members/" + userId + "/roles/" + role.id);
-  await replyInteraction(d, { content: "認証完了！チャンネルが見えるようになったよ。" });
+}
+async function handleSupportTicketOpen(d){
+  const guildId=String(d.guild_id||"");
+  const user=d.member&&d.member.user;
+  if(!isShopGuild(guildId)||!user){ await replyInteraction(d,{content:"本店・2号店のサーバー内で押してください。"}); return; }
+  if(user.bot){ await replyInteraction(d,{content:"BOTはチケットを作成できません。"}); return; }
+  const cfg=guildVendingConfig(guildId);
+  if(!cfg||!cfg.categoryId){ await replyInteraction(d,{content:"チケットの受け付け設定がまだ完了していません。運営にご連絡ください。"}); return; }
+  const store=supportTicketStore();
+  const existing=Object.entries(store).find(([,t])=>t&&!t.closedAt&&String(t.guildId)===guildId&&String(t.userId)===String(user.id));
+  if(existing){
+    // 既存チケットが実在するか確認し、消えていれば閉じた扱いにして作り直す
+    try{ await api("GET","/channels/"+existing[0]); await replyInteraction(d,{content:"すでに開いているチケットがあります → <#"+existing[0]+">"}); return; }
+    catch(e){ existing[1].closedAt=Date.now(); existing[1].closeReason="channel-missing"; saveVending(); }
+  }
+  let ch=null;
+  try{
+    const roles=await api("GET","/guilds/"+guildId+"/roles").catch(()=>[]);
+    const overwrites=withBotChannelOverwrite([{id:guildId,type:0,allow:"0",deny:"1024"},{id:user.id,type:1,allow:"3072",deny:"0"}],botUserId||d.application_id);
+    if(cfg.notifyUserId&&String(cfg.notifyUserId)!==String(user.id)) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
+    for(const r of roles) if(r.id!==guildId&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    const safeName=String(user.username||"user").toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"").slice(0,40)||"user";
+    ch=await api("POST","/guilds/"+guildId+"/channels",{name:"ticket-"+safeName,type:0,parent_id:cfg.categoryId,
+      topic:"購入・お問い合わせチケット userId="+user.id,permission_overwrites:overwrites});
+    const now=Date.now();
+    store[ch.id]={guildId,userId:user.id,channelId:ch.id,createdAt:now,lastCustomerAt:now,closedAt:null,closeReason:null};
+    if(!saveVending()){ delete store[ch.id]; await api("DELETE","/channels/"+ch.id).catch(()=>{}); await replyInteraction(d,{content:"保存に失敗しました。もう一度お試しください。"}); return; }
+    const target=VERIFY_TICKET_TARGETS[guildId]||{};
+    const allowed={users:[...new Set([user.id,cfg.notifyUserId].filter(Boolean).map(String))],parse:[]};
+    const content="<@"+user.id+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" チケットを作成しました。\n\n"+
+      "購入希望・ご質問の内容をこちらに書いてください。運営が確認して対応いたします。\n"+
+      "お客様から3日以上ご返信がない場合は、チケットを閉じさせていただきます。必要な場合はもう一度作成してください。\n\n"+
+      "## リンク\n"+
+      "- 公式サイト：https://ipahanbai.dpdns.org/\n"+
+      (target.aiChannelId?"- AI商品質問：<#"+target.aiChannelId+">\n":"")+
+      "\n## 導入ガイド\n下のボタンから導入ガイドを確認できます。";
+    await api("POST","/channels/"+ch.id+"/messages",{content,allowed_mentions:allowed,
+      components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"}]},
+        guidePanelComponents()[0],guidePanelComponents()[1]]});
+    await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"});
+  }catch(e){
+    console.error("チケット作成失敗:",e.message);
+    if(ch&&store[ch.id]&&!store[ch.id].closedAt){
+      // 初期投稿に失敗しても、開いたチケット自体は使えるよう残す
+      await api("POST","/channels/"+ch.id+"/messages",{content:"<@"+user.id+"> チケットを作成しました。購入希望・ご質問の内容をこちらに書いてください。",
+        allowed_mentions:{users:[user.id],parse:[]},
+        components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"}]}]}).catch(()=>{});
+      await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"}).catch(()=>{});
+      return;
+    }
+    await replyInteraction(d,{content:"チケットを作成できませんでした。少し待ってからもう一度お試しください。"}).catch(()=>{});
+  }
+}
+async function handleSupportTicketCloseAsk(d){
+  const ticket=supportTicketStore()[d.channel_id];
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  if(!ticket||ticket.closedAt||String(ticket.guildId)!==String(d.guild_id)){ await replyInteraction(d,{content:"このチャンネルはお問い合わせチケットではありません。"}); return; }
+  if(String(ticket.userId)!==String(uid)&&!isAdmin(d)){ await replyInteraction(d,{content:"チケットを作成した本人か運営だけが閉じられます。"}); return; }
+  await replyInteraction(d,{content:"このチケットを閉じますか？ 元に戻せません。必要な場合はもう一度作成してください。",
+    components:[{type:1,components:[{type:2,style:4,label:"閉じる",custom_id:"support-ticket-close-confirm:"+d.channel_id}]}]});
+}
+async function closeSupportTicket(channelId,reason){
+  const store=supportTicketStore();
+  const ticket=store[channelId];
+  if(!ticket||ticket.closedAt) return false;
+  ticket.closedAt=Date.now(); ticket.closeReason=reason||"manual";
+  if(!saveVending()){ ticket.closedAt=null; ticket.closeReason=null; return false; }
+  await sendTicketScreenshotDM(channelId).catch(()=>{});
+  try{ await api("DELETE","/channels/"+channelId); }
+  catch(e){
+    if(/-> 404/.test(e.message)) return true;
+    ticket.closedAt=null; ticket.closeReason=null; saveVending();
+    console.error("チケット削除失敗 "+channelId+":",e.message);
+    return false;
+  }
+  return true;
+}
+async function handleSupportTicketCloseConfirm(d){
+  const channelId=String(d.data.custom_id||"").split(":")[1]||"";
+  const ticket=supportTicketStore()[channelId];
+  const uid=d.member&&d.member.user?d.member.user.id:null;
+  if(!ticket||ticket.closedAt||String(ticket.guildId)!==String(d.guild_id)){ await replyInteraction(d,{content:"このチケットはすでに閉じています。"}); return; }
+  if(String(ticket.userId)!==String(uid)&&!isAdmin(d)){ await replyInteraction(d,{content:"チケットを作成した本人か運営だけが閉じられます。"}); return; }
+  await replyInteraction(d,{content:"チケットを閉じます。ご利用ありがとうございました。"});
+  const ok=await closeSupportTicket(channelId,"manual");
+  if(!ok) console.error("チケットを閉じられませんでした: "+channelId);
+}
+async function checkSupportTicketsIdle(){
+  const store=supportTicketStore();
+  for(const [channelId,ticket] of Object.entries(store)){
+    if(!ticket||ticket.closedAt) continue;
+    if(!supportTicketIdleExpired(ticket,Date.now())) continue;
+    console.log("3日返信なしチケットを閉じる: "+channelId);
+    await closeSupportTicket(channelId,"idle-3days");
+  }
 }
 
 // /setup-talk の固定対象。指定カテゴリとその中は一切触らない。
@@ -2876,14 +3068,69 @@ async function smmApi(params){
 function smmPanelBody(){
   const services=Object.values(smmStore().services);
   const cats=[...new Set(services.map(s=>s.category))];
-  return {content:"# 📈 SNS拡散（フォロワー・いいね等）\n\n> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+  return {content:"# 📈 SNS拡散（フォロワー・いいね等）\n\n> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n> 減少保証あり／なしから選べます。\n\n- 買い方：「購入する」→ 保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力 → 合計を確認して入金 →「支払い完了」\n- マネーライトは＋20%。入金確認後に発注いたします。"+(services.length?"":"\n- 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")+"\n- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n\n**価格：商品ごとに異なります（購入画面でご確認ください）**\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
     components:[{type:1,components:[
       {type:2,style:1,label:"購入する",custom_id:"smm-open",disabled:!services.length},
       {type:2,style:2,label:"状況確認",custom_id:"smm-status-open"},
       {type:2,style:2,label:"減少補充の申請",custom_id:"smm-refill-open"},
     ]}],allowed_mentions:{parse:[]}};
 }
+function smmDescriptionBody(servicesArg){
+  const services=Array.isArray(servicesArg)?servicesArg:Object.values(smmStore().services);
+  const cats=[...new Set(services.map(x=>x.category))];
+  const priceLine=services.length
+    ? "**価格：1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）**"
+    : "**価格：準備が整い次第、自販機チャンネルでご案内いたします。**";
+  return {content:"# 📈 "+SMM_DESCRIPTION_MARKER+"\n\n"+
+    "> Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。\n"+
+    "> 減少保証あり／なしから選べます。\n\n"+
+    "## ご購入の流れ\n"+
+    "- 自販機カテゴリのSNS拡散自販機チャンネルで「購入する」を押してください\n"+
+    "- 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n"+
+    "- 合計を確認して入金し、「支払い完了」を押してください\n"+
+    "- マネーライトは＋20%です。入金確認後に発注いたします\n"+
+    (services.length?"":"- 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります\n")+
+    "\n## ご注意\n"+
+    "- ⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります\n"+
+    "- 対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です\n"+
+    "- 減少保証ありの商品は、保証期間内に減った分を補充申請できます\n\n"+
+    priceLine+"\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+    allowed_mentions:{parse:[]}};
+}
+async function ensureSmmShopChannels(){
+  const store=smmStore();
+  if(!isPlainObject(store.shopChannels)) store.shopChannels={};
+  for(const gid of SHOP_GUILD_IDS){
+    try{
+      const channels=await api("GET","/guilds/"+gid+"/channels");
+      const byId=new Map(channels.map(c=>[String(c.id),c]));
+      const saved=store.shopChannels[gid]||{};
+      const findCategory=(bare)=>channels.find(c=>c.type===4&&bareChannelName(c.name)===bare&&!["1581570613988818984","1581252779140325427"].includes(String(c.id)));
+      const serviceCat=findCategory("サービス");
+      const vendingCat=findCategory("自販機");
+      if(!serviceCat||!vendingCat){ console.error("SNS拡散チャンネル用カテゴリが見つからない: "+gid); continue; }
+      async function ensureChannel(savedId,category,name){
+        const existing=savedId?byId.get(String(savedId)):null;
+        if(existing&&existing.type===0&&String(existing.parent_id||"")===String(category.id)) return existing;
+        const overwrites=withBotChannelOverwrite(cloneOverwrites(category),botUserId);
+        const created=await api("POST","/guilds/"+gid+"/channels",{name,type:0,parent_id:category.id,permission_overwrites:overwrites});
+        byId.set(String(created.id),created);
+        return created;
+      }
+      const descCh=await ensureChannel(saved.descriptionChannelId,serviceCat,"〔📈〕┊sns拡散");
+      const vendCh=await ensureChannel(saved.vendingChannelId,vendingCat,"〔📈〕┊sns拡散自販機");
+      const descMsg=await ensurePanelMessage(descCh.id,saved.descriptionMessageId,SMM_DESCRIPTION_MARKER,smmDescriptionBody());
+      const panelMsg=await ensurePanelMessage(vendCh.id,(store.panels[gid]&&store.panels[gid].channelId===vendCh.id)?store.panels[gid].messageId:null,"SNS拡散（フォロワー・いいね等）",smmPanelBody());
+      store.shopChannels[gid]={descriptionChannelId:descCh.id,descriptionChannelName:descCh.name,descriptionMessageId:descMsg.id,
+        vendingChannelId:vendCh.id,vendingChannelName:vendCh.name};
+      store.panels[gid]={channelId:vendCh.id,messageId:panelMsg.id};
+      saveVending();
+      console.log("SNS拡散チャンネル設置: "+gid+" desc="+descCh.id+" vending="+vendCh.id);
+    }catch(e){ console.error("SNS拡散チャンネル設置失敗 "+gid+":",e.message); }
+  }
+}
 async function refreshSmmPanels(){
+  await ensureSmmShopChannels();
   for(const [gid,p] of Object.entries(smmStore().panels)){
     if(!p||!p.channelId||!p.messageId) continue;
     try{ await api("PATCH","/channels/"+p.channelId+"/messages/"+p.messageId,smmPanelBody()); }
@@ -3315,7 +3562,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","rankingResetAt","rankingExcludedUsers","jissekiLast","guideProgress","rankingEvents","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -5314,6 +5561,7 @@ function connect() {
       await syncJissekiChannelName(d);
     } else if (op === 0 && t === "CHANNEL_DELETE") {
       ticketChannelParents.delete(d.id);
+      try{ const st=supportTicketStore()[d.id]; if(st&&!st.closedAt){ st.closedAt=Date.now(); st.closeReason=st.closeReason||"channel-deleted"; saveVending(); } }catch(e){}
     } else if (op === 0 && t === "GUILD_MEMBER_ADD") {
       if (d.user && BANNED_USER_IDS.has(String(d.user.id))) {
         try { await banBannedUser(d.guild_id, d.user.id); }
@@ -5380,6 +5628,10 @@ function connect() {
           await api("POST", "/channels/" + d.channel_id + "/messages", { content: "OFFICIAL_RESULT_V1 - error " + e.message, allowed_mentions: { parse: [] } }).catch(() => {});
         }
       }
+      try{ const st=supportTicketStore()[d.channel_id];
+        if(st&&!st.closedAt&&d.author&&!d.author.bot&&String(st.userId)===String(d.author.id)&&Date.now()-(st.lastCustomerAt||0)>60000){
+          st.lastCustomerAt=Date.now(); saveVending();
+        } }catch(e){}
       const mcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
       if (mcfg && String(d.channel_id) === String(mcfg.logChannelId || "")) scheduleJissekiCount();
       if (d.author && !d.author.bot && d.author.id !== botUserId && !(mcfg && String(d.author.id) === String(mcfg.notifyUserId))) {
@@ -5391,6 +5643,12 @@ function connect() {
         try { await replyInteraction(d,{content:"このbotは本店・2号店専用だよ。"}); } catch(e){}
       } else if (d.type === 3 && d.data && d.data.custom_id === "verify") {
         try { await handleVerifyButton(d); } catch (e) { console.error("認証に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "support-ticket-open") {
+        try { await withVendingLock(()=>handleSupportTicketOpen(d)); } catch (e) { console.error("チケット作成に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "support-ticket-close") {
+        try { await handleSupportTicketCloseAsk(d); } catch (e) { console.error("チケット閉じる確認に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("support-ticket-close-confirm:")) {
+        try { await withVendingLock(()=>handleSupportTicketCloseConfirm(d)); } catch (e) { console.error("チケットを閉じるのに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("delch")) {
         try { await handleDeleteConfirm(d); } catch (e) { console.error("確認処理に失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "delete-all-channels") {
@@ -5439,6 +5697,8 @@ function connect() {
         try { await handleSetupVerify(d); } catch (e) { console.error("setup-verifyに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "verify-panel") {
         try { await handleVerifyPanel(d); } catch (e) { console.error("verify-panelに失敗:", e.message); }
+      } else if (d.type === 2 && d.data && d.data.name === "ticket-panel") {
+        try { await handleTicketPanel(d); } catch (e) { console.error("ticket-panelに失敗:", e.message); }
       } else if (d.type === 2 && d.data && d.data.name === "setup-talk") {
         try { await handleSetupTalk(d); } catch (e) { console.error("setup-talkに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "admin-announcement") {
@@ -5907,6 +6167,9 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     try{ await vendingRefreshPanel(); }catch(e){}
   }).catch(()=>{}),15000);
   setTimeout(()=>ensureCouponPanels().catch(()=>{}),20000);
+  setTimeout(()=>withVendingLock(()=>ensureVerifyTicketPanels()).catch(()=>{}),22000);
+  setTimeout(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),30000);
+  setInterval(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),60*60*1000);
   setTimeout(()=>withVendingLock(()=>refreshSmmPanels()).catch(()=>{}),25000);
   withVendingLock(()=>expireWaitingOrders()).catch(()=>{});
   setInterval(()=>withVendingLock(()=>expireWaitingOrders()).catch(()=>{}),10*60*1000);
