@@ -3260,7 +3260,8 @@ async function smmControlImport(){
   const list=await smmApi({action:"services"});
   if(!Array.isArray(list)) throw new Error("商品一覧の形式が想定と違う");
   const matched=smmCuratedPick(list);
-  if(!matched.length) throw new Error("厳選条件に合う商品なし vendor="+list.length);
+  if(!matched.length){ const ig=list.filter(x=>smmCategoryOf(String(x.category||"")+" "+String(x.name||""))==="Instagram"&&String(x.name||"").includes("フォロワー"));
+    throw new Error("厳選条件に合う商品なし vendor="+list.length+" igFollowers="+ig.length+" sample="+ig.slice(0,3).map(x=>x.name+"|rate="+x.rate+"|min="+x.min+"|max="+x.max).join(" / ")); }
   const store=smmStore();
   for(const s of matched){
     const serviceId=String(s.service);
