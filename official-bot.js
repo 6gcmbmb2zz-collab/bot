@@ -5126,7 +5126,7 @@ async function handleVendingPanel(d) {
   const cfg = guildVendingConfig(d.guild_id);
   if (!cfg || !cfg.categoryId) { await replyInteraction(d, { content: "先にこのサーバーで /vending-setup をやってね。" }); return; }
   let catFilter=null;
-  try{ const ch=await api("GET","/channels/"+d.channel_id); const bare=bareChannelName(ch.name||""); catFilter=VENDING_CATEGORIES.find(c=>bare.toLowerCase()===(c+"自販機").toLowerCase()||bare.toLowerCase()===(c+"改造自販機").toLowerCase())||null; }catch(e){}
+  try{ const ch=await api("GET","/channels/"+d.channel_id); const bare=bareChannelName(ch.name||""); catFilter=VENDING_CATEGORIES.find(c=>bare.toLowerCase()===(c+"自販機").toLowerCase()||bare.toLowerCase()===(c+"改造自販機").toLowerCase()||bare.toLowerCase()===(c+"格安・改造自販機").toLowerCase())||null; }catch(e){}
   const ids=[];
   for(const msgBody of vendingPanelMessages(catFilter)){
     const msg=await api("POST","/channels/"+d.channel_id+"/messages",msgBody);
