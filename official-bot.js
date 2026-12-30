@@ -6462,7 +6462,7 @@ function connect() {
               const prev=vending.guilds[gid]||{};
               const paymentText=(vending.guilds[MAIN_GUILD_ID]||{}).paymentText||prev.paymentText||"";
               if(!paymentText) throw new Error("paymentText missing");
-              vending.guilds[gid]={...prev,categoryId:"1587859119732166707",paymentText,storeName:"Luaショップ",panelChannelId:"1587859751742607533"};
+              vending.guilds[gid]={...prev,categoryId:"1587860613017894923",paymentText,storeName:"Luaショップ",panelChannelId:"1587859751742607533"};
               if(!saveVending()) throw new Error("save failed");
               const panelChannels=["1587859751742607533","1587859754842329200","1587859757018914879","1587859760655630467","1587859763029479445","1587859765076172830","1587859767618175058","1587859769551491305"];
               for(const chId of panelChannels){
