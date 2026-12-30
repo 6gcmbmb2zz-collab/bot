@@ -1711,7 +1711,7 @@ async function handleSupportTicketOpen(d){
       "## リンク\n"+
       "- 公式サイト：https://ipahanbai.dpdns.org/\n"+
       (target.aiChannelId?"- AI商品質問：<#"+target.aiChannelId+">\n":"")+
-      "\n## 導入ガイド\n下のボタンから導入ガイドを確認できます。";
+      "";
     await api("POST","/channels/"+ch.id+"/messages",{content,allowed_mentions:allowed,
       components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"}]},
         guidePanelComponents()[0],guidePanelComponents()[1]]});
