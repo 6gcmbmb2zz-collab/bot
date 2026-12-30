@@ -4964,11 +4964,11 @@ async function vendingRefreshPanel() {
       cfg.panelMessageIds=[...primary.panelMessageIds]; cfg.panelMessageId=primary.panelMessageId; changed=true;
     }
   }
-  for(const cfg of Object.values(vending.guilds)){
+  for(const [gid,cfg] of Object.entries(vending.guilds)){
     if(!cfg.panelChannels) continue;
     for(const [cat,pc] of Object.entries(cfg.panelChannels)){
       if(!pc || !pc.channelId) continue;
-      const catMessages=vendingPanelMessages(cat);
+      const catMessages=vendingPanelMessages(cat,gid);
       const ids=[...(pc.messageIds||[])]; const newIds=[];
       for(let i=0;i<catMessages.length;i++){
         const body={content:"",embeds:catMessages[i].embeds,components:catMessages[i].components||[]};
@@ -7153,7 +7153,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
       if(cfg.panelChannels[cat]&&cfg.panelChannels[cat].channelId===channelId&&(cfg.panelChannels[cat].messageIds||[]).length) continue;
       try{
         const ids=[];
-        for(const msgBody of vendingPanelMessages(cat)){ const msg=await api("POST","/channels/"+channelId+"/messages",msgBody); ids.push(msg.id); }
+        for(const msgBody of vendingPanelMessages(cat,gid)){ const msg=await api("POST","/channels/"+channelId+"/messages",msgBody); ids.push(msg.id); }
         cfg.panelChannels[cat]={channelId,messageIds:ids}; mirrorMainGuildConfig(); saveVending();
         console.log("カテゴリ自販機パネル設置: "+cat+" "+channelId);
       }catch(e){ console.error("カテゴリ自販機パネル設置失敗:",e.message); }
