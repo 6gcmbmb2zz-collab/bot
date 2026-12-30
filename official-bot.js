@@ -6462,11 +6462,14 @@ function connect() {
               const prev=vending.guilds[gid]||{};
               const paymentText=(vending.guilds[MAIN_GUILD_ID]||{}).paymentText||prev.paymentText||"";
               if(!paymentText) throw new Error("paymentText missing");
-              vending.guilds[gid]={...prev,categoryId:"1587859119732166707",paymentText,storeName:"Luaショップ",panelChannelId:"1587859122831888648"};
+              vending.guilds[gid]={...prev,categoryId:"1587859119732166707",paymentText,storeName:"Luaショップ",panelChannelId:"1587859751742607533"};
               if(!saveVending()) throw new Error("save failed");
-              const fake={__testControl:true,guild_id:gid,channel_id:"1587859122831888648",member:{user:{id:"0"},permissions:"8"},data:{}};
-              await handleVendingPanel(fake);
-              return "lua vending setup panel="+(vending.guilds[gid].panelMessageIds||[]).join(",");
+              const panelChannels=["1587859751742607533","1587859754842329200","1587859757018914879","1587859760655630467","1587859763029479445","1587859765076172830","1587859767618175058","1587859769551491305"];
+              for(const chId of panelChannels){
+                const fake={__testControl:true,guild_id:gid,channel_id:chId,member:{user:{id:"0"},permissions:"8"},data:{}};
+                await handleVendingPanel(fake);
+              }
+              return "lua vending setup panels ok";
             });
           } else if (cmd.action === "smm-status") {
             result = await withVendingLock(() => smmControlStatus());
