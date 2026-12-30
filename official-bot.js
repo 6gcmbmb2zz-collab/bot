@@ -224,7 +224,7 @@ const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expir
 // 複数鯖対応: 既存鯖の固定IDはデフォルト値としてだけ残し、他guildでは使わない
 const MAIN_GUILD_ID = "1543966492549320707";
 const SECOND_GUILD_ID_EARLY = "1582929983246967015";
-const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
+const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, "1587819780516085813"];
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
 // 入室したら即永久BANするユーザーID。環境変数 BANNED_USER_IDS（カンマ区切り）で上書き可。
 const BANNED_USER_IDS = new Set(
