@@ -4913,7 +4913,8 @@ async function handleVendingDescSelect(d){
   let text="";
   try{
     const chs=await api("GET","/guilds/"+MAIN_GUILD_ID+"/channels");
-    const cand=chs.filter(c=>c.type===0&&!c.name.includes("購入者専用")&&!c.name.includes("自販機")).map(c=>({c,bare:bareChannelName(c.name),n:norm(bareChannelName(c.name))})).filter(x=>x.n&&(pname.includes(x.n)||x.n.includes(pname.replace(/改造版|エミュレータ/g,"")))).sort((a,b)=>b.n.length-a.n.length)[0];
+    const all=chs.filter(c=>c.type===0&&!c.name.includes("購入者専用")&&!c.name.includes("自販機")).map(c=>({c,bare:bareChannelName(c.name),n:norm(bareChannelName(c.name))}));
+    const cand=all.find(x=>x.n===pname)||all.filter(x=>x.n&&(pname.includes(x.n)||x.n.includes(pname.replace(/改造版|エミュレータ/g,"")))).sort((a,b)=>b.n.length-a.n.length)[0];
     if(cand){
       const msgs=await api("GET","/channels/"+cand.c.id+"/messages?limit=10");
       const m=[...msgs].reverse().find(x=>x.content&&x.content.length>50);
