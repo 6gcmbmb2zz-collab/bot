@@ -263,6 +263,8 @@ const SUPPORT_STATUS_TARGETS = [
   { guildId: MAIN_GUILD_ID, storeName: "本店", channelId: "1581248534336774214" },
   { guildId: "1582929983246967015", storeName: "2号店", channelId: "1582970814406463488" },
 ];
+// dev鯖の対応状況はdev-bot名義で出すため、制御チャンネル経由で中継する
+const DEV_SUPPORT_STATUS = { controlChannelId: "1586354538422603818", devBotId: "1586261543820070985", channelId: "1587749645449306253" };
 const SUPPORT_STATUS_MESSAGES = {
   available: "# 🟢 対応できます\n\n> 現在、対応できます。\n> お気軽にお問い合わせください。",
   unavailable: "# 🔴 対応できません\n\n> 現在、対応できません。\n> ご購入は自販機と公式サイトをご利用ください。\n> 対応できるようになりましたら、こちらでお知らせします。",
@@ -1319,7 +1321,14 @@ async function handleAdminSupportStatus(d, key) {
       ? "✅ " + target.storeName + "の対応状況チャンネルへ投稿したよ。"
       : "❌ " + target.storeName + "への投稿に失敗したよ: " + String(result.reason && result.reason.message || result.reason || "不明なエラー").slice(0, 300);
   });
-  lines.push(panelOk ? "✅ 自販機パネルと公式サイトにも反映したよ。" : "⚠️ 公式サイトには反映したけど、自販機パネルの更新に失敗したよ。");
+  try {
+    await api("POST", "/channels/" + DEV_SUPPORT_STATUS.controlChannelId + "/messages", {
+      content: "<@" + DEV_SUPPORT_STATUS.devBotId + "> DEV_CONTROL_V1 " + JSON.stringify({ action: "post", channelId: DEV_SUPPORT_STATUS.channelId, content }),
+      allowed_mentions: { users: [DEV_SUPPORT_STATUS.devBotId], parse: [] },
+    });
+    lines.push("✅ dev鯖の対応状況チャンネルへ投稿したよ。");
+  } catch (e) { lines.push("❌ dev鯖への投稿に失敗したよ: " + String(e.message || e).slice(0, 300)); }
+  lines.push(panelOk ? "✅ 自販機パネルにも反映したよ。" : "⚠️ 自販機パネルの更新に失敗したよ。");
   await editDeferred(d, lines.join("\n"));
 }
 async function handleListChannels(d) {
