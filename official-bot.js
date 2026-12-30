@@ -224,7 +224,10 @@ const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expir
 // 複数鯖対応: 既存鯖の固定IDはデフォルト値としてだけ残し、他guildでは使わない
 const MAIN_GUILD_ID = "1543966492549320707";
 const SECOND_GUILD_ID_EARLY = "1582929983246967015";
-const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, "1587819780516085813"];
+const LUA_GUILD_ID = "1587819780516085813";
+const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, LUA_GUILD_ID];
+const OWN_SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
+function isOwnShopGuild(guildId){ return OWN_SHOP_GUILD_IDS.includes(String(guildId||"")); }
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
 // 入室したら即永久BANするユーザーID。環境変数 BANNED_USER_IDS（カンマ区切り）で上書き可。
 const BANNED_USER_IDS = new Set(
@@ -1916,7 +1919,7 @@ async function isModerationExempt(guildId,member,userId){
 async function handleBannedWordMessage(d){
   try{
     const guildId=String(d.guild_id||"");
-    if(!isShopGuild(guildId)||!d.author||d.author.bot) return false;
+    if(!isOwnShopGuild(guildId)||!d.author||d.author.bot) return false;
     if(String(d.author.id)===String(botUserId)) return false;
     if(!containsBannedWord(d.content)) return false;
     // 実績チャンネル以外は全チャンネル対象（チケット・購入者専用・運営カテゴリ内も含む）。
@@ -1958,7 +1961,7 @@ function snowflakeCreatedMs(id){
 }
 async function handleMemberJoinLog(d){
   const guildId=String(d.guild_id||"");
-  if(!isShopGuild(guildId)||!d.user) return;
+  if(!isOwnShopGuild(guildId)||!d.user) return;
   const userId=String(d.user.id);
   const g=inviteGuildStore(guildId);
   let inviterId=null,inviteCode=null;
@@ -2020,7 +2023,7 @@ async function handleMemberJoinLog(d){
 }
 async function handleMemberLeaveLog(d){
   const guildId=String(d.guild_id||"");
-  if(!isShopGuild(guildId)||!d.user) return;
+  if(!isOwnShopGuild(guildId)||!d.user) return;
   const userId=String(d.user.id);
   const g=inviteGuildStore(guildId);
   const rec=g.members[userId]||null;
@@ -6372,7 +6375,7 @@ function connect() {
       ticketChannelParents.set(d.id, d.parent_id || null);
       // 管理者権限なしでも作業できるよう、新規チャンネルへbot本人の上書きを付ける。
       // 触らない指定カテゴリ配下は除く（注文チャンネルは作成時に明示的に付ける）。
-      if (isShopGuild(d.guild_id) && botUserId && d.type !== 11 && d.type !== 12
+      if (isOwnShopGuild(d.guild_id) && botUserId && d.type !== 11 && d.type !== 12
           && !BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(String(d.id))
           && !BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(String(d.parent_id || ""))) {
         try { await api("PATCH", "/channels/" + d.id, { permission_overwrites: withBotChannelOverwrite(d.permission_overwrites, botUserId) }); }
@@ -6398,7 +6401,7 @@ function connect() {
       try { await withVendingLock(() => handleMemberLeaveLog(d)); }
       catch (e) { console.error("退室ログに失敗 guild=" + d.guild_id + ": " + e.message); }
     } else if (op === 0 && (t === "INVITE_CREATE" || t === "INVITE_DELETE")) {
-      if (isShopGuild(d.guild_id)) {
+      if (isOwnShopGuild(d.guild_id)) {
         try { await withVendingLock(() => refreshInviteCache(d.guild_id)); }
         catch (e) { console.error("招待キャッシュ更新に失敗 guild=" + d.guild_id + ": " + e.message); }
       }
