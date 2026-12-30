@@ -704,8 +704,8 @@ async function api(method, route, body) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function chunkArray(a,n){const o=[];for(let i=0;i<a.length;i+=n)o.push(a.slice(i,i+n));return o;}
-function selectRows(customId, options, placeholder, min=1){
-  return chunkArray(options,25).slice(0,5).map((opts,i)=>({type:1,components:[{type:3,custom_id:customId,placeholder:(placeholder+(options.length>25?"（"+(i+1)+"/"+Math.ceil(options.length/25)+"）":"")).slice(0,150),min_values:min,max_values:opts.length,options:opts}]}));
+function selectRows(customId, options, placeholder, min=1, single=false){
+  return chunkArray(options,25).slice(0,5).map((opts,i)=>({type:1,components:[{type:3,custom_id:customId,placeholder:(placeholder+(options.length>25?"（"+(i+1)+"/"+Math.ceil(options.length/25)+"）":"")).slice(0,150),min_values:min,max_values:single?1:opts.length,options:opts}]}));
 }
 function selectRowsPaged(customId, options, placeholder, page, pagePrefix){
   const perPage=100, pages=Math.max(1,Math.ceil(options.length/perPage));
@@ -4854,7 +4854,7 @@ const VENDING_DESCRIPTIONS = {
   "自販機BOT貸出": "自販機BOTを無料で貸し出します。ソスコはオプションで付けられます。",
   "自販機BOTソスコ": "自販機BOTのソスコです。",
 };
-function vendingPanelMessages(catFilter) {
+function vendingPanelMessages(catFilter, guildId) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
   const fields=[];
@@ -4885,18 +4885,42 @@ function vendingPanelMessages(catFilter) {
     curFields.push(f); curChars+=len;
   }
   messages.push({embeds:[{title:messages.length?"自販機（続き）":(catFilter?catFilter+"自販機":"自販機"),color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
-  for(const m of messages) m.components=vendingPanelComponents();
+  for(const m of messages) m.components=vendingPanelComponents(guildId);
   return messages;
 }
-function vendingPanelComponents() {
+function vendingPanelComponents(guildId) {
   const items = vendingSortedProducts(Object.values(vending.products));
-  return [
-    { type: 1, components: [
+  const comps=[
       { type: 2, style: 1, label: "購入する", custom_id: "vending-open", disabled: !items.length },
       { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
       { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
-    ] },
   ];
+  if(String(guildId||"")===LUA_GUILD_ID) comps.push({ type: 2, style: 2, label: "商品説明", custom_id: "vending-desc-open" });
+  return [{ type: 1, components: comps }];
+}
+async function handleVendingDescOpen(d){
+  const cfg=guildVendingConfig(d.guild_id);
+  const lockedCat=cfg&&cfg.panelChannels?(Object.entries(cfg.panelChannels).find(([,pc])=>pc&&pc.channelId===d.channel_id)||[])[0]:null;
+  const items=vendingSortedProducts(Object.values(vending.products)).filter(p=>(!lockedCat||p.category===lockedCat)&&!VENDING_OPTION_ONLY_NAMES.has(p.name));
+  if(!items.length){await replyInteraction(d,{content:"商品がありません。"});return;}
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"説明を見たい商品を選んでください。",components:selectRows("vending-desc-select",items.map(p=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円").slice(0,100)})),"商品を選択",1,true)}});
+}
+async function handleVendingDescSelect(d){
+  const pid=(d.data.values||[])[0]; const product=vending.products[pid];
+  if(!product){await replyInteraction(d,{content:"商品が見つかりませんでした。"});return;}
+  const norm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]/g,"");
+  const pname=norm(product.name);
+  let text="";
+  try{
+    const chs=await api("GET","/guilds/"+MAIN_GUILD_ID+"/channels");
+    const cand=chs.filter(c=>c.type===0&&!c.name.includes("購入者専用")&&!c.name.includes("自販機")).map(c=>({c,bare:bareChannelName(c.name),n:norm(bareChannelName(c.name))})).filter(x=>x.n&&(pname.includes(x.n)||x.n.includes(pname.replace(/改造版|エミュレータ/g,"")))).sort((a,b)=>b.n.length-a.n.length)[0];
+    if(cand){
+      const msgs=await api("GET","/channels/"+cand.c.id+"/messages?limit=10");
+      const m=[...msgs].reverse().find(x=>x.content&&x.content.length>50);
+      if(m) text=m.content;
+    }
+  }catch(e){console.error("商品説明取得失敗:",e.message);}
+  await replyInteraction(d,{content:text?text.slice(0,1900):"**"+product.name+"**\n価格："+product.price+"円\n詳しい説明はチケットでお問い合わせください。"});
 }
 async function vendingRefreshPanel() {
   normalizeVending();
@@ -5128,7 +5152,7 @@ async function handleVendingPanel(d) {
   let catFilter=null;
   try{ const ch=await api("GET","/channels/"+d.channel_id); const bare=bareChannelName(ch.name||""); catFilter=VENDING_CATEGORIES.find(c=>bare.toLowerCase()===(c+"自販機").toLowerCase()||bare.toLowerCase()===(c+"改造自販機").toLowerCase()||bare.toLowerCase()===(c+"格安・改造自販機").toLowerCase())||null; }catch(e){}
   const ids=[];
-  for(const msgBody of vendingPanelMessages(catFilter)){
+  for(const msgBody of vendingPanelMessages(catFilter,d.guild_id)){
     const msg=await api("POST","/channels/"+d.channel_id+"/messages",msgBody);
     ids.push(msg.id);
   }
@@ -6790,6 +6814,10 @@ function connect() {
         const uid = d.member && d.member.user ? d.member.user.id : null;
         if (uid) vendingSelections.set(uid, { productIds: [], payType: d.data.custom_id.split(":")[1], guildId: d.guild_id, fromChannelId: d.channel_id, generation:1, checkoutId:Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
         try { await handleVendingOpen(d); } catch (e) { console.error("支払い方法選択に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-desc-open") {
+        try { await handleVendingDescOpen(d); } catch (e) { console.error("商品説明オープンに失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-desc-select") {
+        try { await handleVendingDescSelect(d); } catch (e) { console.error("商品説明表示に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-open") {
         try { await handleVendingOpen(d); } catch (e) { console.error("自販機オープンに失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-cat-page:")) {
