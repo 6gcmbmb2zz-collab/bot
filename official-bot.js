@@ -4895,7 +4895,7 @@ function vendingPanelComponents(guildId) {
       { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
       { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
   ];
-  if(String(guildId||"")===LUA_GUILD_ID) comps.push({ type: 2, style: 2, label: "商品説明", custom_id: "vending-desc-open" });
+  comps.push({ type: 2, style: 2, label: "商品説明", custom_id: "vending-desc-open" });
   return [{ type: 1, components: comps }];
 }
 async function handleVendingDescOpen(d){
