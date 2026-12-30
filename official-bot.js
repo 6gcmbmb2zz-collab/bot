@@ -224,8 +224,7 @@ const pendingDeletes = new Map(); // key -> { guildId, channelIds, userId, expir
 // 複数鯖対応: 既存鯖の固定IDはデフォルト値としてだけ残し、他guildでは使わない
 const MAIN_GUILD_ID = "1543966492549320707";
 const SECOND_GUILD_ID_EARLY = "1582929983246967015";
-const LUA_GUILD_ID = "1587819780516085813";
-const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, LUA_GUILD_ID];
+const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 const OWN_SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 function isOwnShopGuild(guildId){ return OWN_SHOP_GUILD_IDS.includes(String(guildId||"")); }
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
@@ -6483,22 +6482,6 @@ function connect() {
             result = "test-order id=" + order.id + " channel=" + order.channelId + " total=" + order.price
               + " status=" + order.status + " isTest=" + !!order.isTest
               + " seqBefore=" + seqBefore + " roleFailures=" + JSON.stringify(order.roleFailures || []);
-          } else if (cmd.action === "lua-vending-setup") {
-            result = await withVendingLock(async () => {
-              normalizeVending();
-              const gid="1587819780516085813";
-              const prev=vending.guilds[gid]||{};
-              const paymentText=(vending.guilds[MAIN_GUILD_ID]||{}).paymentText||prev.paymentText||"";
-              if(!paymentText) throw new Error("paymentText missing");
-              vending.guilds[gid]={...prev,categoryId:"1587860613017894923",paymentText,storeName:"Luaショップ",panelChannelId:"1587859751742607533"};
-              if(!saveVending()) throw new Error("save failed");
-              const panelChannels=["1587859751742607533","1587859754842329200","1587859757018914879","1587859760655630467","1587859763029479445","1587859765076172830","1587859767618175058","1587859769551491305"];
-              for(const chId of panelChannels){
-                const fake={__testControl:true,guild_id:gid,channel_id:chId,member:{user:{id:"0"},permissions:"8"},data:{}};
-                await handleVendingPanel(fake);
-              }
-              return "lua vending setup panels ok";
-            });
           } else if (cmd.action === "smm-status") {
             result = await withVendingLock(() => smmControlStatus());
           } else if (cmd.action === "smm-import-curated") {
