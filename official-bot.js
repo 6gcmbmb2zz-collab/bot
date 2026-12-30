@@ -6455,6 +6455,19 @@ function connect() {
             result = "test-order id=" + order.id + " channel=" + order.channelId + " total=" + order.price
               + " status=" + order.status + " isTest=" + !!order.isTest
               + " seqBefore=" + seqBefore + " roleFailures=" + JSON.stringify(order.roleFailures || []);
+          } else if (cmd.action === "lua-vending-setup") {
+            result = await withVendingLock(async () => {
+              normalizeVending();
+              const gid="1587819780516085813";
+              const prev=vending.guilds[gid]||{};
+              const paymentText=(vending.guilds[MAIN_GUILD_ID]||{}).paymentText||prev.paymentText||"";
+              if(!paymentText) throw new Error("paymentText missing");
+              vending.guilds[gid]={...prev,categoryId:"1587859119732166707",paymentText,storeName:"Luaショップ",panelChannelId:"1587859122831888648"};
+              if(!saveVending()) throw new Error("save failed");
+              const fake={__testControl:true,guild_id:gid,channel_id:"1587859122831888648",member:{user:{id:"0"},permissions:"8"},data:{}};
+              await handleVendingPanel(fake);
+              return "lua vending setup panel="+(vending.guilds[gid].panelMessageIds||[]).join(",");
+            });
           } else if (cmd.action === "smm-status") {
             result = await withVendingLock(() => smmControlStatus());
           } else if (cmd.action === "smm-import-curated") {
