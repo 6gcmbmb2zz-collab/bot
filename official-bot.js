@@ -3402,7 +3402,7 @@ async function refreshGiveawayMessage(messageId) {
       if (!c.messageId) continue;
       await api("PATCH", "/channels/" + c.channelId + "/messages/" + c.messageId,
         Object.assign(giveawayBody(g), { components: giveawayComponents(c.messageId, g) }))
-        .catch((e) => console.error("抽選メッセージ更新に失敗:", e.message));
+        .catch((e) => { if(!String(e.message).includes("Unknown Message")) console.error("抽選メッセージ更新に失敗:", e.message); });
     }
     return;
   }
@@ -3465,7 +3465,7 @@ async function handleGiveawayJoin(d) {
   else { g.entries.push(userId); text = "参加しました。当たりますように！"; }
   saveGiveaways();
   await replyInteraction(d, { content: text + "（現在" + g.entries.length + "人）" });
-  try { await refreshGiveawayMessage(messageId); } catch (e) { console.error("抽選メッセージ更新に失敗:", e.message); }
+  try { await refreshGiveawayMessage(messageId); } catch (e) { if(!String(e.message).includes("Unknown Message")) console.error("抽選メッセージ更新に失敗:", e.message); }
 }
 async function handleGiveawayEnd(d) {
   if (!(await requireAdmin(d))) return;
@@ -3677,7 +3677,7 @@ async function findShopChannel(guildId,bareName){
   return channels.find(c=>c.type===0&&bareChannelName(c.name)===bareName&&!["1581570613988818984","1581252779140325427"].includes(String(c.parent_id||""))) || null;
 }
 async function ensureCouponPanels(){
-  for(const gid of SHOP_GUILD_IDS){
+  for(const gid of OWN_SHOP_GUILD_IDS){
     try{
       const ad=await findShopChannel(gid,"ad-panel");
       if(!ad){ console.error("ad-panelが見つからない: "+gid); continue; }
@@ -3915,7 +3915,7 @@ function smmDescriptionBody(servicesArg){
 async function ensureSmmShopChannels(){
   const store=smmStore();
   if(!isPlainObject(store.shopChannels)) store.shopChannels={};
-  for(const gid of SHOP_GUILD_IDS){
+  for(const gid of OWN_SHOP_GUILD_IDS){
     try{
       const channels=await api("GET","/guilds/"+gid+"/channels");
       const byId=new Map(channels.map(c=>[String(c.id),c]));
