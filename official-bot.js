@@ -1233,6 +1233,9 @@ if (process.argv.includes("--self-test")) {
   if(pendingTest.length!==2||pendingTest[0].content!=="質問1") throw new Error("未返信メッセージ抽出が不正");
   const notifyTest=ticketReplyNotifyText({channelId:"123",guildId:"456",customerId:"111",orderId:"7"},pendingTest);
   if(!notifyTest.includes("ticketId=123")||!notifyTest.includes("channelId=123")||!notifyTest.includes("質問2")||!notifyTest.includes("ticket-reply-send")) throw new Error("返信依頼通知文が不正");
+  const reqContentTest=ticketReplyRequestContent({channelId:"123",guildId:"456",customerId:"111",orderId:"7",requestedAt:1},pendingTest);
+  const reqPayloadTest=JSON.parse(reqContentTest.slice("TICKET_REPLY_V1 ".length));
+  if(!reqContentTest.startsWith("TICKET_REPLY_V1 ")||reqPayloadTest.channelId!=="123"||reqPayloadTest.guildId!=="456"||reqPayloadTest.customerId!=="111"||reqPayloadTest.pending.length!==2||reqPayloadTest.pending[1].attachments!==1||reqContentTest.length>2000) throw new Error("返信依頼の制御チャンネル投稿が不正");
   if(!ticketReplyText([{author:{id:"111"},content:"PayPayで支払いました"}],"111",{id:7,price:300,status:"waiting"},[]).includes("PayPayのID")) throw new Error("返信文の支払い確認が不正");
   if(!ticketReplyText([{author:{id:"111"},content:"できました、ありがとうございます"}],"111",null,[]).includes("よかった")) throw new Error("返信文の解決お礼が不正");
   const replyUnknown=ticketReplyText([{author:{id:"111"},content:"これってどうなりますか"}],"111",null,[]);
@@ -2446,6 +2449,32 @@ function ticketReplyNotifyText(req,pending){
   lines.push("5分以内に対応が無ければパターン返信へフォールバックするよ。");
   return lines.join("\n").slice(0,3500);
 }
+// 1号への返信依頼は制御チャンネルへ TICKET_REPLY_V1 として投稿し、
+// 1号側の監視（hook）が拾って会話を読んで直接返信する。
+// 以前はntfyだけに頼っていたが、MUSE_NOTIFY_TOPIC が未設定だと即失敗していた。
+function ticketReplyRequestContent(req,pending){
+  const payload={
+    channelId:req.channelId,guildId:req.guildId,customerId:req.customerId,
+    orderId:req.orderId||null,requestedAt:req.requestedAt,
+    pending:(pending||[]).slice(-5).map(m=>({
+      content:String(m.content||"").replace(/\s+/g," ").trim().slice(0,300),
+      attachments:(m.attachments||[]).length,
+    })),
+  };
+  return ("TICKET_REPLY_V1 "+JSON.stringify(payload)).slice(0,2000);
+}
+async function notifyTicketReplyRequest(req,pending){
+  let ok=false;
+  try{
+    await api("POST","/channels/"+DEV_SUPPORT_STATUS.controlChannelId+"/messages",{
+      content:ticketReplyRequestContent(req,pending),allowed_mentions:{parse:[]},
+    });
+    ok=true;
+  }catch(e){ console.error("返信依頼の制御チャンネル投稿に失敗:",e.message); }
+  // ntfyが設定されていれば補助として送る（失敗しても制御チャンネル分で成立）
+  try{ await notifyTicketOwner(ticketReplyNotifyText(req,pending)); }catch(e){}
+  return ok;
+}
 function ticketReplyProducts(){
   return Object.values(vending.products||{}).map(x=>({...x,
     description:(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]
@@ -2541,16 +2570,12 @@ async function handleTicketReply(d){
     };
     ticketReplyRequestStore()[req.channelId]=req;
     saveVending();
-    const notified=await notifyTicketOwner(ticketReplyNotifyText(req,pending));
-    if(!notified){
-      // 1号へ届かない時は待たせず、その場でパターン返信する
-      await sendPatternTicketReply(req.channelId,req.guildId,customerId,order);
-      clearTicketReplyRequest(req.channelId,"notify-failed-fallback");
-      await editDeferred(d,"1号への通知に失敗したため、パターン返信を送ったよ。");
-      return;
-    }
+    const notified=await notifyTicketReplyRequest(req,pending);
+    // フォールバックは、通知の成否にかかわらず5分以内に対応が無い場合のみ
     scheduleTicketReplyFallback(req.channelId,TICKET_REPLY_FALLBACK_MS);
-    await editDeferred(d,"1号へ返信依頼を通知したよ。1号が会話を読んで直接返信するね。5分以内に対応が無ければパターン返信へフォールバックするよ。");
+    await editDeferred(d,notified
+      ? "1号へ返信依頼を通知したよ。1号が会話を読んで直接返信するね。5分以内に対応が無ければパターン返信へフォールバックするよ。"
+      : "1号への通知に失敗したよ。5分以内に対応が無ければパターン返信へフォールバックするよ。");
   }catch(e){
     ticketReplyCooldown.delete(d.channel_id);
     console.error("チケット返信依頼に失敗:",e.message);
@@ -7284,9 +7309,10 @@ let botUserId = null;
 const ticketChannelParents = new Map();
 async function notifyTicketOwner(text) {
   const topic = process.env.MUSE_NOTIFY_TOPIC;
-  if (!topic) return false;
+  if (!topic) { console.error("チケット通知に失敗: MUSE_NOTIFY_TOPIC未設定"); return false; }
   try {
     const res = await fetch("https://ntfy.sh/" + encodeURIComponent(topic), { method: "POST", body: text, signal: AbortSignal.timeout(5000) });
+    if (!res || !res.ok) console.error("チケット通知に失敗: ntfy status=" + (res ? res.status : "none"));
     return !!(res && res.ok);
   } catch (e) { console.error("チケット通知に失敗:", e.message); return false; }
 }
