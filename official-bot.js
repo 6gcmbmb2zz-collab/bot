@@ -314,10 +314,16 @@ function adminPanelComponents(){return [
 const REMOVED_GUIDE_BUTTON_IDS=new Set(["guide-file:01_SideInstaller.html","guide-file:02_LiveContainer.html","guide-file:03_iLoader.html","guide-file:04_VPN.html","paypay-link-post"]);
 function guidePanelComponents(){return [{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
-// 定型文ボタン。既存の「入金確認（運営のみ）」は実際の入金確定・お渡し処理のため、
-// 定型文側は「定型文・」を付けて見分けられるようにする（押しても処理自体は行わない）。
+// 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移したため、
+// 定型文・入金確認ボタンは削除済み（2026-12-31）。古いパネルに残っていたら
+// /kousin で外す。定型文ボタンは押しても入金確認・お渡しの処理自体は行わない。
+const REMOVED_TEMPLATE_BUTTON_IDS=new Set(["ticket-template:payment"]);
+// 実績を書いてもらうチャンネル（実績-記入）。店ごとに違うためguildで引く。
+const ACHIEVEMENT_WRITE_CHANNEL_IDS={
+  "1543966492549320707":"1581256624901853256",
+  "1582929983246967015":"1582970839094272131",
+};
 const TICKET_TEMPLATES=[
-  {kind:"payment",label:"定型文・入金確認"},
   {kind:"delivery",label:"定型文・受け渡し"},
   {kind:"intro-support",label:"定型文・導入サポート案内"},
   {kind:"night",label:"定型文・夜対応の断り"},
@@ -332,7 +338,7 @@ function ticketPanelComponents(firstRow){
 }
 // 変数差し込み式の定型文。注文がある場合は注文番号・商品名・合計を入れ、
 // 問い合わせチケット（注文なし）ではその部分を省いた文にする。
-function ticketTemplateText(kind,order,introPrice){
+function ticketTemplateText(kind,order,introPrice,guildId){
   const orderId=order?String(order.id||"").replace(/[^\w-]/g,""):"";
   const productName=order?ticketReplyClean(order.productName||"").slice(0,300):"";
   const price=order&&Number.isFinite(Number(order.price))?Number(order.price).toLocaleString("ja-JP")+"円":"";
@@ -342,8 +348,11 @@ function ticketTemplateText(kind,order,introPrice){
       +(productName?"商品「"+productName+"」の":"商品の")+"お渡しまで少しお待ちください。お渡しが完了しましたら、こちらのチケットでご案内いたします。";
   }
   if(kind==="delivery"){
+    const achievementChannelId=ACHIEVEMENT_WRITE_CHANNEL_IDS[String(guildId||"")]||"";
     return "お待たせいたしました。"+(orderLabel?orderLabel+"の":"")+(productName?"商品「"+productName+"」の":"商品の")+"お渡しが完了いたしました。\n\n"
-      +"内容をご確認ください。ご不明な点や、導入でお困りの点がありましたら、こちらのチケットでお知らせください。\n\nこのたびはご購入ありがとうございました。";
+      +"内容をご確認ください。ご不明な点や、導入でお困りの点がありましたら、こちらのチケットでお知らせください。\n\n"
+      +"よろしければ、実績チャンネル"+(achievementChannelId?"（<#"+achievementChannelId+">）":"")+"へ、購入した商品名と感想を書いていただけますと幸いです。実績を書いていただけると、とても励みになります。\n\n"
+      +"このたびはご購入ありがとうございました。";
   }
   if(kind==="intro-support"){
     const introPriceText=Number.isFinite(Number(introPrice))&&Number(introPrice)>0?Number(introPrice).toLocaleString("ja-JP")+"円":"";
@@ -357,6 +366,12 @@ function ticketTemplateText(kind,order,introPrice){
       +"内容は確認しておりますので、追加でお伝えしたいことがありましたら、こちらのチケットに書いておいてください。対応できる時間になりましたら、順番にご案内いたします。お待たせして申し訳ございません。";
   }
   return null;
+}
+// 緑の「入金確認（運営のみ）」ボタンを押した時に最初に送る文。
+// 旧・定型文・入金確認の文をそのまま使い、続けて商品のお渡し文を送る。
+function paymentConfirmMessage(order){
+  const text=ticketTemplateText("payment",order,null,order&&order.guildId);
+  return "<@"+order.userId+"> "+text+"\n\n## 商品のお渡し";
 }
 // チケットの会話を読み取り、客向けの返信文を作る。
 // 直近の未返信メッセージをまとめて読み、話題・意図に合わせて返す。
@@ -976,15 +991,19 @@ if (process.argv.includes("--self-test")) {
   if(supportTicketPanelBody().components[0].components[0].custom_id!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
   const templateBtns=ticketTemplateButtons();
-  if(templateBtns.length!==4||templateBtns.map(b=>b.custom_id).join(",")!=="ticket-template:payment,ticket-template:delivery,ticket-template:intro-support,ticket-template:night") throw new Error("定型文ボタンが不正");
+  if(templateBtns.length!==3||templateBtns.map(b=>b.custom_id).join(",")!=="ticket-template:delivery,ticket-template:intro-support,ticket-template:night") throw new Error("定型文ボタンが不正");
+  if(templateBtns.some(b=>REMOVED_TEMPLATE_BUTTON_IDS.has(b.custom_id))) throw new Error("削除済み定型文ボタンが残っている");
   if(templateBtns.some(b=>b.label==="入金確認（運営のみ）"||!b.label.startsWith("定型文・"))) throw new Error("定型文ボタンが入金確定ボタンと見分けられない");
   const templateOrder={id:99,productName:"Spotify改造版×1",price:300};
   const templatePayment=ticketTemplateText("payment",templateOrder,500);
-  const templateDelivery=ticketTemplateText("delivery",templateOrder,500);
+  const templateDelivery=ticketTemplateText("delivery",templateOrder,500,"1543966492549320707");
   const templateIntro=ticketTemplateText("intro-support",null,500);
   const templateNight=ticketTemplateText("night",templateOrder,500);
-  if(!templatePayment.includes("注文番号99")||!templatePayment.includes("合計300円")||!templatePayment.includes("Spotify改造版")||!templatePayment.includes("入金を確認いたしました")) throw new Error("定型文・入金確認の変数差し込みが不正");
-  if(!templateDelivery.includes("注文番号99")||!templateDelivery.includes("お渡しが完了いたしました")) throw new Error("定型文・受け渡しの変数差し込みが不正");
+  if(!templatePayment.includes("注文番号99")||!templatePayment.includes("合計300円")||!templatePayment.includes("Spotify改造版")||!templatePayment.includes("入金を確認いたしました")) throw new Error("入金確認文の変数差し込みが不正");
+  const confirmMsg=paymentConfirmMessage({...templateOrder,userId:"111",guildId:"1543966492549320707"});
+  if(!confirmMsg.startsWith("<@111> ")||!confirmMsg.includes("入金を確認いたしました")||!confirmMsg.endsWith("## 商品のお渡し")) throw new Error("緑の入金確認ボタンの文が不正");
+  if(!templateDelivery.includes("注文番号99")||!templateDelivery.includes("お渡しが完了いたしました")||!templateDelivery.includes("実績チャンネル（<#1581256624901853256>）")||!templateDelivery.includes("実績を書いていただけると")) throw new Error("定型文・受け渡しの変数差し込みが不正");
+  if(!ticketTemplateText("delivery",templateOrder,500,"1582929983246967015").includes("<#1582970839094272131>")) throw new Error("定型文・受け渡しの2号店実績チャンネルが不正");
   if(!templateIntro.includes("導入サポート")||!templateIntro.includes("価格：500円")||templateIntro.includes("注文番号")) throw new Error("定型文・導入サポート案内が不正");
   if(!templateNight.includes("注文番号99")||!templateNight.includes("対応は明日以降")) throw new Error("定型文・夜対応の断りが不正");
   if(ticketTemplateText("unknown",templateOrder,500)!==null) throw new Error("定型文の不明種別が不正");
@@ -2319,10 +2338,10 @@ async function handleTicketTemplate(d){
   await deferInteraction(d);
   try{
     const introProduct=Object.values(vending.products||{}).find(x=>x&&x.name==="導入サポート");
-    const text=ticketTemplateText(kind,order,introProduct?introProduct.price:null);
+    const text=ticketTemplateText(kind,order,introProduct?introProduct.price:null,d.guild_id);
     if(!text) throw new Error("定型文を作れなかった");
     await api("POST","/channels/"+d.channel_id+"/messages",{content:("<@"+customerId+"> "+text).slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
-    await editDeferred(d,"定型文を送ったよ。"+((kind==="payment"||kind==="delivery")?"案内文だけの送信で、入金確認・お渡しの処理自体はしていないよ。":""));
+    await editDeferred(d,"定型文を送ったよ。"+(kind==="delivery"?"案内文だけの送信で、お渡しの処理自体はしていないよ。":""));
   }catch(e){
     ticketTemplateCooldown.delete(cooldownKey);
     console.error("チケット定型文に失敗:",e.message);
@@ -6686,10 +6705,10 @@ async function handleKousin(d) {
   const target = [...msgs].reverse().find((m) => m.author && m.author.bot && (m.components||[]).length);
   if (!target) { await editDeferred(d, "ボタンのあるメッセージが見つからなかったよ。"); return; }
   let comps = JSON.parse(JSON.stringify(target.components || []));
-  // 削除済みの導入①②・PC・VPN・リンクが残っていたら外し、空になった行も消す
+  // 削除済みの導入①②・PC・VPN・リンクと定型文・入金確認が残っていたら外し、空になった行も消す
   let removedGuide=false;
   comps=comps.map(r=>({...r,components:(r.components||[]).filter(c=>{
-    if(REMOVED_GUIDE_BUTTON_IDS.has(c.custom_id)){removedGuide=true;return false;}
+    if(REMOVED_GUIDE_BUTTON_IDS.has(c.custom_id)||REMOVED_TEMPLATE_BUTTON_IDS.has(c.custom_id)){removedGuide=true;return false;}
     return true;
   })})).filter(r=>r.components.length);
   const order = Object.values(vending.orders).find(o=>o.channelId===d.channel_id&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
@@ -6725,9 +6744,9 @@ async function handleKousin(d) {
     else continue;
     added = true;
   }
-  // 定型文は4件を1行で後付けする（行が足りない場合だけ空きへ1件ずつ入れる）
+  // 定型文は3件を1行で後付けする（行が足りない場合だけ空きへ1件ずつ入れる）
   const missingTemplates=ticketTemplateButtons().filter(b=>!hasButton(b.custom_id));
-  if (missingTemplates.length===4 && comps.length < 5) {
+  if (missingTemplates.length===3 && comps.length < 5) {
     comps.splice(1,0,ticketTemplateRow());
     added = true;
   } else {
@@ -6936,7 +6955,7 @@ async function handleVendingConfirm(d) {
   await deferInteraction(d);
   const items=o.itemSnapshots&&o.itemSnapshots.length?o.itemSnapshots:(o.productIds||[o.productId]).map(id=>vending.products[id]).filter(Boolean);
   // 投稿文を決定的に組み立て、進捗を保存して途中失敗時は続きから再開する
-  const messages=["✅ 入金を確認しました。ありがとうございます！\n\n## 商品のお渡し"];
+  const messages=[paymentConfirmMessage(o)];
   if(!items.length) messages.push("（商品文面が見つかりません。運営に連絡してください）");
   for(const it of items){
     const text="### "+it.name+"\n"+String(it.deliveryText||"").replace("ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。","運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。");
@@ -6952,7 +6971,7 @@ async function handleVendingConfirm(d) {
   if(!saveVending()){ o.status=prevStatus; await editDeferred(d,"保存に失敗したため入金確認を止めたよ。もう一度押してね。"); return; }
   try{
     for(let i=o.deliveryProgress.sent||0;i<messages.length;i++){
-      await api("POST","/channels/"+o.channelId+"/messages",{content:messages[i],allowed_mentions:{parse:[]}});
+      await api("POST","/channels/"+o.channelId+"/messages",{content:messages[i],allowed_mentions:i===0?{users:[String(o.userId)],parse:[]}:{parse:[]}});
       o.deliveryProgress.sent=i+1; saveVending();
     }
   }catch(e){
