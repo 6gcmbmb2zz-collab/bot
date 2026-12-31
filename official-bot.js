@@ -374,7 +374,12 @@ function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ
 function paypayLinkButton(){return {type:2,style:2,label:"リンク（運営のみ）",custom_id:"panel-paypay-link-post"};}
 // 問い合わせチケット用入金確認。注文データがあれば既存の入金確認処理へつなぎ、
 // 注文データがない手動購入チケットでは入金確認文を送って二重送信を防ぐ（2026-12-31）。
+// チケット開設時・/kousin で出す分はこのボタンで、商品のお渡し案内まで送る従来文のまま。
 function panelPaymentConfirmButton(){return {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"panel-payment-confirm"};}
+// /panel で出す分だけ別ボタンにする。入金確認文は商品のお渡し案内まで入れない（2026-12-31）。
+// 開設時パネルや注文チケットの入金確認と混ざらないよう custom_id を分ける。
+function panelCommandPaymentConfirmButton(){return {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"panel-command-payment-confirm"};}
+function panelCommandPaymentConfirmText(){return "ご連絡ありがとうございます。入金を確認いたしました。";}
 // /panel の単独パネル。チケットを開いた直後のパネルに書かれているボタンを全部出す。
 // 注文チケットでは入金確認・キャンセル・チケット削除・追加注文・返信・定型文・リンク・ガイド、
 // 問い合わせチケットでは入金確認・チケットを閉じる・返信・定型文・リンク・ガイドを出す。
@@ -398,7 +403,9 @@ function panelCommandComponents(order,isSupportTicket){
       rows.push({type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id}]});
     return rows;
   }
-  return ticketPanelComponents(supportTicketPanelFirstRow());
+  // /panel の問い合わせ分だけ、入金確認を短い文の専用ボタンにする。
+  // チケット開設時の supportTicketPanelFirstRow は従来ボタンのまま変えない。
+  return ticketPanelComponents([panelCommandPaymentConfirmButton(),{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]);
 }
 // 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移し、
 // 定型文・入金確認ボタンは削除済み（2026-12-31）。導入サポート案内も
@@ -1256,9 +1263,12 @@ if (process.argv.includes("--self-test")) {
   if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,vending-cancel:99,ticket-delete-ask,vending-open,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
   const panelSupportButtons=panelCommandComponents().flatMap(row=>row.components);
   if(panelSupportButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケットを閉じる,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel問い合わせパネルのボタンが不正");
-  if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="panel-payment-confirm,support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
-  if(panelSupportButtons.filter(b=>b.custom_id==="panel-payment-confirm").length!==1||panelPaymentConfirmButton().style!==3) throw new Error("/panel問い合わせパネルの入金確認ボタンが不正");
-  if(panelCmdButtons.some(b=>b.custom_id==="panel-payment-confirm")) throw new Error("/panel注文パネルに入金確認ボタンが重複している");
+  if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="panel-command-payment-confirm,support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
+  if(panelSupportButtons.filter(b=>b.custom_id==="panel-command-payment-confirm").length!==1||panelCommandPaymentConfirmButton().style!==3) throw new Error("/panel問い合わせパネルの入金確認ボタンが不正");
+  if(panelCmdButtons.some(b=>["panel-payment-confirm","panel-command-payment-confirm"].includes(b.custom_id))) throw new Error("/panel注文パネルに入金確認ボタンが重複している");
+  // チケット開設時の入金確認は従来ボタンのまま、/panel分だけ専用ボタンにする。
+  if(supportTicketPanelFirstRow()[0].custom_id!=="panel-payment-confirm"||panelPaymentConfirmButton().style!==3) throw new Error("チケット開設時パネルの入金確認ボタンが不正");
+  if(!panelCommandPaymentConfirmText().includes("入金を確認いたしました")||panelCommandPaymentConfirmText().includes("お渡し")) throw new Error("/panel入金確認文にお渡し案内が残っている");
   const panelPaidButtons=panelCommandComponents({id:99,pendingAmount:0,price:850,paidAmount:850,status:"paid",everPaid:true,permanentIds:["x"]},true).flatMap(row=>row.components);
   if(!panelPaidButtons.some(b=>b.custom_id==="support-ticket-close")||!panelPaidButtons.some(b=>b.custom_id==="vending-role-retry:99")) throw new Error("/panel入金済みパネルの追加ボタンが不正");
   if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
@@ -1308,6 +1318,8 @@ if (process.argv.includes("--self-test")) {
   if(!templatePayment.includes("注文番号99")||!templatePayment.includes("合計300円")||!templatePayment.includes("Spotify改造版")||!templatePayment.includes("入金を確認いたしました")) throw new Error("入金確認文の変数差し込みが不正");
   const confirmMsg=paymentConfirmMessage({...templateOrder,userId:"111",guildId:"1543966492549320707"});
   if(!confirmMsg.startsWith("<@111> ")||!confirmMsg.includes("入金を確認いたしました")||!confirmMsg.endsWith("## 商品のお渡し")) throw new Error("緑の入金確認ボタンの文が不正");
+  // 注文・チケット開設時側の入金確認文はお渡し案内まで残す（/panel分だけ短くする）。
+  if(!ticketTemplateText("payment",null,null).includes("商品のお渡しまで少しお待ちください")) throw new Error("従来の入金確認文からお渡し案内が消えている");
   if(!templateDelivery.includes("注文番号99")||!templateDelivery.includes("お渡しが完了いたしました")||!templateDelivery.includes("実績チャンネル（<#1581256624901853256>）")||!templateDelivery.includes("実績の記入は必須です")||!templateDelivery.includes("必ず書いてください")||!templateDelivery.includes("サポートを終了させていただくことがあり、BANの対象となります")) throw new Error("定型文・受け渡しの変数差し込みが不正");
   if(!ticketTemplateText("delivery",templateOrder,500,"1582929983246967015").includes("<#1582970839094272131>")) throw new Error("定型文・受け渡しの2号店実績チャンネルが不正");
   if(ticketTemplateText("intro-support",null,500)!==null) throw new Error("削除済み定型文・導入サポート案内が残っている");
@@ -2730,7 +2742,7 @@ async function handleTicketTemplate(d){
     await editDeferred(d,"定型文の送信に失敗したよ："+e.message).catch(()=>{});
   }
 }
-async function handlePanelPaymentConfirm(d){
+async function handlePanelPaymentConfirm(d,fromPanelCommand){
   if(!isAdmin(d)){ await replyInteraction(d,{content:"入金確認は運営だけができるよ。"}); return; }
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のチケット内で押してください。"}); return; }
   const {ticket,order,customerId}=await resolveTicketContext(d);
@@ -2755,16 +2767,19 @@ async function handlePanelPaymentConfirm(d){
     return;
   }
   try{
-    const text=ticketTemplateText("payment",null,null,d.guild_id);
+    // /panel で出した分だけ商品のお渡し案内を入れない。
+    // チケット開設時・/kousin の分は従来どおりお渡し案内まで送る。
+    const text=fromPanelCommand?panelCommandPaymentConfirmText():ticketTemplateText("payment",null,null,d.guild_id);
     if(!text) throw new Error("入金確認文を作れなかった");
-    await api("POST","/channels/"+d.channel_id+"/messages",{content:("<@"+customerId+"> "+text+"\n\n## 商品のお渡し").slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
+    const content=fromPanelCommand?("<@"+customerId+"> "+text):("<@"+customerId+"> "+text+"\n\n## 商品のお渡し");
+    await api("POST","/channels/"+d.channel_id+"/messages",{content:content.slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
   }catch(e){
     if(prev){ record.paymentConfirmedAt=prevConfirmed; } else { delete store[d.channel_id]; }
     saveVending();
     await editDeferred(d,"入金確認文の投稿に失敗したよ（"+e.message+"）。もう一度押してね。");
     return;
   }
-  await editDeferred(d,"入金確認文を送ったよ。注文データがないチケットのため、商品のお渡しは運営で対応してね。");
+  await editDeferred(d,fromPanelCommand?"入金確認文を送ったよ。":"入金確認文を送ったよ。注文データがないチケットのため、商品のお渡しは運営で対応してね。");
 }
 async function handleSupportTicketOpen(d){
   const guildId=String(d.guild_id||"");
@@ -7318,6 +7333,8 @@ async function handleKousin(d) {
   }
   for (const btn of wanted) {
     if (hasButton(btn.custom_id)) continue;
+    // /panel で出した入金確認（短い文の専用ボタン）がある場合は、従来ボタンを重ねて足さない。
+    if (btn.custom_id==="panel-payment-confirm" && hasButton("panel-command-payment-confirm")) continue;
     if ((btn.custom_id==="panel-payment-confirm"||String(btn.custom_id).startsWith("vending-confirm:")) && comps[0] && (comps[0].components||[]).length < 5) {
       comps[0].components.unshift(btn);
       added = true;
@@ -8203,8 +8220,8 @@ function connect() {
         try { if (!isAdmin(d)) { await replyInteraction(d, { content: GUIDE_BUTTON_CUSTOMER_MESSAGE }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; const payText2=(pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : ""; if(!payText2){ await editDeferred(d, "支払いリンクが未設定だよ。古いリンクは投稿してないよ。"); } else { await api("POST", "/channels/" + d.channel_id + "/messages", { content: payText2, allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "panel-payment-confirm") {
-        try { await withVendingLock(() => handlePanelPaymentConfirm(d)); } catch (e) { console.error("入金確認に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && ["panel-payment-confirm","panel-command-payment-confirm"].includes(d.data.custom_id)) {
+        try { await withVendingLock(() => handlePanelPaymentConfirm(d,d.data.custom_id==="panel-command-payment-confirm")); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-confirm:")) {
         try { await withVendingLock(() => handleVendingConfirm(d)); } catch (e) { console.error("入金確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("vending-cancel:")) {
