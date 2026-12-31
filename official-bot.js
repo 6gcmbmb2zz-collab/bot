@@ -248,6 +248,28 @@ function serverStatsChannelName(key, value){
   const n = Math.max(0, Math.floor(Number(value) || 0));
   return def.label + ": " + n;
 }
+// 鍵アイコン表示にするための上書き。接続拒否だけではスピーカー表示のままなので、
+// @everyoneは閲覧も拒否し、認証済みロールだけ閲覧許可・接続拒否にする
+// （他チャンネルと同じ「@everyone閲覧拒否／認証済み閲覧許可」の形）。
+// 認証済みロールが見つからない時は、誰にも見えなくならないよう閲覧許可に戻す。
+const PERM_VIEW_CHANNEL = 1024n;
+const PERM_CONNECT = 1048576n;
+function serverStatsOverwrites(guildId, verifiedRoleId, botId){
+  const gid = String(guildId);
+  const base = verifiedRoleId
+    ? [
+        { id: gid, type: 0, allow: "0", deny: String(PERM_VIEW_CHANNEL | PERM_CONNECT) },
+        { id: String(verifiedRoleId), type: 0, allow: String(PERM_VIEW_CHANNEL), deny: String(PERM_CONNECT) },
+      ]
+    : [{ id: gid, type: 0, allow: String(PERM_VIEW_CHANNEL), deny: String(PERM_CONNECT) }];
+  return withBotChannelOverwrite(base, botId);
+}
+function serverStatsOverwritesMatch(existing, desired){
+  const norm = (list) => (Array.isArray(list) ? list : [])
+    .map(o => String(o.id) + ":" + o.type + ":" + String(BigInt(o.allow || "0")) + ":" + String(BigInt(o.deny || "0")))
+    .sort().join(",");
+  return norm(existing) === norm(desired);
+}
 function serverStatsCounts(input){
   const members = Array.isArray(input && input.members) ? input.members : [];
   const bot = members.filter(m => m && m.user && m.user.bot).length;
@@ -1332,6 +1354,14 @@ if (process.argv.includes("--self-test")) {
   if(statsTest.member!==756||statsTest.bot!==1||statsTest.channel!==79||statsTest.role!==36||statsTest.user!==2) throw new Error("Server Stats集計が不正");
   if(serverStatsCounts({members:[{user:{bot:true}}]}).member!==1) throw new Error("Server Stats概数なし集計が不正");
   if(SERVER_STATS_UPDATE_MS<10*60*1000) throw new Error("Server Stats更新間隔が短すぎる");
+  const statsOw=serverStatsOverwrites("111","222","333");
+  const statsEveryone=statsOw.find(o=>o.id==="111"), statsVerified=statsOw.find(o=>o.id==="222"), statsBot=statsOw.find(o=>o.id==="333");
+  if(!statsEveryone||statsEveryone.allow!=="0"||statsEveryone.deny!=="1049600") throw new Error("Server Stats鍵表示（@everyone閲覧・接続拒否）が不正");
+  if(!statsVerified||statsVerified.allow!=="1024"||statsVerified.deny!=="1048576") throw new Error("Server Stats鍵表示（認証済み閲覧許可・接続拒否）が不正");
+  if(!statsBot||statsBot.type!==1) throw new Error("Server Stats bot上書きがない");
+  if(!serverStatsOverwritesMatch(statsOw,statsOw)||serverStatsOverwritesMatch([{id:"111",type:0,allow:"1024",deny:"1048576"}],statsOw)) throw new Error("Server Stats上書き比較が不正");
+  const statsOwFallback=serverStatsOverwrites("111",null,"333");
+  if(statsOwFallback.find(o=>o.id==="111").allow!=="1024") throw new Error("Server Stats認証済み無し時の閲覧許可が不正");
   if("rankingChannelId" in MAIN_GUILD_DEFAULTS||COMMANDS.some(c=>(c.options||[]).some(o=>o.name==="ranking_channel_id"))) throw new Error("購入金額ランキング設定が残っている");
   if(Object.keys(MOD_TARGETS).length!==2||Object.values(MOD_TARGETS).some(t=>!t.inviteChannelId||!t.joinChannelId||!t.leaveChannelId||!t.opsCategoryId)) throw new Error("モデレーション設置先が不正");
   if(formatDurationJa(90061000)!=="1日 1時間 1分"||formatDurationJa(60000)!=="1分") throw new Error("在籍期間表示が不正");
@@ -3096,8 +3126,9 @@ async function moderationStatusText(){
 
 // ---- Server Stats（本店・2号店・dev鯖） ----
 // カテゴリ「📊 Server Stats 📊」配下のボイスチャンネル名で数を表示する。
-// 入れないよう@everyoneは接続拒否・閲覧許可。更新は10分間隔（改名制限対策）で、
-// 数が変わったチャンネルだけ改名する。作成直後は正しい名前で作る。
+// 鍵アイコン表示のため@everyoneは閲覧・接続拒否、認証済みは閲覧許可・接続拒否。
+// 更新は10分間隔（改名制限対策）で、数が変わったチャンネルだけ改名する。
+// 既存カテゴリ・チャンネルの権限がずれていたら、更新時にそろえ直す。
 function serverStatsStore(){
   if(!vending.config) vending.config={};
   if(!isPlainObject(vending.config.serverStats)) vending.config.serverStats={};
@@ -3127,14 +3158,20 @@ async function ensureServerStats(guildId){
   if(!isPlainObject(saved.values)) saved.values={};
   let channels=await api("GET","/guilds/"+gid+"/channels");
   if(!Array.isArray(channels)) channels=[];
+  const roles=await api("GET","/guilds/"+gid+"/roles").catch(()=>[]);
+  const verifiedRole=Array.isArray(roles)?(roles.find(r=>r.name==="認証済み")||roles.find(r=>r.name==="客")):null;
+  const overwrites=serverStatsOverwrites(gid,verifiedRole&&verifiedRole.id,botUserId);
   let category=saved.categoryId?channels.find(c=>String(c.id)===String(saved.categoryId)&&c.type===4):null;
   if(!category) category=channels.find(c=>c.type===4&&c.name===SERVER_STATS_CATEGORY_NAME)||null;
   let createdCategory=false;
   if(!category){
     category=await api("POST","/guilds/"+gid+"/channels",{name:SERVER_STATS_CATEGORY_NAME,type:4,position:0,
-      permission_overwrites:withBotChannelOverwrite([{id:gid,type:0,allow:"1024",deny:"0"}],botUserId)});
+      permission_overwrites:overwrites});
     channels.push(category); createdCategory=true;
     console.log("Server Statsカテゴリ作成: "+gid+" "+category.id);
+  }else if(!serverStatsOverwritesMatch(category.permission_overwrites,overwrites)){
+    category=await api("PATCH","/channels/"+category.id,{permission_overwrites:overwrites});
+    console.log("Server Statsカテゴリ権限を鍵表示へ更新: "+gid);
   }
   saved.categoryId=category.id;
   // 既存の統計チャンネルを特定する（保存ID優先、無ければカテゴリ配下の名前で拾う）
@@ -3147,9 +3184,8 @@ async function ensureServerStats(guildId){
   }
   // 数を数える。未作成分は作成後にチャンネル数へ含まれるため先に足す。
   const missing=SERVER_STATS_DEFS.filter(d=>!found[d.key]).length;
-  const [guild,roles,members]=await Promise.all([
+  const [guild,members]=await Promise.all([
     api("GET","/guilds/"+gid+"?with_counts=true").catch(()=>null),
-    api("GET","/guilds/"+gid+"/roles").catch(()=>[]),
     fetchAllGuildMembers(gid).catch(e=>{ console.error("Server Statsメンバー取得失敗 "+gid+":",e.message); return []; }),
   ]);
   const counts=serverStatsCounts({
@@ -3164,11 +3200,13 @@ async function ensureServerStats(guildId){
     let ch=found[def.key];
     if(!ch){
       ch=await api("POST","/guilds/"+gid+"/channels",{name,type:2,parent_id:category.id,position:i,
-        permission_overwrites:withBotChannelOverwrite([{id:gid,type:0,allow:"1024",deny:"1048576"}],botUserId)});
+        permission_overwrites:overwrites});
       channels.push(ch);
       console.log("Server Statsチャンネル作成: "+gid+" "+name);
-    }else if(ch.name!==name||String(ch.parent_id||"")!==String(category.id)){
-      ch=await api("PATCH","/channels/"+ch.id,{name,parent_id:category.id,position:i});
+    }else if(ch.name!==name||String(ch.parent_id||"")!==String(category.id)||ch.position!==i
+      ||!serverStatsOverwritesMatch(ch.permission_overwrites,overwrites)){
+      ch=await api("PATCH","/channels/"+ch.id,{name,parent_id:category.id,position:i,
+        permission_overwrites:overwrites});
     }
     saved.channels[def.key]=ch.id;
     saved.values[def.key]=counts[def.key];
