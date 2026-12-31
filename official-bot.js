@@ -927,9 +927,10 @@ async function createWebOrderTicket(session,user){
   const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean).map(String))],parse:[]};
   try{await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:allowed});}
   catch(e){console.error("Web注文文投稿失敗",e.message);await api("POST","/channels/"+ch.id+"/messages",{content:"注文を受け付けました。合計"+priced.total+"円／注文番号"+orderId,components:buttons,allowed_mentions:allowed}).catch(()=>{});}
+  const logItemLines=itemLines.map(line=>sanitizeVendingLogText(line));
   await postVendingLogAll({embeds:[{title:"自販機ログ（公式サイト・2号店）",color:0x8F8CC3,fields:[
     {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
-    {name:"商品",value:itemLines.join("\n").slice(0,1024)},{name:"合計",value:priced.total+"円（PayPayマネー）",inline:true}],timestamp:new Date().toISOString()}]},WEB_ORDER_GUILD_ID);
+    {name:"商品",value:logItemLines.join("\n").slice(0,1024)},{name:"合計",value:priced.total+"円（PayPayマネー）",inline:true}],timestamp:new Date().toISOString()}]},WEB_ORDER_GUILD_ID);
   return {order:vending.orders[orderId],existing:false};
 }
 function startPublicProductsServer() {
@@ -1348,6 +1349,12 @@ if (process.argv.includes("--self-test")) {
   if(!normalizeWebOrderItems([{id:"smm-0",qty:1,smmQty:1000}],webProducts).error) throw new Error("Web注文SNS拡散でURLなしを受け付けている");
   if(!normalizeWebOrderItems([{id:"smm-0",qty:1,smmQty:10,smmUrl:"https://example.com/x"}],webProducts).error) throw new Error("Web注文SNS拡散で最小未満を受け付けている");
   if(webSmmEstimate(400,10000)!==1300||webSmmEstimate(1500,1000)!==1500) throw new Error("SNS拡散目安金額が不正");
+  // 実績ログには対象URLを出さない／チケット用明細には残す
+  if(!webSmm.items[0].detail.includes("https://www.instagram.com/example")) throw new Error("チケット用明細に対象URLが残っていない");
+  const logSanitized=sanitizeVendingLogText("希望数量：1,000件／対象URL：https://x.com/example?s=11／区分：減少保証なし");
+  if(logSanitized.includes("x.com")||logSanitized.includes("対象URL")||!logSanitized.includes("希望数量：1,000件")||!logSanitized.includes("区分：減少保証なし")) throw new Error("実績ログの対象URL除去（明細形式）が不正: "+logSanitized);
+  const logBodySanitized=sanitizeVendingLogBody({content:"対象URL：https://example.com/abc",embeds:[{title:"自販機ログ",fields:[{name:"商品",value:"- 対象URL：https://example.com/abc\n- 区分：減少保証なし"}]}]});
+  if(JSON.stringify(logBodySanitized).includes("example.com")) throw new Error("実績ログの対象URL除去（embed形式）が不正");
   if(WEB_ORDER_GUILD_ID!=="1582929983246967015"||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の2号店・コールバック設定が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
@@ -5171,9 +5178,10 @@ async function handleSmmPayModal(d){
     {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]);
   try{ await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:{users:[...new Set([uid,cfg.notifyUserId].filter(Boolean))],parse:[]}}); }
   catch(e){ console.error("SNS拡散注文文投稿失敗",e.message); }
+  const logLines=["- **"+productName+"**："+t.total+"円","- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")];
   await postVendingLogAll({embeds:[{title:"自販機ログ（SNS拡散・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
     {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+uid+">",inline:true},
-    {name:"商品",value:lines.join("\n").slice(0,1024)},{name:"合計",value:t.total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
+    {name:"商品",value:logLines.join("\n").slice(0,1024)},{name:"合計",value:t.total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
   await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
 // 入金確認後に呼ぶ。発注済みなら何もしない（二重発注防止）。
@@ -6791,7 +6799,29 @@ async function handleVendingPayOpen(d) {
       }] }] },
   });
 }
+// 実績ログにはSNS拡散の対象URLを出さない（対象URLはチケット内だけ）。
+// ログ投稿の入口で必ず落とすことで、呼び出し側で明細をそのまま渡しても漏れない。
+function sanitizeVendingLogText(value){
+  return String(value==null?"":value)
+    .replace(/対象URL：[^\s／\n]+／/g,"")
+    .replace(/対象URL：[^\s\n]+/g,"対象URL：（チケット内のみ）");
+}
+function sanitizeVendingLogBody(body){
+  const copy=JSON.parse(JSON.stringify(body||{}));
+  if(typeof copy.content==="string") copy.content=sanitizeVendingLogText(copy.content);
+  for(const embed of copy.embeds||[]){
+    if(typeof embed.title==="string") embed.title=sanitizeVendingLogText(embed.title);
+    if(typeof embed.description==="string") embed.description=sanitizeVendingLogText(embed.description);
+    if(embed.footer&&typeof embed.footer.text==="string") embed.footer.text=sanitizeVendingLogText(embed.footer.text);
+    for(const field of embed.fields||[]){
+      if(typeof field.name==="string") field.name=sanitizeVendingLogText(field.name);
+      if(typeof field.value==="string") field.value=sanitizeVendingLogText(field.value);
+    }
+  }
+  return copy;
+}
 async function postVendingLogAll(body, sourceGuildId){
+  body=sanitizeVendingLogBody(body);
   normalizeVending();
   const sync=syncGuildIds();
   const targets = sourceGuildId && sync.includes(String(sourceGuildId)) ? sync : (sourceGuildId?[String(sourceGuildId)]:sync);
