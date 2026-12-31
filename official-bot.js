@@ -1712,7 +1712,35 @@ async function handleTicketReply(d){
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のチケット内で押してください。"}); return; }
   const ticket=supportTicketStore()[d.channel_id];
   const order=Object.values(vending.orders||{}).find(o=>o&&String(o.channelId)===String(d.channel_id)&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
-  const customerId=ticket&&!ticket.closedAt&&String(ticket.guildId)===String(d.guild_id)?ticket.userId:(order?order.userId:null);
+  let customerId=ticket&&!ticket.closedAt&&String(ticket.guildId)===String(d.guild_id)?ticket.userId:(order?order.userId:null);
+  if(!customerId){
+    // 旧チケットは保存データに無い場合があるため、チャンネルのトピック（userId=...）から復元する
+    try{
+      const ch=await api("GET","/channels/"+d.channel_id);
+      const m=String((ch&&ch.topic)||"").match(/userId=(\d{5,})/);
+      if(m&&ch&&String(ch.guild_id)===String(d.guild_id)){
+        customerId=m[1];
+        const store=supportTicketStore();
+        store[d.channel_id]={guildId:String(d.guild_id),userId:customerId,channelId:d.channel_id,createdAt:Date.now(),lastCustomerAt:Date.now(),closedAt:null,closeReason:null};
+        saveVending();
+      }
+    }catch(e){}
+  }
+  if(!customerId){
+    // トピックも無い旧チケットは、ticket-/order-名のチャンネルで客の発言から復元する
+    try{
+      const ch=await api("GET","/channels/"+d.channel_id);
+      if(ch&&String(ch.guild_id)===String(d.guild_id)&&/^(ticket|order)-/.test(String(ch.name||""))){
+        const msgs=await api("GET","/channels/"+d.channel_id+"/messages?limit=50");
+        const cust=(Array.isArray(msgs)?msgs:[]).find(x=>x&&x.author&&!x.author.bot);
+        if(cust){ customerId=cust.author.id;
+          const store=supportTicketStore();
+          store[d.channel_id]={guildId:String(d.guild_id),userId:customerId,channelId:d.channel_id,createdAt:Date.now(),lastCustomerAt:Date.now(),closedAt:null,closeReason:null};
+          saveVending();
+        }
+      }
+    }catch(e){}
+  }
   if(!customerId){ await replyInteraction(d,{content:"このチャンネルは自販機・お問い合わせチケットではありません。"}); return; }
   const now=Date.now();
   if(now-(ticketReplyCooldown.get(d.channel_id)||0)<30000){ await replyInteraction(d,{content:"返信したばかりだよ。30秒待ってね。"}); return; }
