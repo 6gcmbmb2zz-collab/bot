@@ -753,11 +753,11 @@ const WEB_ORDER_STORES={
   second:{key:"second",name:"2号店",guildId:SECOND_GUILD_ID_EARLY,inviteUrl:"https://discord.gg/8RkG4Ycs2m"},
 };
 function webOrderStore(raw){
-  if(raw==null||raw==="") return WEB_ORDER_STORES.second;
+  if(raw==null||raw==="") return WEB_ORDER_STORES.main;
   return WEB_ORDER_STORES[String(raw)]||null;
 }
 function webOrderStoreForSession(session){
-  return (session&&WEB_ORDER_STORES[session.store])||WEB_ORDER_STORES.second;
+  return (session&&WEB_ORDER_STORES[session.store])||WEB_ORDER_STORES.main;
 }
 const WEB_ORDER_SITE_ORIGIN="https://ipahanbai.dpdns.org";
 const webOrderSessions=new Map(); // sessionId -> session
@@ -1589,7 +1589,7 @@ if (process.argv.includes("--self-test")) {
   const notifyPending=[{content:"対象URL：https://instagram.com/secretname です",attachments:[]}];
   if(ticketReplyNotifyText({channelId:"1",guildId:"2",customerId:"3",orderId:"4"},notifyPending).includes("secretname")) throw new Error("返信通知（ntfy）に対象URLが漏れている");
   if(ticketReplyRequestContent({channelId:"1",guildId:"2",customerId:"3",orderId:"4",requestedAt:1},notifyPending).includes("secretname")) throw new Error("返信通知（制御チャンネル）に対象URLが漏れている");
-  if(WEB_ORDER_STORES.main.guildId!=="1543966492549320707"||WEB_ORDER_STORES.main.inviteUrl!=="https://discord.gg/Ye52qUStRq"||WEB_ORDER_STORES.second.guildId!=="1582929983246967015"||WEB_ORDER_STORES.second.inviteUrl!=="https://discord.gg/8RkG4Ycs2m"||webOrderStore("main")!==WEB_ORDER_STORES.main||webOrderStore("second")!==WEB_ORDER_STORES.second||webOrderStore()!==WEB_ORDER_STORES.second||webOrderStore("dev")!==null||webOrderStoreForSession({store:"main"})!==WEB_ORDER_STORES.main||webOrderStoreForSession({})!==WEB_ORDER_STORES.second||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の本店・2号店・コールバック設定が不正");
+  if(WEB_ORDER_STORES.main.guildId!=="1543966492549320707"||WEB_ORDER_STORES.main.inviteUrl!=="https://discord.gg/Ye52qUStRq"||WEB_ORDER_STORES.second.guildId!=="1582929983246967015"||WEB_ORDER_STORES.second.inviteUrl!=="https://discord.gg/8RkG4Ycs2m"||webOrderStore("main")!==WEB_ORDER_STORES.main||webOrderStore("second")!==WEB_ORDER_STORES.second||webOrderStore()!==WEB_ORDER_STORES.main||webOrderStore("dev")!==null||webOrderStoreForSession({store:"second"})!==WEB_ORDER_STORES.second||webOrderStoreForSession({})!==WEB_ORDER_STORES.main||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の本店・2号店・コールバック設定が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
