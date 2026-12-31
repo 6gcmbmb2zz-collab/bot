@@ -12,6 +12,10 @@ const { startExternalBackup, parseEncryptionKey, createBackupEnvelope, decryptBa
 const { createHealthLog, sanitizeHealthText } = require("./health-log");
 const healthLog = createHealthLog({ dataDir: process.env.DATA_DIR || __dirname, selfTest: process.argv.includes("--self-test") });
 if (!process.argv.includes("--self-test")) healthLog.install();
+// ntfy通知（補助経路）の設定。MUSE_NOTIFY_TOPIC をRailwayに設定すると有効になる。
+function museNotifyTopic() { return String(process.env.MUSE_NOTIFY_TOPIC || "").trim(); }
+let museNotifyDisabledLogged = false;
+let museNotifyLastErrorAt = 0;
 // 多重起動防止：古いbotが残ってたら止めてから起動する
 try {
   if (!process.argv.includes("--self-test")) {
@@ -1344,6 +1348,19 @@ if (process.argv.includes("--self-test")) {
   if(pendingTest.length!==2||pendingTest[0].content!=="質問1") throw new Error("未返信メッセージ抽出が不正");
   const notifyTest=ticketReplyNotifyText({channelId:"123",guildId:"456",customerId:"111",orderId:"7"},pendingTest);
   if(!notifyTest.includes("ticketId=123")||!notifyTest.includes("channelId=123")||!notifyTest.includes("質問2")||!notifyTest.includes("ticket-reply-send")) throw new Error("返信依頼通知文が不正");
+  // MUSE_NOTIFY_TOPIC未設定時はntfy通知を無効として扱い、healthエラーへ記録しない。
+  // 設定すれば有効になる経路は残す（前後空白は除去）。
+  const savedNotifyTopic=process.env.MUSE_NOTIFY_TOPIC;
+  delete process.env.MUSE_NOTIFY_TOPIC;
+  let notifyErrorCount=0, notifyLogCount=0;
+  const origConsoleError=console.error, origConsoleLog=console.log;
+  console.error=()=>{notifyErrorCount++;}; console.log=()=>{notifyLogCount++;};
+  notifyTicketOwner("self-test"); notifyTicketOwner("self-test");
+  console.error=origConsoleError; console.log=origConsoleLog;
+  if(museNotifyTopic()!==""||notifyErrorCount!==0||notifyLogCount!==1) throw new Error("MUSE_NOTIFY_TOPIC未設定時の通知無効化が不正");
+  process.env.MUSE_NOTIFY_TOPIC="  topic-test  ";
+  if(museNotifyTopic()!=="topic-test") throw new Error("MUSE_NOTIFY_TOPICの読み取りが不正");
+  if(savedNotifyTopic===undefined) delete process.env.MUSE_NOTIFY_TOPIC; else process.env.MUSE_NOTIFY_TOPIC=savedNotifyTopic;
   const reqContentTest=ticketReplyRequestContent({channelId:"123",guildId:"456",customerId:"111",orderId:"7",requestedAt:1},pendingTest);
   const reqPayloadTest=JSON.parse(reqContentTest.slice("TICKET_REPLY_V1 ".length));
   if(!reqContentTest.startsWith("TICKET_REPLY_V1 ")||reqPayloadTest.channelId!=="123"||reqPayloadTest.guildId!=="456"||reqPayloadTest.customerId!=="111"||reqPayloadTest.pending.length!==2||reqPayloadTest.pending[1].attachments!==1||reqContentTest.length>2000) throw new Error("返信依頼の制御チャンネル投稿が不正");
@@ -7640,14 +7657,30 @@ let stopped = false;
 let botUserId = null;
 // チケット通知対象カテゴリは guildVendingConfig(guildId).categoryId（既存鯖はデフォルト値）
 const ticketChannelParents = new Map();
+// ntfy通知は補助経路。チケット通知の本経路はDiscord直接監視（hook）で、
+// 返信依頼は制御チャンネル投稿で成立する。MUSE_NOTIFY_TOPIC をRailwayに
+// 設定するとntfy通知が有効になる。未設定の間は無効として扱い、
+// チケットのたびにhealthエラーへ記録しない（起動後1回だけ通常ログ）。
+function logMuseNotifyError(message) {
+  const now = Date.now();
+  if (now - museNotifyLastErrorAt < 3600 * 1000) return; // 同種エラーは1時間に1回だけhealthへ
+  museNotifyLastErrorAt = now;
+  console.error(message);
+}
 async function notifyTicketOwner(text) {
-  const topic = process.env.MUSE_NOTIFY_TOPIC;
-  if (!topic) { console.error("チケット通知に失敗: MUSE_NOTIFY_TOPIC未設定"); return false; }
+  const topic = museNotifyTopic();
+  if (!topic) {
+    if (!museNotifyDisabledLogged) {
+      museNotifyDisabledLogged = true;
+      console.log("MUSE_NOTIFY_TOPIC未設定のためntfy通知は無効です（チケット通知はDiscord直接監視で実施。Railwayに設定すると有効になります）");
+    }
+    return false;
+  }
   try {
     const res = await fetch("https://ntfy.sh/" + encodeURIComponent(topic), { method: "POST", body: text, signal: AbortSignal.timeout(5000) });
-    if (!res || !res.ok) console.error("チケット通知に失敗: ntfy status=" + (res ? res.status : "none"));
+    if (!res || !res.ok) logMuseNotifyError("チケット通知に失敗: ntfy status=" + (res ? res.status : "none"));
     return !!(res && res.ok);
-  } catch (e) { console.error("チケット通知に失敗:", e.message); return false; }
+  } catch (e) { logMuseNotifyError("チケット通知に失敗: " + e.message); return false; }
 }
 async function refreshTicketChannelParents(guildId) {
   try { const chs = await api("GET", "/guilds/" + guildId + "/channels"); for (const c of chs) ticketChannelParents.set(c.id, c.parent_id || null); } catch (e) {}
