@@ -380,10 +380,10 @@ function paypayLinkButton(){return {type:2,style:2,label:"リンク（運営の�
 // 注文データがない手動購入チケットでは入金確認文を送って二重送信を防ぐ（2026-12-31）。
 // チケット開設時・/kousin で出す分はこのボタンで、商品のお渡し案内まで送る従来文のまま。
 function panelPaymentConfirmButton(){return {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"panel-payment-confirm"};}
-// /panel で出す分だけ別ボタンにする。入金確認文は商品のお渡し案内まで入れない（2026-12-31）。
+// /panel で出す分だけ別ボタンにする。入金確認文は短文にし、商品のお渡し案内を一文だけ足す（2027-01-01）。
 // 開設時パネルや注文チケットの入金確認と混ざらないよう custom_id を分ける。
 function panelCommandPaymentConfirmButton(){return {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"panel-command-payment-confirm"};}
-function panelCommandPaymentConfirmText(){return "ご連絡ありがとうございます。入金を確認いたしました。";}
+function panelCommandPaymentConfirmText(){return "ご連絡ありがとうございます。入金を確認いたしました。\n商品のお渡しはこのチケットで案内します。";}
 // /panel の単独パネル。チケットを開いた直後のパネルに書かれているボタンを全部出す。
 // 注文チケットでは入金確認・キャンセル・チケット削除・追加注文・返信・定型文・リンク・ガイド、
 // 問い合わせチケットでは入金確認・チケットを閉じる・返信・定型文・リンク・ガイドを出す。
@@ -1313,7 +1313,7 @@ if (process.argv.includes("--self-test")) {
   if(panelCmdButtons.some(b=>["panel-payment-confirm","panel-command-payment-confirm"].includes(b.custom_id))) throw new Error("/panel注文パネルに入金確認ボタンが重複している");
   // チケット開設時の入金確認は従来ボタンのまま、/panel分だけ専用ボタンにする。
   if(supportTicketPanelFirstRow()[0].custom_id!=="panel-payment-confirm"||panelPaymentConfirmButton().style!==3) throw new Error("チケット開設時パネルの入金確認ボタンが不正");
-  if(!panelCommandPaymentConfirmText().includes("入金を確認いたしました")||panelCommandPaymentConfirmText().includes("お渡し")) throw new Error("/panel入金確認文にお渡し案内が残っている");
+  if(panelCommandPaymentConfirmText()!=="ご連絡ありがとうございます。入金を確認いたしました。\n商品のお渡しはこのチケットで案内します。") throw new Error("/panel入金確認文が不正");
   const panelPaidButtons=panelCommandComponents({id:99,pendingAmount:0,price:850,paidAmount:850,status:"paid",everPaid:true,permanentIds:["x"]},true).flatMap(row=>row.components);
   if(!panelPaidButtons.some(b=>b.custom_id==="support-ticket-close")||!panelPaidButtons.some(b=>b.custom_id==="vending-role-retry:99")) throw new Error("/panel入金済みパネルの追加ボタンが不正");
   if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
