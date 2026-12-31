@@ -317,27 +317,164 @@ function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
 // チケットの会話を読み取り、客向けの返信文を作る。
-// 商品説明・機能・価格の範囲で答え、導入手順の詳細は案内しない。
+// 直近の未返信メッセージをまとめて読み、話題・意図に合わせて返す。
+// 商品説明・機能・価格の範囲で答え、導入手順の詳細は案内しない
+// （導入サポート購入後の案内と、このチケットでの状況確認だけ）。
+function ticketReplyClean(text){
+  return String(text||"")
+    .replace(/<@[!&]?\d+>/g,"").replace(/<#\d+>/g,"")
+    .replace(/https?:\/\/\S+/g,"（リンク）")
+    .replace(/詐欺/g,"詐＃")
+    .replace(/\s+/g," ").trim();
+}
+function ticketReplyQuote(text){
+  const t=ticketReplyClean(text);
+  return t.length>140?t.slice(0,140)+"…":t;
+}
+const TICKET_REPLY_ALIASES=[
+  [/スポティファイ|spotify/i,"spotify"],[/ネットフリックス|netflix/i,"netflix"],
+  [/マイクラ|minecraft/i,"minecraft"],[/ブロスタ/,"ブロスタ"],
+  [/ポケモン\s*go|ポケgo/i,"ポケモンgo"],[/妖怪ウォッチ/,"妖怪ウォッチ"],
+  [/有料証明書|証明書/,"有料証明書"],[/導入サポート/,"導入サポート"],
+  [/完全サポート/,"完全サポート"],[/アプリ複製|複製/,"アプリ複製"],
+  [/脱獄プロンプト/,"脱獄プロンプト"],[/仕入れ先/,"仕入れ先"],
+  [/ブイバックス|v-?bucks/i,"v-bucks"],[/フォートナイト.*クルー|crew|クルー/i,"crew"],
+  [/ポケコイン/,"ポケコイン"],[/スイッチオンライン|switch\s*online/i,"switchonline"],
+  [/プライムビデオ|prime\s*video/i,"primevideo"],[/ロブロックス|roblox/i,"roblox"],
+  [/エーペックス|apex/i,"apex"],[/ユーチューブミュージック|youtube\s*music/i,"youtubemusic"],
+  [/ユーチューブ|youtube/i,"youtube"],[/インスタ|instagram/i,"instagram"],
+  [/ティックトック|tiktok/i,"tiktok"],[/テレグラム|telegram/i,"telegram"],
+  [/ツイッチ|twitch/i,"twitch"],[/ツイッター|twitter/i,"twitter"],
+  [/ディスコード垢|discord垢/i,"discord垢"],[/フォロ爆|sns拡散/i,"sns拡散"],
+];
+const TICKET_REPLY_TOPICS=[
+  [/feather|\bfe\b/i,"Feather"],[/udidsign|udid/i,"UDIDSign"],
+  [/sidestore/i,"SideStore"],[/livecontainer/i,"LiveContainer"],
+  [/stikdebug/i,"StikDebug"],[/wireguard|loopback|vpn/i,"VPN"],
+  [/証明書/,"証明書"],[/署名/,"署名"],[/\bipa\b/i,"IPA"],
+  [/ログイン|サインイン|apple\s*id/i,"ログイン"],[/インストール|入れる|入れ方/,"インストール"],
+  [/\bjit\b/i,"JIT"],[/エミュレータ|エミュ/,"エミュレータ"],
+  [/ペアリング/,"ペアリング"],[/更新|アップデート/,"更新"],
+];
 function ticketReplyText(messages,customerId,order,products){
-  const mine=(Array.isArray(messages)?messages:[]).filter(m=>m&&m.author&&String(m.author.id)===String(customerId)&&String(m.content||"").trim());
-  const allText=mine.map(m=>String(m.content)).join("\n");
-  const last=mine.length?String(mine[mine.length-1].content):"";
+  const all=(Array.isArray(messages)?messages:[]).filter(m=>m&&m.author);
+  const mine=all.filter(m=>String(m.author.id)===String(customerId));
+  const mineText=mine.filter(m=>String(m.content||"").trim());
   if(!mine.length) return "ご連絡ありがとうございます。購入希望・ご質問の内容をこちらに書いてください。運営が確認して対応いたします。";
-  if(/導入|入れ方|やり方|手順|設定|エラー|できない|開かない|開け|ログイン|詰ま|止ま|進ま|失敗/.test(last)){
-    return "ご連絡ありがとうございます。現在の状況を確認いたしました。\n\n導入の流れや設定の詳細は、導入サポートをご購入いただいた方へ順番にご案内しております。こちらのチケットで状況を確認いたしますので、止まっている画面のスクリーンショットを送ってください。確認してご案内いたしますので、ご安心ください。";
+  // 最後の客以外（bot・運営）の発言より後が、まだ返していない分
+  let lastOther=-1;
+  all.forEach((m,i)=>{ if(String(m.author.id)!==String(customerId)) lastOther=i; });
+  const pending=all.slice(lastOther+1).filter(m=>String(m.author.id)===String(customerId));
+  const pendingText=pending.map(m=>String(m.content||"")).join("\n").trim();
+  const recentText=mineText.slice(-4).map(m=>String(m.content)).join("\n");
+  const text=pendingText||recentText;
+  const lastPending=[...pending].reverse().find(m=>String(m.content||"").trim());
+  const last=mineText.length?String(mineText[mineText.length-1].content):"";
+  const quoteSource=pendingText?pending.filter(m=>String(m.content||"").trim()).map(m=>String(m.content).trim()).join(" "):last;
+  const quote=ticketReplyQuote(quoteSource);
+  const hasAttachment=pending.some(m=>(m.attachments||[]).length||(m.embeds||[]).length);
+  const norm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9぀-ヿ一-鿿]/g,"");
+  const textNorm=norm(text), recentNorm=norm(recentText);
+  // 商品の特定（正式名・別名・部分一致。直近の未返信分を優先）
+  const list=(Array.isArray(products)?products:Object.values(products||{})).filter(x=>x&&x.name);
+  const scored=list.map(x=>{
+    const nameNorm=norm(x.name); let score=0;
+    if(nameNorm&&textNorm.includes(nameNorm)) score=100+nameNorm.length;
+    else if(nameNorm&&recentNorm.includes(nameNorm)) score=45+nameNorm.length;
+    for(const [re,key] of TICKET_REPLY_ALIASES){
+      if(re.test(text)&&nameNorm.includes(norm(key))) score=Math.max(score,85);
+      else if(re.test(recentText)&&nameNorm.includes(norm(key))) score=Math.max(score,40);
+    }
+    if(!score){
+      const tokens=String(x.name).split(/[^A-Za-z0-9぀-ヿ一-鿿]+/).filter(t=>norm(t).length>=4);
+      if(tokens.some(t=>textNorm.includes(norm(t)))) score=60;
+    }
+    return {x,score};
+  }).filter(o=>o.score>=40).sort((a,b)=>b.score-a.score||String(b.x.name).length-String(a.x.name).length);
+  const hit=scored.length?scored[0].x:null;
+  const topics=TICKET_REPLY_TOPICS.filter(([re])=>re.test(text)).map(([,label])=>label);
+  const toolTopic=topics.find(t=>["Feather","UDIDSign","SideStore","LiveContainer","StikDebug","VPN","エミュレータ"].includes(t));
+  const actionTopic=topics.find(t=>["署名","ログイン","インストール","ペアリング","更新","証明書","JIT","IPA"].includes(t));
+  const topicLabel=(toolTopic&&actionTopic)?toolTopic+"の"+actionTopic:(topics[0]||"");
+  const priceOf=x=>Number(x.price).toLocaleString("ja-JP")+"円";
+  const productBlock=x=>{
+    const desc=String(x.description||x.desc||"").trim();
+    const opts=Array.isArray(x.options)?x.options.filter(Boolean):[];
+    return "**"+x.name+"**\n価格："+priceOf(x)+(desc?"\n"+desc.slice(0,600):"")+(opts.length?"\nオプション："+opts.join("・"):"");
+  };
+  const introNote="導入の流れや設定の詳細は、導入サポートをご購入いただいた方へ順番にご案内しております。";
+  const screenshotAsk=hasAttachment
+    ? "送っていただいた画面をもとに、こちらのチケットで現在の状況を確認いたします。"
+    : "こちらのチケットで現在の状況を確認いたしますので、止まっている画面や、表示されている文言が分かるスクリーンショットを送ってください。";
+  // 客の新しい発言が無い（運営・botの返信が最後）場合は、状況確認の声かけにする
+  if(!pending.length){
+    const about=hit?hit.name:(topicLabel||"");
+    return "ご連絡ありがとうございます。その後、"+(about?"「"+about+"」の件は":"")+"いかがでしょうか。\n\n解決していない場合や、追加で確認したいことがありましたら、現在の画面のスクリーンショットと一緒にこちらへ書いてください。引き続き確認いたしますので、ご安心ください。";
   }
-  const list=Array.isArray(products)?products:Object.values(products||{});
-  const hit=list.filter(x=>x&&x.name&&allText.toLowerCase().includes(String(x.name).toLowerCase()))
-    .sort((a,b)=>String(b.name).length-String(a.name).length)[0];
-  if(hit&&/価格|値段|いくら|説明|機能|できる|何|ほしい|欲しい|買/.test(last)){
-    const desc=String(hit.description||hit.desc||"").trim();
-    return "ご連絡ありがとうございます。\n\n**"+hit.name+"**\n価格："+hit.price+"円"+(desc?"\n\n"+desc.slice(0,1200):"")+"\n\nご購入をご希望の場合は、こちらのチケットでお知らせください。運営が確認して対応いたします。";
+  const isQuestion=/[?？]|ですか|ますか|でしょうか|よね|合って|あって|いいですか|大丈夫/.test(text);
+  // 解決・お礼（質問が一緒でない時だけ締める）
+  if(/ありがとう|助かり|解決|できました|いけました|完了しました|大丈夫です|okです/i.test(text)&&!isQuestion&&!/できない|開かない|エラー|失敗/.test(text)){
+    return "ご連絡ありがとうございます。"+(/解決|できました|いけました|完了/.test(text)?"無事に進んだようでよかったです。":"こちらこそありがとうございます。")+"\n\n他にも気になる商品やご質問がありましたら、こちらのチケットでお気軽にお知らせください。";
   }
-  if(order){
-    if(order.status==="paid"||order.everPaid) return "ご連絡ありがとうございます。ご注文（注文番号"+order.id+"）を確認いたしました。\n\n商品のお渡しや購入者ロールの付与でお困りの場合は、現在の画面のスクリーンショットをこちらへ送ってください。運営が確認して対応いたしますので、ご安心ください。";
-    return "ご注文ありがとうございます。ご注文（注文番号"+order.id+"、合計"+order.price+"円）を確認いたしました。\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。お支払いがお済みの場合は、PayPayのIDまたは名前をこちらに書いてください。";
+  // 返金・キャンセル（約束はせず、注文と理由を確認する）
+  if(/返金|キャンセル|取り消し|取消/.test(text)){
+    return "ご連絡ありがとうございます。「"+quote+"」の件ですね。\n\n"+(order?"ご注文（注文番号"+order.id+"）について、":"")+"運営が状況を確認いたします。理由と、対象の商品名をこちらに書いてください。確認のうえ、こちらのチケットでご案内いたします。";
   }
-  return "ご連絡ありがとうございます。内容を確認いたしました。\n\n運営が確認して対応いたしますので、少々お待ちください。追加でお伝えしたいことがありましたら、こちらに書いてください。";
+  // 支払い・入金・お渡し・ロール
+  if(/支払|入金|paypay|マネーライト|振込|お金|払い/i.test(text)){
+    if(/払いました|支払いました|入金しました|送金しました|払った|支払い完了/.test(text)){
+      if(order&&(order.status==="paid"||order.everPaid)) return "ご連絡ありがとうございます。ご注文（注文番号"+order.id+"）は入金確認済みです。\n\n商品のお渡しや購入者ロールの付与でお困りの場合は、現在の画面のスクリーンショットをこちらへ送ってください。運営が確認して対応いたしますので、ご安心ください。";
+      const hasId=/id|名前|アカウント/i.test(text);
+      return "ご連絡ありがとうございます。お支払いのご連絡として受け付けました。"+(order?"ご注文（注文番号"+order.id+"、合計"+Number(order.price).toLocaleString("ja-JP")+"円）について、":"")+"運営が入金を確認いたします。\n\n"+(hasId?"確認でき次第、こちらのチケットでご案内いたします。少しお待ちください。":"確認のため、PayPayのIDまたは名前をこちらに書いてください。");
+    }
+    if(/方法|どうやって|どこ|リンク|コード/.test(text)){
+      return "ご連絡ありがとうございます。お支払い方法についてのご質問ですね。\n\n"+(order?"この注文チケットの案内に沿ってお支払いください。マネーライトでお支払いの場合は、合計に20%が加算されます。お支払いがお済みでしたら、PayPayのIDまたは名前をこちらに書いてください。":"ご購入希望の商品名を教えていただけましたら、注文の流れをご案内いたします。マネーライトでお支払いの場合は、合計に20%が加算されます。");
+    }
+  }
+  if(/届かない|届いてない|お渡し|渡されて|もらえてない|ロール.*(付かない|つかない|ない)|見えない|見れません|見られません/.test(text)){
+    return "ご連絡ありがとうございます。「"+quote+"」の件ですね。\n\n"+(order?"ご注文（注文番号"+order.id+"）の状況を運営が確認いたします。":"運営が状況を確認いたします。")+(hasAttachment?"送っていただいた画面もあわせて確認いたします。":"現在の画面のスクリーンショットをこちらへ送ってください。")+"確認してご案内いたしますので、ご安心ください。";
+  }
+  if(/クーポン/.test(text)){
+    return "ご連絡ありがとうございます。クーポンについてのご質問ですね。\n\nクーポンは自販機の注文でご利用いただけます（1回使い切り、有効期限は発行から30日です）。SNS拡散・フォロ爆ではご利用いただけません。\n\nご利用をご希望の商品名を教えていただけましたら、注文の流れをご案内いたします。";
+  }
+  // 導入・設定・エラー等の相談（手順の詳細は出さず、話題に触れて状況確認へ）
+  const introTrouble=/導入|入れ方|やり方|手順|設定|エラー|できない|開かない|開け|ログイン|サインイン|詰ま|止ま|進ま|失敗|ペアリング|vpn|wireguard|feather|sidestore|livecontainer|stikdebug|udid|署名(する|して|の仕方|のやり方)|証明書(を取り込|を入れ|の設定|のエラー)/i.test(text);
+  if(introTrouble){
+    const head="ご連絡ありがとうございます。「"+quote+"」ですね。\n\n"+(topicLabel?topicLabel+"についての"+(isQuestion?"ご確認":"ご相談")+"として受け付けました。":"現在の状況を確認いたしました。");
+    const productPart=(hit&&/価格|値段|いくら|説明|機能/.test(text))?"\n\n"+productBlock(hit):"";
+    return head+productPart+"\n\n"+introNote+"\n\n"+screenshotAsk+"確認してご案内いたしますので、ご安心ください。";
+  }
+  // 商品の価格・機能・在庫・購入希望
+  if(hit){
+    if(/在庫|売り切れ|まだありますか|ありますか/.test(text)){
+      const stock=Number(hit.stock);
+      const stockText=!Number.isFinite(stock)||stock<0||stock>0?"ご購入いただける在庫があります。":"現在、ご案内できる在庫がありません。";
+      return "ご連絡ありがとうございます。**"+hit.name+"**についてのご質問ですね。\n\n"+stockText+"\n価格："+priceOf(hit)+"\n\nご購入をご希望の場合は、こちらのチケットでお知らせください。";
+    }
+    const multi=/比較|違い|どっち|両方/.test(text)?scored.slice(0,3).map(o=>o.x):[hit];
+    const buy=/ほしい|欲しい|買いたい|購入|ください|お願いします/.test(text);
+    return "ご連絡ありがとうございます。"+(buy?"ご購入のご希望":"**"+hit.name+"**についてのご質問")+"ですね。\n\n"+multi.map(productBlock).join("\n\n")+"\n\n"+(buy?"この内容で進めてよろしければ、希望のオプションがあるかどうかもあわせてこちらに書いてください。運営が確認して対応いたします。":"ご購入をご希望の場合は、こちらのチケットでお知らせください。他にも気になる点がありましたら、あわせて書いてください。");
+  }
+  if(/ほしい|欲しい|買いたい|購入したい|購入希望/.test(text)){
+    return "ご連絡ありがとうございます。ご購入のご希望ですね。\n\n希望の商品名と、オプションをご希望の場合はその内容をこちらに書いてください。価格と注文の流れをご案内いたします。";
+  }
+  if(/価格|値段|いくら/.test(text)){
+    return "ご連絡ありがとうございます。価格についてのご質問ですね。\n\n気になっている商品名を教えていただけましたら、価格と商品の説明をご案内いたします。";
+  }
+  if(/在庫|売り切れ/.test(text)){
+    return "ご連絡ありがとうございます。在庫についてのご質問ですね。\n\n気になっている商品名を教えていただけましたら、在庫と価格を確認してご案内いたします。";
+  }
+  if(/^(こんにちは|こんばんは|おはよう|はじめまして|よろしく)/.test(ticketReplyClean(text))&&text.length<=30){
+    return "ご連絡ありがとうございます。購入希望の商品名や、気になっている商品・ご質問の内容をこちらに書いてください。価格や商品の説明をご案内いたします。";
+  }
+  if(/まだ|待って|返事|返信.*ない|いつ/.test(text)){
+    return "お待たせして申し訳ございません。「"+quote+"」の件、運営が確認しております。\n\n追加でお伝えしたいことがありましたら、こちらに書いてください。確認でき次第、こちらのチケットでご案内いたします。";
+  }
+  if(hasAttachment&&!pendingText){
+    return "ご連絡ありがとうございます。画面の共有ありがとうございます。\n\nこの画面で止まっている点や、確認したい内容を一言添えていただけますか。内容に合わせて、こちらのチケットでご案内いたします。";
+  }
+  // どれにも当てはまらない場合は、内容を引用して確認したい点を絞る
+  return "ご連絡ありがとうございます。「"+quote+"」ですね。\n\n正確にご案内するため、購入希望・価格や機能のご質問・導入でお困りの点・お支払いやお渡しの件のうち、どれに近いかと、対象の商品名を教えていただけますか。内容に合わせて、こちらのチケットでご案内いたします。";
 }
 const VERIFY_TICKET_TARGETS={
   "1543966492549320707":{verifyChannelId:"1581253433296425102",verifyTextMessageId:"1587433835392405589",inquiryChannelId:"1581248530805297162",aiChannelId:"1587473169239773286"},
@@ -599,6 +736,15 @@ if (process.argv.includes("--self-test")) {
   const replyIntro=ticketReplyText([{author:{id:"111"},content:"導入の手順を教えてください"}],"111",null,[]);
   if(!replyIntro.includes("導入サポート")||replyIntro.includes("手順1")) throw new Error("返信文の導入案内が不正");
   if(!ticketReplyText([],"111",null,[]).includes("購入希望")) throw new Error("返信文の初期案内が不正");
+  const replyFeather=ticketReplyText([{author:{id:"999"},content:"ガイド"},{author:{id:"111"},content:"feの署名はUDIDの後にも、fe自身で署名するんですか？"},{author:{id:"111"},content:"ipaとりこんで"}],"111",null,[]);
+  if(!replyFeather.includes("Feather")||!replyFeather.includes("署名")||!replyFeather.includes("導入サポート")||replyFeather.includes("少々お待ちください。追加で")) throw new Error("返信文のFeather相談が定型文になっている");
+  if(!ticketReplyText([{author:{id:"111"},content:"スポティファイはいくらですか"}],"111",null,[{name:"Spotify改造版",price:300,description:"説明文"}]).includes("300円")) throw new Error("返信文の別名価格回答が不正");
+  if(!ticketReplyText([{author:{id:"111"},content:"PayPayで支払いました"}],"111",{id:7,price:300,status:"waiting"},[]).includes("PayPayのID")) throw new Error("返信文の支払い確認が不正");
+  if(!ticketReplyText([{author:{id:"111"},content:"できました、ありがとうございます"}],"111",null,[]).includes("よかった")) throw new Error("返信文の解決お礼が不正");
+  const replyUnknown=ticketReplyText([{author:{id:"111"},content:"これってどうなりますか"}],"111",null,[]);
+  if(!replyUnknown.includes("これってどうなりますか")||replyUnknown.includes("内容を確認いたしました")) throw new Error("返信文の不明時が定型文になっている");
+  const replyShot=ticketReplyText([{author:{id:"111"},content:"Featherが開かないです",attachments:[{id:"1"}]}],"111",null,[]);
+  if(!replyShot.includes("送っていただいた画面")||replyShot.includes("スクリーンショットを送ってください")) throw new Error("返信文のスクショ済み判定が不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
   if(smmDescriptionBody([]).embeds[0].description.includes("手数料込み")||!smmDescriptionBody([]).embeds[0].description.includes("準備中")||smmDescriptionBody([]).embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("SNS拡散説明に手数料込み表記がある");
   if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
@@ -1749,7 +1895,12 @@ async function handleTicketReply(d){
   try{
     const msgs=await api("GET","/channels/"+d.channel_id+"/messages?limit=50");
     const sorted=[...(Array.isArray(msgs)?msgs:[])].reverse();
-    const text=ticketReplyText(sorted,customerId,order,vending.products);
+    const replyProducts=Object.values(vending.products||{}).map(x=>({...x,
+      description:(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]
+        :(String(x.category||"").startsWith("課金・サブスク代行")?"課金・サブスク代行です。IPAではありません。手数料込みの価格です。"
+        :(["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(x.category)?"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。":"")),
+      options:VENDING_OPTION_NAMES[x.name]||[]}));
+    const text=ticketReplyText(sorted,customerId,order,replyProducts);
     await api("POST","/channels/"+d.channel_id+"/messages",{content:("<@"+customerId+"> "+text).slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
     try{ await notifyTicketOwner("返信ボタンが押されたよ：<#"+d.channel_id+"> channelId="+d.channel_id+" guildId="+d.guild_id); }catch(e){}
     await editDeferred(d,"返信したよ。");
