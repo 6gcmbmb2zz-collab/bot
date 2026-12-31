@@ -121,7 +121,7 @@ const COMMANDS = [
   },
   {
     name: "panel",
-    description: "チケットのボタン全部を投稿する（管理者のみ）",
+    description: "チケットのボタン全部を自分だけに表示する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
   },
@@ -410,6 +410,11 @@ function panelCommandComponents(order,isSupportTicket){
   // /panel の問い合わせ分だけ、入金確認を短い文の専用ボタンにする。
   // チケット開設時の supportTicketPanelFirstRow は従来ボタンのまま変えない。
   return ticketPanelComponents([panelCommandPaymentConfirmButton(),{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]);
+}
+// /panel はチャンネルへ投稿せず、実行した本人にだけ見える ephemeral 返信で出す（2027-01-01）。
+// flags 64 = EPHEMERAL。ボタン押下時のハンドラ・custom_id は従来どおり。
+function panelCommandReplyData(order,isSupportTicket){
+  return {content:"チケットパネル",components:panelCommandComponents(order,isSupportTicket),flags:64};
 }
 // 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移し、
 // 定型文・入金確認ボタンは削除済み（2026-12-31）。導入サポート案内も
@@ -1410,6 +1415,8 @@ if (process.argv.includes("--self-test")) {
   if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
   if(!REMOVED_GUIDE_BUTTON_IDS.has("paypay-link-post")||REMOVED_GUIDE_BUTTON_IDS.has("panel-paypay-link-post")) throw new Error("旧リンクボタンの削除対象が不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
+  const panelReply=panelCommandReplyData({id:99,pendingAmount:850,price:850,paidAmount:0,status:"waiting"});
+  if(panelReply.flags!==64||panelReply.content!=="チケットパネル"||JSON.stringify(panelReply.components)!==JSON.stringify(panelOrderRows)) throw new Error("/panelが本人だけに見える形になっていない");
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
@@ -2274,9 +2281,9 @@ async function handlePanel(d) {
   const order=Object.values(vending.orders||{}).find(o=>o&&String(o.channelId)===String(d.channel_id)&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
   const ticket=supportTicketStore()[d.channel_id];
   const isSupportTicket=!!(ticket&&!ticket.closedAt&&String(ticket.guildId)===String(d.guild_id));
-  await postPanelReplacing(d.channel_id, {
-    content: "チケットパネル", components: panelCommandComponents(order,isSupportTicket) }, PANEL_SPECS.guide);
-  await replyInteraction(d, { content: "チケットパネルを投稿したよ（古いパネルがあれば消したよ）。" });
+  // 本人にだけ見える形で先に返す。古い公開パネルが残っていれば後から消す。
+  await replyInteraction(d, panelCommandReplyData(order,isSupportTicket));
+  await deleteOldPanels(d.channel_id, [], PANEL_SPECS.guide);
 }
 const announcementRecent=new Map();
 const supportStatusRecent=new Map();
