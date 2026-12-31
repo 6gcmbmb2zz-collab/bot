@@ -309,16 +309,16 @@ function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
 {type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
-// 導入①②・PC・VPN・リンクはボタンが多すぎるためチケット内パネルからは削除済み（2026-12-31）。
-// リンクと返信は /panel の単独パネルにだけ戻す（2026-12-31）。単独パネル用は
-// 旧リンクボタンと custom_id を分けるので、/kousin で古いチケット内リンクだけ外せる。
+// 導入①②・PC・VPNはボタンが多すぎるためチケット内パネルからは削除済み（2026-12-31）。
+// リンクは /panel の単独パネルに加え、自販機注文・チケット開設時のパネルにも戻す（2026-12-31）。
+// 旧リンクボタンと custom_id を分けるので、/kousin で古いリンクだけ外して新しいリンクに替える。
 // ガイドファイル自体と押下ハンドラは残すので、古いパネルから押されても動く。
 const REMOVED_GUIDE_BUTTON_IDS=new Set(["guide-file:01_SideInstaller.html","guide-file:02_LiveContainer.html","guide-file:03_iLoader.html","guide-file:04_VPN.html","paypay-link-post"]);
 function guidePanelComponents(){return [{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
 function paypayLinkButton(){return {type:2,style:2,label:"リンク（運営のみ）",custom_id:"panel-paypay-link-post"};}
 // /panel の単独パネル。ガイド3件の下にリンク・返信を置く（どちらも運営のみ押下可）。
-// チケットを開いた直後のパネル（ticketPanelComponents）にはリンクを足さない。
+// チケットを開いた直後のパネルでは、定型文の行にリンクを置く。
 function panelCommandComponents(){return [guidePanelComponents()[0],{type:1,components:[paypayLinkButton(),ticketReplyButton()]}];}
 // 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移し、
 // 定型文・入金確認ボタンは削除済み（2026-12-31）。導入サポート案内も
@@ -338,8 +338,8 @@ const TICKET_TEMPLATES=[
 function ticketTemplateButtons(){
   return TICKET_TEMPLATES.map(t=>({type:2,style:2,label:t.label,custom_id:"ticket-template:"+t.kind}));
 }
-function ticketTemplateRow(){return {type:1,components:ticketTemplateButtons()};}
-// チケットを開いた直後のパネル。1行目（閉じる／入金確認など＋返信）の次に定型文、その下に導入ガイド。
+function ticketTemplateRow(){return {type:1,components:[...ticketTemplateButtons(),paypayLinkButton()]};}
+// チケットを開いた直後のパネル。1行目（閉じる／入金確認など＋返信）の次に定型文＋リンク、その下に導入ガイド。
 function ticketPanelComponents(firstRow){
   return [{type:1,components:firstRow},ticketTemplateRow(),guidePanelComponents()[0]];
 }
@@ -1230,7 +1230,8 @@ if (process.argv.includes("--self-test")) {
   if([templatePayment,templateDelivery,templateNight,ticketTemplateText("payment",null,null)].some(t=>!t||t.includes("だよ"))) throw new Error("定型文に客向けでない表現が含まれている");
   const templatePanel=ticketPanelComponents([{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]);
   if(templatePanel.length>5||templatePanel.some(r=>r.components.length>5)) throw new Error("チケットパネルの行・ボタン数が上限を超えている");
-  if(templatePanel[1].components.map(b=>b.custom_id).join(",")!==templateBtns.map(b=>b.custom_id).join(",")) throw new Error("チケットパネルに定型文の行がない");
+  if(templatePanel[1].components.map(b=>b.custom_id).join(",")!==[...templateBtns.map(b=>b.custom_id),"panel-paypay-link-post"].join(",")) throw new Error("チケットパネルに定型文＋リンクの行がない");
+  if(templatePanel.flatMap(r=>r.components).filter(b=>b.custom_id==="panel-paypay-link-post").length!==1) throw new Error("チケットパネルのリンクボタンが不正");
   if(templatePanel.length!==3||templatePanel[2].components.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("チケットパネルのガイド行が不正");
   if(templatePanel.flatMap(r=>r.components).some(b=>REMOVED_GUIDE_BUTTON_IDS.has(b.custom_id))) throw new Error("チケットパネルに削除済みボタンが残っている");
   const replyTestMsgs=[{author:{id:"111"},content:"Spotifyの価格はいくらですか"}];
@@ -7030,8 +7031,8 @@ async function handleKousin(d) {
   const isSupportTicket=targetIds.has("support-ticket-close");
   if (!order && !isSupportTicket) { await editDeferred(d, "注文・お問い合わせチケット内だけで使えるよ。"); return; }
   const wanted = order
-    ? [{type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]
-    : [ticketReplyButton()];
+    ? [{type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton(),paypayLinkButton()]
+    : [ticketReplyButton(),paypayLinkButton()];
   if (order && (order.status==="paid"||order.everPaid) && (order.paidPermanentIds||order.permanentIds||[]).length)
     wanted.push({type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id});
   let added = removedGuide;
@@ -7052,7 +7053,9 @@ async function handleKousin(d) {
   }
   for (const btn of wanted) {
     if (hasButton(btn.custom_id)) continue;
-    const row = comps.find((r)=>(r.components||[]).length < 5);
+    const row = (btn.custom_id==="panel-paypay-link-post"
+      ? comps.find((r)=>(r.components||[]).some((c)=>String(c.custom_id||"").startsWith("ticket-template:"))&&(r.components||[]).length < 5)
+      : null) || comps.find((r)=>(r.components||[]).length < 5);
     if (row) row.components.push(btn);
     else if (comps.length < 5) comps.push({type:1,components:[btn]});
     else continue;
@@ -7061,7 +7064,9 @@ async function handleKousin(d) {
   // 定型文は2件を1行で後付けする（行が足りない場合だけ空きへ1件ずつ入れる）
   const missingTemplates=ticketTemplateButtons().filter(b=>!hasButton(b.custom_id));
   if (missingTemplates.length===ticketTemplateButtons().length && comps.length < 5) {
-    comps.splice(1,0,ticketTemplateRow());
+    const row=ticketTemplateRow();
+    if (hasButton("panel-paypay-link-post")) row.components=row.components.filter(b=>b.custom_id!=="panel-paypay-link-post");
+    comps.splice(1,0,row);
     added = true;
   } else {
     for (const btn of missingTemplates) {
