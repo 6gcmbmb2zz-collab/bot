@@ -315,6 +315,30 @@ function guidePanelComponents(){return [{type:1,components:[
     {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
     {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
     {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
+function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
+// チケットの会話を読み取り、客向けの返信文を作る。
+// 商品説明・機能・価格の範囲で答え、導入手順の詳細は案内しない。
+function ticketReplyText(messages,customerId,order,products){
+  const mine=(Array.isArray(messages)?messages:[]).filter(m=>m&&m.author&&String(m.author.id)===String(customerId)&&String(m.content||"").trim());
+  const allText=mine.map(m=>String(m.content)).join("\n");
+  const last=mine.length?String(mine[mine.length-1].content):"";
+  if(!mine.length) return "ご連絡ありがとうございます。購入希望・ご質問の内容をこちらに書いてください。運営が確認して対応いたします。";
+  if(/導入|入れ方|やり方|手順|設定|エラー|できない|開かない|開け|ログイン|詰ま|止ま|進ま|失敗/.test(last)){
+    return "ご連絡ありがとうございます。現在の状況を確認いたしました。\n\n導入の流れや設定の詳細は、導入サポートをご購入いただいた方へ順番にご案内しております。こちらのチケットで状況を確認いたしますので、止まっている画面のスクリーンショットを送ってください。確認してご案内いたしますので、ご安心ください。";
+  }
+  const list=Array.isArray(products)?products:Object.values(products||{});
+  const hit=list.filter(x=>x&&x.name&&allText.toLowerCase().includes(String(x.name).toLowerCase()))
+    .sort((a,b)=>String(b.name).length-String(a.name).length)[0];
+  if(hit&&/価格|値段|いくら|説明|機能|できる|何|ほしい|欲しい|買/.test(last)){
+    const desc=String(hit.description||hit.desc||"").trim();
+    return "ご連絡ありがとうございます。\n\n**"+hit.name+"**\n価格："+hit.price+"円"+(desc?"\n\n"+desc.slice(0,1200):"")+"\n\nご購入をご希望の場合は、こちらのチケットでお知らせください。運営が確認して対応いたします。";
+  }
+  if(order){
+    if(order.status==="paid"||order.everPaid) return "ご連絡ありがとうございます。ご注文（注文番号"+order.id+"）を確認いたしました。\n\n商品のお渡しや購入者ロールの付与でお困りの場合は、現在の画面のスクリーンショットをこちらへ送ってください。運営が確認して対応いたしますので、ご安心ください。";
+    return "ご注文ありがとうございます。ご注文（注文番号"+order.id+"、合計"+order.price+"円）を確認いたしました。\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。お支払いがお済みの場合は、PayPayのIDまたは名前をこちらに書いてください。";
+  }
+  return "ご連絡ありがとうございます。内容を確認いたしました。\n\n運営が確認して対応いたしますので、少々お待ちください。追加でお伝えしたいことがありましたら、こちらに書いてください。";
+}
 const VERIFY_TICKET_TARGETS={
   "1543966492549320707":{verifyChannelId:"1581253433296425102",verifyTextMessageId:"1587433835392405589",inquiryChannelId:"1581248530805297162",aiChannelId:"1587473169239773286"},
   "1582929983246967015":{verifyChannelId:"1582970783137792020",verifyTextMessageId:"1587433890006704182",inquiryChannelId:"1582970789320327169",aiChannelId:"1587473181378355370"},
@@ -569,6 +593,12 @@ if (process.argv.includes("--self-test")) {
   if(Object.keys(VERIFY_TICKET_TARGETS).length!==2||Object.values(VERIFY_TICKET_TARGETS).some(t=>!t.verifyChannelId||!t.inquiryChannelId||!t.aiChannelId)) throw new Error("認証・チケット設置先が不正");
   if(verifyPanelBody().components[0].components[0].custom_id!=="verify") throw new Error("認証パネルのボタンが不正");
   if(supportTicketPanelBody().components[0].components[0].custom_id!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
+  if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
+  const replyTestMsgs=[{author:{id:"111"},content:"Spotifyの価格はいくらですか"}];
+  if(!ticketReplyText(replyTestMsgs,"111",null,[{name:"Spotify",price:300,description:"説明文"}]).includes("300円")) throw new Error("返信文の価格回答が不正");
+  const replyIntro=ticketReplyText([{author:{id:"111"},content:"導入の手順を教えてください"}],"111",null,[]);
+  if(!replyIntro.includes("導入サポート")||replyIntro.includes("手順1")) throw new Error("返信文の導入案内が不正");
+  if(!ticketReplyText([],"111",null,[]).includes("購入希望")) throw new Error("返信文の初期案内が不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
   if(smmDescriptionBody([]).embeds[0].description.includes("手数料込み")||!smmDescriptionBody([]).embeds[0].description.includes("準備中")||smmDescriptionBody([]).embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("SNS拡散説明に手数料込み表記がある");
   if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
@@ -1676,6 +1706,31 @@ async function handleVerifyButton(d) {
     await replyInteraction(d, { content: "認証に失敗しました。少し待ってからもう一度お試しください。" }).catch(()=>{});
   }
 }
+const ticketReplyCooldown=new Map();
+async function handleTicketReply(d){
+  if(!isAdmin(d)){ await replyInteraction(d,{content:"このボタンは、運営が返信するためのものです。ご質問はこのチケットに書いてください。運営が確認して対応いたします。"}); return; }
+  if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のチケット内で押してください。"}); return; }
+  const ticket=supportTicketStore()[d.channel_id];
+  const order=Object.values(vending.orders||{}).find(o=>o&&String(o.channelId)===String(d.channel_id)&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
+  const customerId=ticket&&!ticket.closedAt&&String(ticket.guildId)===String(d.guild_id)?ticket.userId:(order?order.userId:null);
+  if(!customerId){ await replyInteraction(d,{content:"このチャンネルは自販機・お問い合わせチケットではありません。"}); return; }
+  const now=Date.now();
+  if(now-(ticketReplyCooldown.get(d.channel_id)||0)<30000){ await replyInteraction(d,{content:"返信したばかりだよ。30秒待ってね。"}); return; }
+  ticketReplyCooldown.set(d.channel_id,now);
+  await deferInteraction(d);
+  try{
+    const msgs=await api("GET","/channels/"+d.channel_id+"/messages?limit=50");
+    const sorted=[...(Array.isArray(msgs)?msgs:[])].reverse();
+    const text=ticketReplyText(sorted,customerId,order,vending.products);
+    await api("POST","/channels/"+d.channel_id+"/messages",{content:("<@"+customerId+"> "+text).slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
+    try{ await notifyTicketOwner("返信ボタンが押されたよ：<#"+d.channel_id+"> channelId="+d.channel_id+" guildId="+d.guild_id); }catch(e){}
+    await editDeferred(d,"返信したよ。");
+  }catch(e){
+    ticketReplyCooldown.delete(d.channel_id);
+    console.error("チケット返信に失敗:",e.message);
+    await editDeferred(d,"返信に失敗したよ："+e.message).catch(()=>{});
+  }
+}
 async function handleSupportTicketOpen(d){
   const guildId=String(d.guild_id||"");
   const user=d.member&&d.member.user;
@@ -1712,7 +1767,7 @@ async function handleSupportTicketOpen(d){
       (target.aiChannelId?"- AI商品質問：<#"+target.aiChannelId+">\n":"")+
       "";
     await api("POST","/channels/"+ch.id+"/messages",{content,allowed_mentions:allowed,
-      components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"}]},
+      components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]},
         guidePanelComponents()[0],guidePanelComponents()[1]]});
     await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"});
   }catch(e){
@@ -1721,7 +1776,7 @@ async function handleSupportTicketOpen(d){
       // 初期投稿に失敗しても、開いたチケット自体は使えるよう残す
       await api("POST","/channels/"+ch.id+"/messages",{content:"<@"+user.id+"> チケットを作成しました。購入希望・ご質問の内容をこちらに書いてください。",
         allowed_mentions:{users:[user.id],parse:[]},
-        components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"}]}]}).catch(()=>{});
+        components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]}]}).catch(()=>{});
       await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"}).catch(()=>{});
       return;
     }
@@ -4239,7 +4294,7 @@ async function handleSmmPayModal(d){
     {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+t.total},
     {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
     {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
-    {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]},
     guidePanelComponents()[0],guidePanelComponents()[1]];
   try{ await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:{users:[...new Set([uid,cfg.notifyUserId].filter(Boolean))],parse:[]}}); }
   catch(e){ console.error("SNS拡散注文文投稿失敗",e.message); }
@@ -5968,7 +6023,7 @@ async function handleVendingPayModal(d) {
     {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+total},
     {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
     {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
-    {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]},
     guidePanelComponents()[0],guidePanelComponents()[1]];
   const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean))],parse:[]};
   const full=orderHead+itemLines.join("\n")+orderTail;
@@ -6037,7 +6092,7 @@ async function handleKousin(d) {
   if (!target) { await editDeferred(d, "ボタンのあるメッセージが見つからなかったよ。"); return; }
   const comps = JSON.parse(JSON.stringify(target.components || []));
   const order = Object.values(vending.orders).find(o=>o.channelId===d.channel_id&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
-  const wanted = [{type:2,style:1,label:"追加注文",custom_id:"vending-open"}];
+  const wanted = [{type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()];
   if (order && (order.status==="paid"||order.everPaid) && (order.paidPermanentIds||order.permanentIds||[]).length)
     wanted.push({type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id});
   let added = false;
@@ -6608,6 +6663,8 @@ function connect() {
         try { await handleVerifyButton(d); } catch (e) { console.error("認証に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "support-ticket-open") {
         try { await withVendingLock(()=>handleSupportTicketOpen(d)); } catch (e) { console.error("チケット作成に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "ticket-reply") {
+        try { await handleTicketReply(d); } catch (e) { console.error("チケット返信に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "support-ticket-close") {
         try { await handleSupportTicketCloseAsk(d); } catch (e) { console.error("チケット閉じる確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("support-ticket-close-confirm:")) {
