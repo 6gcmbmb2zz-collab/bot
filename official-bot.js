@@ -666,6 +666,32 @@ function inviteNetCount(c){
   if(!c) return 0;
   return (Number(c.regular)||0)-(Number(c.left)||0)-(Number(c.fake)||0)+(Number(c.bonus)||0);
 }
+// 招待集計の増減判定。自己招待とbot入室は入退室とも数えない。
+// fake（作成7日未満・再入室）は入室時にregularとfakeを付けてnetを増やさず、
+// 退室時にleftを付けない（付けるとnetが-1になるため）。
+function inviteJoinCountDelta(inviterId,userId,isBot,fake){
+  const counted=!!inviterId&&String(inviterId)!==String(userId)&&!isBot;
+  return {counted,regular:counted?1:0,left:0,fake:counted&&fake?1:0};
+}
+function inviteLeaveCountDelta(rec,userId,isBot){
+  const none={regular:0,left:0,fake:0};
+  if(!rec||typeof rec!=="object"||!rec.inviterId||rec.leftAt) return none;
+  if(String(rec.inviterId)===String(userId)) return none; // 自己招待は退室でも数えない
+  if(rec.counted===false) return none; // bot入室など、入室時に数えていない分
+  if(isBot){
+    // counted記録が無い旧記録ではbotも数えられていたため、退室時にその分を戻す。
+    if(rec.counted===undefined) return {regular:-1,left:0,fake:rec.fake?-1:0};
+    return none;
+  }
+  if(rec.fake) return none; // fakeは入室時にnetへ入れていないためleftを付けない
+  return {regular:0,left:1,fake:0};
+}
+function applyInviteCountDelta(c,delta){
+  c.regular=(Number(c.regular)||0)+(Number(delta.regular)||0);
+  c.left=(Number(c.left)||0)+(Number(delta.left)||0);
+  c.fake=(Number(c.fake)||0)+(Number(delta.fake)||0);
+  return c;
+}
 function parseInviteLeaderboard(text){
   const out={};
   const re=/<@!?(\d{15,20})>[^\n]*?\*\*(\d+)\*\*\s*invites\.\s*\(\*\*(\d+)\*\*\s*regular,\s*\*\*(\d+)\*\*\s*left,\s*\*\*(\d+)\*\*\s*fake,\s*\*\*(\d+)\*\*\s*bonus\)/g;
@@ -1395,6 +1421,25 @@ if (process.argv.includes("--self-test")) {
   if(!isModLogChannelId("1543966492549320707","1587526586461065313")||!isModLogChannelId("1582929983246967015","1587526597160865893")||isModLogChannelId("1543966492549320707","1587526597160865893")) throw new Error("モデレーションログID判定が不正");
   const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
   if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
+  const inviteSeq=(joinArgs,rec,leaveBot)=>{
+    const c={regular:0,left:0,fake:0,bonus:0};
+    applyInviteCountDelta(c,inviteJoinCountDelta(...joinArgs));
+    applyInviteCountDelta(c,inviteLeaveCountDelta(rec,joinArgs[1],leaveBot));
+    return c;
+  };
+  const selfInviteSeq=inviteSeq(["111","111",false,false],{inviterId:"111",fake:false,counted:false,leftAt:null},false);
+  if(inviteNetCount(selfInviteSeq)!==0||selfInviteSeq.left!==0) throw new Error("自己招待の退室で招待数が減っている");
+  const legacySelfInviteSeq=inviteSeq(["111","111",false,false],{inviterId:"111",fake:false,leftAt:null},false);
+  if(inviteNetCount(legacySelfInviteSeq)!==0||legacySelfInviteSeq.left!==0) throw new Error("旧記録の自己招待の退室で招待数が減っている");
+  const fakeInviteSeq=inviteSeq(["222","111",false,true],{inviterId:"222",fake:true,counted:true,leftAt:null},false);
+  if(fakeInviteSeq.regular!==1||fakeInviteSeq.fake!==1||fakeInviteSeq.left!==0||inviteNetCount(fakeInviteSeq)!==0) throw new Error("fake招待の退室で招待数が減っている");
+  const botInviteSeq=inviteSeq(["222","111",true,false],{inviterId:"222",fake:false,bot:true,counted:false,leftAt:null},true);
+  if(botInviteSeq.regular!==0||botInviteSeq.left!==0||inviteNetCount(botInviteSeq)!==0) throw new Error("bot入室が招待数に入っている");
+  const legacyBotCounts={regular:1,left:0,fake:1,bonus:0};
+  applyInviteCountDelta(legacyBotCounts,inviteLeaveCountDelta({inviterId:"222",fake:true,leftAt:null},"111",true));
+  if(legacyBotCounts.regular!==0||legacyBotCounts.fake!==0||legacyBotCounts.left!==0||inviteNetCount(legacyBotCounts)!==0) throw new Error("旧記録のbot招待が退室時に戻っていない");
+  const normalInviteSeq=inviteSeq(["222","111",false,false],{inviterId:"222",fake:false,counted:true,leftAt:null},false);
+  if(normalInviteSeq.regular!==1||normalInviteSeq.left!==1||inviteNetCount(normalInviteSeq)!==0) throw new Error("通常招待の入退室集計が不正");
   if(!COMMANDS.some(c=>c.name==="invites")||!COMMANDS.some(c=>c.name==="invite-ranking"&&c.default_member_permissions==="8")) throw new Error("招待コマンドがない");
   if(SERVER_STATS_GUILD_IDS.join(",")!=="1543966492549320707,1582929983246967015,1586260844306628692") throw new Error("Server Stats対象鯖が不正");
   if(SERVER_STATS_DEFS.map(d=>d.label).join(",")!=="Member Count,Bot Count,Channel Count,Role Count,User Count") throw new Error("Server Stats項目が不正");
@@ -3150,12 +3195,9 @@ async function handleMemberJoinLog(d){
   const joinedAt=d.joined_at?Date.parse(d.joined_at):Date.now();
   const accountAgeMs=Date.now()-snowflakeCreatedMs(userId);
   const fake=accountAgeMs<7*24*60*60*1000||!!g.members[userId];
-  if(inviterId&&inviterId!==userId){
-    const c=inviteCountOf(g,inviterId);
-    c.regular=(Number(c.regular)||0)+1;
-    if(fake) c.fake=(Number(c.fake)||0)+1;
-  }
-  g.members[userId]={inviterId:inviterId||null,inviteCode:inviteCode||null,joinedAt,fake,leftAt:null};
+  const joinDelta=inviteJoinCountDelta(inviterId,userId,!!d.user.bot,fake);
+  if(joinDelta.counted) applyInviteCountDelta(inviteCountOf(g,inviterId),joinDelta);
+  g.members[userId]={inviterId:inviterId||null,inviteCode:inviteCode||null,joinedAt,fake,bot:!!d.user.bot,counted:joinDelta.counted,leftAt:null};
   saveVending();
   const target=MOD_TARGETS[guildId];
   if(target){
@@ -3182,9 +3224,9 @@ async function handleMemberLeaveLog(d){
   const g=inviteGuildStore(guildId);
   const rec=g.members[userId]||null;
   const now=Date.now();
-  if(rec&&rec.inviterId&&!rec.leftAt){
-    const c=inviteCountOf(g,rec.inviterId);
-    c.left=(Number(c.left)||0)+1;
+  const leaveDelta=inviteLeaveCountDelta(rec,userId,!!d.user.bot);
+  if(rec&&rec.inviterId&&(leaveDelta.regular||leaveDelta.left||leaveDelta.fake)){
+    applyInviteCountDelta(inviteCountOf(g,rec.inviterId),leaveDelta);
   }
   if(rec){ rec.leftAt=now; }
   saveVending();
