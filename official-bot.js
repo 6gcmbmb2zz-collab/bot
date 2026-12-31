@@ -796,6 +796,18 @@ function webSmmEstimate(unitPrice,desiredQty){
   const variable=Math.max(0,Number(unitPrice)-300);
   return Math.ceil((variable*desiredQty/1000+300)/100)*100;
 }
+// SNS拡散の対象URLは必ずURLとして正規化して保存する。
+// 生文字列のままだと全角スラッシュ等で明細の区切りを偽装でき、
+// 実績ログの除去をすり抜けて一部が漏れるため。チケット内表示も正規化後を使う。
+function normalizeSmmLink(raw){
+  const text=String(raw||"").trim();
+  if(!text||/\s/.test(text)||text.length>500) return null;
+  let u;
+  try{ u=new URL(/^https?:\/\//i.test(text)?text:"https://"+text); }catch(e){ return null; }
+  if(!["http:","https:"].includes(u.protocol)||u.username||u.password) return null;
+  if(!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(u.hostname)) return null;
+  return u.toString();
+}
 function resolveWebProduct(id,products){
   const list=Object.values(products||{});
   return (products||{})[id]
@@ -856,10 +868,10 @@ function normalizeWebOrderItems(raw,products,accounts){
       if(!item) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
       if(qty!==1) return {error:"SNS拡散は1商品につき1件で注文してください。希望数量で件数を指定してください。"};
       const desiredQty=Number(row.smmQty);
-      const link=String(row.smmUrl||"").trim();
+      const link=normalizeSmmLink(row.smmUrl);
       if(!Number.isInteger(desiredQty)||desiredQty<item.min||desiredQty>item.max)
         return {error:"SNS拡散「"+item.name+"」の希望数量は"+item.min.toLocaleString()+"〜"+item.max.toLocaleString()+"件で入力してください。"};
-      if(!link||/\s/.test(link)||link.length>500||!/^(https?:\/\/)?[^\s]+\.[^\s]+$/.test(link))
+      if(!link)
         return {error:"SNS拡散「"+item.name+"」の対象URLを入力してください。"};
       const price=webSmmEstimate(item.price,desiredQty);
       if(!add({id:cartId,name:"SNS拡散："+item.name+" ×"+desiredQty.toLocaleString()+"件",price,qty:1,kind:"smm",
@@ -1498,6 +1510,22 @@ if (process.argv.includes("--self-test")) {
   if(logSanitized.includes("x.com")||logSanitized.includes("対象URL")||!logSanitized.includes("希望数量：1,000件")||!logSanitized.includes("区分：減少保証なし")) throw new Error("実績ログの対象URL除去（明細形式）が不正: "+logSanitized);
   const logBodySanitized=sanitizeVendingLogBody({content:"対象URL：https://example.com/abc",embeds:[{title:"自販機ログ",fields:[{name:"商品",value:"- 対象URL：https://example.com/abc\n- 区分：減少保証なし"}]}]});
   if(JSON.stringify(logBodySanitized).includes("example.com")) throw new Error("実績ログの対象URL除去（embed形式）が不正");
+  // 全角スラッシュ入りURL・ラベルなしURL・author/ボタンURLでもログへ漏れない
+  const logSlashSanitized=sanitizeVendingLogText("希望数量：1,000件／対象URL：https://instagram.com/a／secretname／区分：減少保証なし／目安金額です。");
+  if(logSlashSanitized.includes("secretname")||logSlashSanitized.includes("instagram")||!logSlashSanitized.includes("区分：減少保証なし")) throw new Error("実績ログの対象URL除去（全角スラッシュ）が不正: "+logSlashSanitized);
+  const logBareSanitized=sanitizeVendingLogBody({content:"感想 https://www.tiktok.com/@secretname と instagram.com/secretname",embeds:[{author:{name:"https://x.com/secretname",url:"https://x.com/secretname"},thumbnail:{url:"https://cdn.discordapp.com/avatars/1/a.png"},fields:[{name:"感想",value:"対象URL：https://youtube.com/@secretname です"}]}],components:[{type:1,components:[{type:2,style:5,label:"開く",url:"https://threads.net/@secretname"}]}]});
+  if(JSON.stringify(logBareSanitized).includes("secretname")) throw new Error("実績ログの対象URL除去（ラベルなし/author/ボタン）が不正");
+  if(!JSON.stringify(logBareSanitized).includes("cdn.discordapp.com")) throw new Error("実績ログのアバター画像まで消えている");
+  // Web注文の対象URLは正規化して保存する（全角スラッシュ・スキームなし・認証情報付きを弾く）
+  if(normalizeSmmLink("instagram.com/example")!=="https://instagram.com/example") throw new Error("対象URL正規化（スキームなし）が不正");
+  if(!normalizeSmmLink("https://instagram.com/a／b").includes("%EF%BC%8F")) throw new Error("対象URL正規化（全角スラッシュ）が不正");
+  if(normalizeSmmLink("https://user:pass@instagram.com/example")||normalizeSmmLink("javascript:alert(1)")||normalizeSmmLink("@example")) throw new Error("対象URL正規化が不正なURLを受け付けている");
+  const webSmmBare=normalizeWebOrderItems([{id:"smm-0",qty:1,smmQty:1000,smmUrl:"www.tiktok.com/@example"}],webProducts);
+  if(webSmmBare.error||webSmmBare.items[0].smm.link!=="https://www.tiktok.com/@example") throw new Error("Web注文SNS拡散の対象URL正規化が不正");
+  // 返信通知（制御チャンネル・ntfy）にも対象URLを出さない
+  const notifyPending=[{content:"対象URL：https://instagram.com/secretname です",attachments:[]}];
+  if(ticketReplyNotifyText({channelId:"1",guildId:"2",customerId:"3",orderId:"4"},notifyPending).includes("secretname")) throw new Error("返信通知（ntfy）に対象URLが漏れている");
+  if(ticketReplyRequestContent({channelId:"1",guildId:"2",customerId:"3",orderId:"4",requestedAt:1},notifyPending).includes("secretname")) throw new Error("返信通知（制御チャンネル）に対象URLが漏れている");
   if(WEB_ORDER_GUILD_ID!=="1582929983246967015"||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の2号店・コールバック設定が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
@@ -2593,7 +2621,8 @@ function ticketReplyNotifyText(req,pending){
   ];
   if(pending.length){
     for(const m of pending.slice(-10)){
-      const body=String(m.content||"").replace(/\s+/g," ").trim().slice(0,500);
+      // 客が対象URLを貼っていても、制御チャンネル・ntfyへは出さない（チケット内だけ）
+      const body=sanitizeVendingLogText(String(m.content||"").replace(/\s+/g," ").trim()).slice(0,500);
       const attach=(m.attachments||[]).length?"（添付"+m.attachments.length+"件）":"";
       lines.push("- "+(body||"（本文なし）")+attach);
     }
@@ -2610,7 +2639,7 @@ function ticketReplyRequestContent(req,pending){
     channelId:req.channelId,guildId:req.guildId,customerId:req.customerId,
     orderId:req.orderId||null,requestedAt:req.requestedAt,
     pending:(pending||[]).slice(-5).map(m=>({
-      content:String(m.content||"").replace(/\s+/g," ").trim().slice(0,300),
+      content:sanitizeVendingLogText(String(m.content||"").replace(/\s+/g," ").trim()).slice(0,300),
       attachments:(m.attachments||[]).length,
     })),
   };
@@ -3068,7 +3097,8 @@ async function handleBannedWordMessage(d){
         title:"🛡️ 禁止ワード対応",
         description:"ユーザー: <@"+d.author.id+">（"+(d.author.username||"")+"）\nチャンネル: <#"+d.channel_id+">\n"
           +"対応: "+(deleted?"メッセージ削除":"削除失敗")+"\n"
-          +"内容: "+String(d.content||"").slice(0,500),
+          // チケット内で対象URLと一緒に書かれてもモデログへ出さない
+          +"内容: "+sanitizeVendingLogText(String(d.content||"")).slice(0,500),
         color:0xED4245,timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}});
     }catch(e){ console.error("禁止ワードログ失敗:",e.message); }
     console.log("禁止ワード対応: guild="+guildId+" user="+d.author.id+" deleted="+deleted);
@@ -5414,9 +5444,8 @@ async function handleSmmOrderModal(d){
   const f={}; for(const row of d.data.components||[]) for(const c of row.components||[]) f[c.custom_id]=String(c.value||"").trim();
   const qty=Math.floor(Number(f.qty));
   if(!(qty>=s.min&&qty<=s.max)){ await replyInteraction(d,{content:"数量は"+s.min+"〜"+s.max+"の数字で入力してください。"}); return; }
-  let link=f.link;
-  try{ const u=new URL(link); if(!["http:","https:"].includes(u.protocol)) throw new Error("bad"); link=u.toString(); }
-  catch(e){ await replyInteraction(d,{content:"対象URLは https:// から始まるURLで入力してください。"}); return; }
+  const link=normalizeSmmLink(f.link);
+  if(!link){ await replyInteraction(d,{content:"対象URLは https:// から始まるURLで入力してください。"}); return; }
   if(f.coupon){ await replyInteraction(d,{content:"SNS拡散・フォロ爆ではクーポンは使えません。クーポン欄を空にして、もう一度お試しください。"}); return; }
   sel.qty=qty; sel.link=link; sel.couponCode=null;
   sel.expires=Date.now()+30*60*1000;
@@ -5527,7 +5556,8 @@ async function smmDispatchOne(order,s){
     await api("POST","/channels/"+order.channelId+"/messages",{content:"発注が完了しました。反映までしばらくお待ちください。状況はSNS拡散パネルの「状況確認」から注文番号"+order.id+"で確認できます。",allowed_mentions:{parse:[]}}).catch(()=>{});
     return "dispatched";
   }catch(e){
-    s.dispatching=false; s.dispatchError=String(e.message||e).slice(0,300); saveVending();
+    // 業者エラーが対象URLをそのまま返しても、保存・表示に残さない
+    s.dispatching=false; s.dispatchError=sanitizeVendingLogText(String(e.message||e).split(s.link||"\0").join("[対象URL]")).slice(0,300); saveVending();
     await api("POST","/channels/"+order.channelId+"/messages",{content:"【運営用】自動発注に失敗しました："+s.dispatchError+"\n残高不足や対象URLの問題がないか確認して、下のボタンで再発注してください。",
       components:[{type:1,components:[{type:2,style:1,label:"再発注する（運営のみ）",custom_id:"smm-redispatch:"+order.id}]}],
       allowed_mentions:{parse:[]}}).catch(()=>{});
@@ -7112,24 +7142,38 @@ async function handleVendingPayOpen(d) {
 }
 // 実績ログにはSNS拡散の対象URLを出さない（対象URLはチケット内だけ）。
 // ログ投稿の入口で必ず落とすことで、呼び出し側で明細をそのまま渡しても漏れない。
+// 明細形式は「対象URL：<URL>／区分：…」で、URL内に全角スラッシュがあっても
+// 最後の「／区分：」まで落とす。ラベルなしのURL（実績フォームの感想等への
+// 貼り付け）もログには出さない。ログに正規のURLを載せる用途はない。
 function sanitizeVendingLogText(value){
   return String(value==null?"":value)
-    .replace(/対象URL：[^\s／\n]+／/g,"")
-    .replace(/対象URL：[^\s\n]+/g,"対象URL：（チケット内のみ）");
+    .replace(/対象URL：.*／(?=区分：)/g,"")
+    .replace(/対象URL：[^\n]*/g,"対象URL：（チケット内のみ）")
+    .replace(/https?:\/\/\S+/gi,"[URL]")
+    .replace(/\b(?:www\.)?(?:instagram|tiktok|twitter|x|youtube|threads|facebook)\.(?:com|net)(?:\/\S*)?/gi,"[URL]")
+    .replace(/\byoutu\.be(?:\/\S*)?/gi,"[URL]");
 }
 function sanitizeVendingLogBody(body){
   const copy=JSON.parse(JSON.stringify(body||{}));
-  if(typeof copy.content==="string") copy.content=sanitizeVendingLogText(copy.content);
-  for(const embed of copy.embeds||[]){
-    if(typeof embed.title==="string") embed.title=sanitizeVendingLogText(embed.title);
-    if(typeof embed.description==="string") embed.description=sanitizeVendingLogText(embed.description);
-    if(embed.footer&&typeof embed.footer.text==="string") embed.footer.text=sanitizeVendingLogText(embed.footer.text);
-    for(const field of embed.fields||[]){
-      if(typeof field.name==="string") field.name=sanitizeVendingLogText(field.name);
-      if(typeof field.value==="string") field.value=sanitizeVendingLogText(field.value);
+  // content・embed（author/footer/fields含む）・components まで全文字列を落とす。
+  // ただしアバター等の画像URL（thumbnail/image/video/icon_url）は表示に必要なので残す。
+  const walk=(node,key)=>{
+    if(typeof node==="string"){
+      if(key==="icon_url") return node;
+      return sanitizeVendingLogText(node);
     }
-  }
-  return copy;
+    if(Array.isArray(node)) return node.map((x)=>walk(x,key));
+    if(node&&typeof node==="object"){
+      for(const k of Object.keys(node)){
+        if(k==="url"&&(key==="thumbnail"||key==="image"||key==="video")) continue;
+        // author.url・リンクボタンのurl等は対象URLへのリンクになり得るので外す
+        if(k==="url"){ delete node[k]; continue; }
+        node[k]=walk(node[k],k);
+      }
+    }
+    return node;
+  };
+  return walk(copy,"");
 }
 async function postVendingLogAll(body, sourceGuildId){
   body=sanitizeVendingLogBody(body);
