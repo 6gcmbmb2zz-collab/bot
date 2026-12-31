@@ -117,7 +117,7 @@ const COMMANDS = [
   },
   {
     name: "panel",
-    description: "導入ガイドとPayPayリンクのボタンを投稿する（管理者のみ）",
+    description: "導入ガイドのボタンを投稿する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
   },
@@ -309,12 +309,10 @@ function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
 {type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
-function guidePanelComponents(){return [{type:1,components:[
-    {type:2,style:2,label:"導入①",custom_id:"guide-file:01_SideInstaller.html"},
-    {type:2,style:2,label:"導入②",custom_id:"guide-file:02_LiveContainer.html"},
-    {type:2,style:2,label:"PC",custom_id:"guide-file:03_iLoader.html"},
-    {type:2,style:2,label:"VPN",custom_id:"guide-file:04_VPN.html"},
-    {type:2,style:2,label:"リンク",custom_id:"paypay-link-post"}]},{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
+// 導入①②・PC・VPN・リンクはボタンが多すぎるため削除済み（2026-12-31）。
+// ガイドファイル自体と押下ハンドラは残すので、古いパネルから押されても動く。
+const REMOVED_GUIDE_BUTTON_IDS=new Set(["guide-file:01_SideInstaller.html","guide-file:02_LiveContainer.html","guide-file:03_iLoader.html","guide-file:04_VPN.html","paypay-link-post"]);
+function guidePanelComponents(){return [{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
 // 定型文ボタン。既存の「入金確認（運営のみ）」は実際の入金確定・お渡し処理のため、
 // 定型文側は「定型文・」を付けて見分けられるようにする（押しても処理自体は行わない）。
@@ -330,7 +328,7 @@ function ticketTemplateButtons(){
 function ticketTemplateRow(){return {type:1,components:ticketTemplateButtons()};}
 // チケットを開いた直後のパネル。1行目（閉じる／入金確認など＋返信）の次に定型文、その下に導入ガイド。
 function ticketPanelComponents(firstRow){
-  return [{type:1,components:firstRow},ticketTemplateRow(),guidePanelComponents()[0],guidePanelComponents()[1]];
+  return [{type:1,components:firstRow},ticketTemplateRow(),guidePanelComponents()[0]];
 }
 // 変数差し込み式の定型文。注文がある場合は注文番号・商品名・合計を入れ、
 // 問い合わせチケット（注文なし）ではその部分を省いた文にする。
@@ -941,7 +939,8 @@ if (process.argv.includes("--self-test")) {
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
   if(COMMANDS.some(c=>["sort-channels","sort-ticket-channels","delete-channels-form","post-product-messages","create-product-channel"].includes(c.name))) throw new Error("削除済みコマンドが残っている");
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
-  if(guideButtons.map(b=>b.label).join(",")!=="導入①,導入②,PC,VPN,リンク,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("ガイドパネルのボタンが不正");
+  if(guideButtons.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("ガイドパネルのボタンが不正");
+  if(guideButtons.some(b=>REMOVED_GUIDE_BUTTON_IDS.has(b.custom_id))) throw new Error("削除済みガイドボタンが残っている");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
@@ -993,6 +992,8 @@ if (process.argv.includes("--self-test")) {
   const templatePanel=ticketPanelComponents([{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]);
   if(templatePanel.length>5||templatePanel.some(r=>r.components.length>5)) throw new Error("チケットパネルの行・ボタン数が上限を超えている");
   if(templatePanel[1].components.map(b=>b.custom_id).join(",")!==templateBtns.map(b=>b.custom_id).join(",")) throw new Error("チケットパネルに定型文の行がない");
+  if(templatePanel.length!==3||templatePanel[2].components.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("チケットパネルのガイド行が不正");
+  if(templatePanel.flatMap(r=>r.components).some(b=>REMOVED_GUIDE_BUTTON_IDS.has(b.custom_id))) throw new Error("チケットパネルに削除済みボタンが残っている");
   const replyTestMsgs=[{author:{id:"111"},content:"Spotifyの価格はいくらですか"}];
   if(!ticketReplyText(replyTestMsgs,"111",null,[{name:"Spotify",price:300,description:"説明文"}]).includes("300円")) throw new Error("返信文の価格回答が不正");
   const replyIntro=ticketReplyText([{author:{id:"111"},content:"導入の手順を教えてください"}],"111",null,[]);
@@ -6684,7 +6685,13 @@ async function handleKousin(d) {
   const msgs = await api("GET", "/channels/" + d.channel_id + "/messages?limit=100");
   const target = [...msgs].reverse().find((m) => m.author && m.author.bot && (m.components||[]).length);
   if (!target) { await editDeferred(d, "ボタンのあるメッセージが見つからなかったよ。"); return; }
-  const comps = JSON.parse(JSON.stringify(target.components || []));
+  let comps = JSON.parse(JSON.stringify(target.components || []));
+  // 削除済みの導入①②・PC・VPN・リンクが残っていたら外し、空になった行も消す
+  let removedGuide=false;
+  comps=comps.map(r=>({...r,components:(r.components||[]).filter(c=>{
+    if(REMOVED_GUIDE_BUTTON_IDS.has(c.custom_id)){removedGuide=true;return false;}
+    return true;
+  })})).filter(r=>r.components.length);
   const order = Object.values(vending.orders).find(o=>o.channelId===d.channel_id&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
   const targetIds=new Set(comps.flatMap(r=>(r.components||[]).map(c=>c.custom_id)));
   const isSupportTicket=targetIds.has("support-ticket-close");
@@ -6694,8 +6701,22 @@ async function handleKousin(d) {
     : [ticketReplyButton()];
   if (order && (order.status==="paid"||order.everPaid) && (order.paidPermanentIds||order.permanentIds||[]).length)
     wanted.push({type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id});
-  let added = false;
+  let added = removedGuide;
   const hasButton=(id)=>comps.some((r)=>(r.components||[]).some((c)=>c.custom_id===id));
+  // 残すガイド3件（新導入・SideStore修正版・Feather）が無ければ後付けする
+  const missingGuides=guidePanelComponents()[0].components.filter(b=>!hasButton(b.custom_id));
+  if (missingGuides.length===3 && comps.length < 5) {
+    comps.push(guidePanelComponents()[0]);
+    added = true;
+  } else {
+    for (const btn of missingGuides) {
+      const row = comps.find((r)=>(r.components||[]).length < 5);
+      if (row) row.components.push(btn);
+      else if (comps.length < 5) comps.push({type:1,components:[btn]});
+      else continue;
+      added = true;
+    }
+  }
   for (const btn of wanted) {
     if (hasButton(btn.custom_id)) continue;
     const row = comps.find((r)=>(r.components||[]).length < 5);
@@ -6719,7 +6740,7 @@ async function handleKousin(d) {
     }
   }
   if (added) await api("PATCH", "/channels/" + d.channel_id + "/messages/" + target.id, { components: comps });
-  await editDeferred(d, added ? "ボタンを追加したよ。" : "もうボタンがあるよ。");
+  await editDeferred(d, added ? "パネルを更新したよ。" : "もう最新のパネルだよ。");
 }
 const guideRunning=new Set();
 async function handleGuideFile(d, fileName) {
