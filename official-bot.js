@@ -1258,7 +1258,10 @@ function staleConfirmButtonMessage(pendingNow){
   return "この入金確認ボタンは古いものです。追加注文や再抽選などで、確認する金額が変わっています。\n今回確認する金額は"+pendingNow+"円です。最新の投稿にある入金確認ボタンを押してください。";
 }
 // ガイドボタンは客にも見えるが、投稿は運営のみ（客が押しても案内だけ返す）
+// 投稿先は本店・2号店のみ。dev鯖等に残った古いパネルから押されても公式bot名義で投稿しない。
 const GUIDE_BUTTON_CUSTOMER_MESSAGE="このボタンは、運営が導入ガイドを投稿するためのものです。\nガイドをご希望の場合は、このチケットで運営へお声がけください。運営が確認してガイドをお送りします。";
+const GUIDE_BUTTON_SHOP_ONLY_MESSAGE="このガイドボタンは、本店・2号店でのみ使えます。";
+function guideGuildAllowed(guildId){ return isOwnShopGuild(guildId); }
 
 if (process.argv.includes("--self-test")) {
   const buttons=adminPanelComponents().flatMap(row=>row.components);
@@ -1435,6 +1438,7 @@ if (process.argv.includes("--self-test")) {
   if(!staleConfirmButtonMessage(1000).includes("再抽選")||!staleConfirmButtonMessage(1000).includes("1000円")||staleConfirmButtonMessage(1000).includes("だよ")) throw new Error("古い入金確認ボタンの案内が不正");
   if(zeroTotalPaymentNote(0).includes("割引")||!zeroTotalPaymentNote(300).includes("クーポンで全額割引")) throw new Error("合計0円の案内が不正");
   if(!GUIDE_BUTTON_CUSTOMER_MESSAGE.includes("運営が導入ガイドを投稿")||!GUIDE_BUTTON_CUSTOMER_MESSAGE.includes("お声がけください")) throw new Error("ガイドボタンの客向け案内が不正");
+  if(!guideGuildAllowed(MAIN_GUILD_ID)||!guideGuildAllowed(SECOND_GUILD_ID_EARLY)||guideGuildAllowed(DEV_GUILD_ID)||guideGuildAllowed("")||guideGuildAllowed(null)||guideGuildAllowed(undefined)) throw new Error("ガイドボタンの本店・2号店限定判定が不正");
   const panelBotMsg=(id,content,customIds,embeds)=>({id,content,author:{bot:true},embeds:embeds||[],components:[{type:1,components:(customIds||[]).map(custom_id=>({type:2,custom_id}))}]});
   if(!isPanelMessage(panelBotMsg("1","",["verify"]),PANEL_SPECS.verify)) throw new Error("認証パネル判定が不正");
   if(isPanelMessage({id:"2",content:"",author:{bot:false},components:[{type:1,components:[{custom_id:"verify"}]}]},PANEL_SPECS.verify)) throw new Error("客の投稿をパネルと誤判定");
@@ -7430,6 +7434,7 @@ async function handleKousin(d) {
 }
 const guideRunning=new Set();
 async function handleGuideFile(d, fileName) {
+  if (!guideGuildAllowed(d.guild_id)) { await replyInteraction(d, { content: GUIDE_BUTTON_SHOP_ONLY_MESSAGE }); return; }
   if (!isAdmin(d)) { await replyInteraction(d, { content: GUIDE_BUTTON_CUSTOMER_MESSAGE }); return; }
   const guideKey=d.channel_id+":"+fileName;
   if(guideRunning.has(guideKey)){ await replyInteraction(d,{content:"ガイド投稿中です。少しお待ちください。"}); return; }
