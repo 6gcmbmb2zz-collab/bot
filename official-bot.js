@@ -352,7 +352,7 @@ function ticketTemplateText(kind,order,_introPrice,guildId){
     const achievementChannelId=ACHIEVEMENT_WRITE_CHANNEL_IDS[String(guildId||"")]||"";
     return "お待たせいたしました。"+(orderLabel?orderLabel+"の":"")+(productName?"商品「"+productName+"」の":"商品の")+"お渡しが完了いたしました。\n\n"
       +"内容をご確認ください。ご不明な点や、導入でお困りの点がありましたら、こちらのチケットでお知らせください。\n\n"
-      +"よろしければ、実績チャンネル"+(achievementChannelId?"（<#"+achievementChannelId+">）":"")+"へ、購入した商品名と感想を書いていただけますと幸いです。実績を書いていただけると、とても励みになります。\n\n"
+      +"実績の記入は必須です。実績チャンネル"+(achievementChannelId?"（<#"+achievementChannelId+">）":"")+"へ、購入した商品名と感想を必ず書いてください。実績を書いていただけない場合、サポートを終了させていただくことがあり、BANの対象となりますので、あらかじめご了承ください。\n\n"
       +"このたびはご購入ありがとうございました。";
   }
   if(kind==="night"){
@@ -995,7 +995,7 @@ if (process.argv.includes("--self-test")) {
   if(!templatePayment.includes("注文番号99")||!templatePayment.includes("合計300円")||!templatePayment.includes("Spotify改造版")||!templatePayment.includes("入金を確認いたしました")) throw new Error("入金確認文の変数差し込みが不正");
   const confirmMsg=paymentConfirmMessage({...templateOrder,userId:"111",guildId:"1543966492549320707"});
   if(!confirmMsg.startsWith("<@111> ")||!confirmMsg.includes("入金を確認いたしました")||!confirmMsg.endsWith("## 商品のお渡し")) throw new Error("緑の入金確認ボタンの文が不正");
-  if(!templateDelivery.includes("注文番号99")||!templateDelivery.includes("お渡しが完了いたしました")||!templateDelivery.includes("実績チャンネル（<#1581256624901853256>）")||!templateDelivery.includes("実績を書いていただけると")) throw new Error("定型文・受け渡しの変数差し込みが不正");
+  if(!templateDelivery.includes("注文番号99")||!templateDelivery.includes("お渡しが完了いたしました")||!templateDelivery.includes("実績チャンネル（<#1581256624901853256>）")||!templateDelivery.includes("実績の記入は必須です")||!templateDelivery.includes("必ず書いてください")||!templateDelivery.includes("サポートを終了させていただくことがあり、BANの対象となります")) throw new Error("定型文・受け渡しの変数差し込みが不正");
   if(!ticketTemplateText("delivery",templateOrder,500,"1582929983246967015").includes("<#1582970839094272131>")) throw new Error("定型文・受け渡しの2号店実績チャンネルが不正");
   if(ticketTemplateText("intro-support",null,500)!==null) throw new Error("削除済み定型文・導入サポート案内が残っている");
   if(!templateNight.includes("注文番号99")||!templateNight.includes("対応は明日以降")) throw new Error("定型文・夜対応の断りが不正");
