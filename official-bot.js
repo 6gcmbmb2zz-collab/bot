@@ -664,83 +664,6 @@ function isAchievementChannelId(guildId,channelId){
   const set=ACHIEVEMENT_CHANNEL_IDS[String(guildId||"")];
   return !!(set&&set.has(String(channelId||"")));
 }
-// dev鯖の自動代行実績を総合（本店・2号店）の実績にも表示する（2027-01-01）。
-// ゲーム系4BOTはdev鯖のみ所属のため、両店にも入っている公式botが転送する。
-// これから投稿される分だけが対象で、過去分は転送しない。
-// 客の個人情報・垢情報は出さない。転送するのは許可した項目だけに絞り、
-// メンション・URL・メール・長い数字列・秘密らしき表記は伏せる。
-const DEV_ACHIEVEMENT_CHANNEL_ID="1586351896774443130";
-const GAME_ACHIEVEMENT_BOTS={
-  "1586397035257401346":"妖怪ウォッチぷにぷに",
-  "1586397268649447568":"にゃんこ大戦争",
-  "1586403503411044484":"ツムツム",
-  "1586403891678023722":"プロスピA",
-};
-const GAME_ACHIEVEMENT_TITLES=new Set(["代行実績","代行受付実績","新規作成実績","複製実績"]);
-const GAME_ACHIEVEMENT_FIELDS=new Set(["ゲーム","内容","金額","状態","注文内容"]);
-const gameAchievementForwarded=new Set();
-function sanitizeGameAchievementText(value){
-  return String(value==null?"":value)
-    .replace(/<@[!&]?\d{15,20}>/g,"[伏せ]")
-    .replace(/<#\d{15,20}>/g,"[伏せ]")
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,"[伏せ]")
-    .replace(/https?:\/\/\S+/gi,"[URL]")
-    .replace(/(authorization|token|secret|password|passwd|pin|コード|認証番号|引き継ぎ)\s*[:：=]\s*\S+/gi,"$1：[伏せ]")
-    .replace(/\b\d{15,20}\b/g,"[伏せ]")
-    .slice(0,1024);
-}
-function buildGameAchievementForward(d){
-  if(!d||String(d.guild_id||"")!==DEV_GUILD_ID) return null;
-  if(String(d.channel_id||"")!==DEV_ACHIEVEMENT_CHANNEL_ID) return null;
-  const authorId=String((d.author&&d.author.id)||"");
-  if(!d.author||!d.author.bot||!GAME_ACHIEVEMENT_BOTS[authorId]) return null;
-  const embed=(Array.isArray(d.embeds)?d.embeds:[]).find(e=>e&&GAME_ACHIEVEMENT_TITLES.has(String(e.title||"").trim()));
-  if(!embed) return null;
-  const fields=[];
-  for(const f of (Array.isArray(embed.fields)?embed.fields:[])){
-    const name=String((f&&f.name)||"").trim();
-    if(!GAME_ACHIEVEMENT_FIELDS.has(name)) continue;
-    const value=sanitizeGameAchievementText(f.value).trim();
-    if(!value) continue;
-    fields.push({name,value,inline:!!f.inline});
-  }
-  if(!fields.some(f=>f.name==="ゲーム")) fields.unshift({name:"ゲーム",value:GAME_ACHIEVEMENT_BOTS[authorId],inline:true});
-  fields.push({name:"区分",value:"dev鯖自動代行",inline:true});
-  const footerText=sanitizeGameAchievementText(embed.footer&&embed.footer.text).trim().slice(0,200);
-  return {embeds:[{
-    title:String(embed.title).trim(),
-    color:0x57F287,
-    fields:fields.slice(0,25),
-    footer:{text:footerText?("dev鯖自動代行実績 ・ "+footerText):"dev鯖自動代行実績"},
-    timestamp:embed.timestamp||new Date().toISOString(),
-  }]};
-}
-async function handleGameAchievementForward(d){
-  const body=buildGameAchievementForward(d);
-  if(!body) return false;
-  const sourceId=String(d.id||"");
-  if(sourceId){
-    if(gameAchievementForwarded.has(sourceId)) return true;
-    // 再起動をまたいでも二重転送しないよう、投稿前に記録して保存する。
-    // 保存に失敗した場合はメモリ記録だけでもこの起動中は二重転送しない。
-    try{
-      normalizeVending();
-      if(!Array.isArray(vending.config.gameAchievementForwardedIds)) vending.config.gameAchievementForwardedIds=[];
-      if(vending.config.gameAchievementForwardedIds.includes(sourceId)){ gameAchievementForwarded.add(sourceId); return true; }
-      vending.config.gameAchievementForwardedIds.push(sourceId);
-      if(vending.config.gameAchievementForwardedIds.length>500) vending.config.gameAchievementForwardedIds=vending.config.gameAchievementForwardedIds.slice(-500);
-      mirrorMainGuildConfig();
-      saveVending();
-    }catch(e){ console.error("dev自動代行実績の転送記録保存に失敗:", e.message); }
-    gameAchievementForwarded.add(sourceId);
-    while(gameAchievementForwarded.size>1000) gameAchievementForwarded.delete(gameAchievementForwarded.values().next().value);
-  }
-  // postVendingLogAllは本店・2号店の実績チャンネル両方へ投稿する。
-  // 実績数は本店実績チャンネルの投稿件数で数えるため、代行1件で実績数は1増える。
-  await postVendingLogAll(body);
-  scheduleJissekiCount();
-  return true;
-}
 function isModLogChannelId(guildId,channelId){
   return MOD_LOG_CHANNEL_IDS[String(guildId||"")]===String(channelId||"");
 }
@@ -1516,11 +1439,6 @@ if (process.argv.includes("--self-test")) {
   if(!containsBannedWord("これは詐欺です")||containsBannedWord("詐＃・迷惑報告")||containsBannedWord("普通の文")) throw new Error("禁止ワード判定が不正");
   if(!isAchievementChannelId("1543966492549320707","1581248595582124046")||!isAchievementChannelId("1543966492549320707","1581256624901853256")||!isAchievementChannelId("1582929983246967015","1582970847658909876")||!isAchievementChannelId("1582929983246967015","1582970839094272131")) throw new Error("実績チャンネルID判定が不正");
   if(isAchievementChannelId("1543966492549320707","1582970847658909876")||isAchievementChannelId("1543966492549320707","〔🏆〕┊実績数-115")||isAchievementChannelId("9999999999999999999","1581248595582124046")) throw new Error("実績チャンネルID判定が名前・他店に反応している");
-  const gameFwdTest=buildGameAchievementForward({id:"1",guild_id:DEV_GUILD_ID,channel_id:DEV_ACHIEVEMENT_CHANNEL_ID,author:{id:"1586403503411044484",bot:true},embeds:[{title:"代行実績",fields:[{name:"ゲーム",value:"ツムツム",inline:true},{name:"内容",value:"コイン <@123456789012345678> https://example.com/x a@example.com 123456789012345678",inline:true},{name:"金額",value:"¥0",inline:true},{name:"購入者",value:"<@123456789012345678>",inline:true}]}]});
-  if(!gameFwdTest||gameFwdTest.embeds[0].fields.some(f=>f.name==="購入者")||JSON.stringify(gameFwdTest).includes("123456789012345678")||JSON.stringify(gameFwdTest).includes("example.com")||!gameFwdTest.embeds[0].fields.some(f=>f.name==="区分"&&f.value==="dev鯖自動代行")) throw new Error("dev自動代行実績の転送・伏せが不正");
-  if(buildGameAchievementForward({guild_id:MAIN_GUILD_ID,channel_id:DEV_ACHIEVEMENT_CHANNEL_ID,author:{id:"1586403503411044484",bot:true},embeds:[{title:"代行実績",fields:[]}]})!==null) throw new Error("dev自動代行実績が他鯖に反応している");
-  if(buildGameAchievementForward({guild_id:DEV_GUILD_ID,channel_id:DEV_ACHIEVEMENT_CHANNEL_ID,author:{id:"111111111111111111",bot:true},embeds:[{title:"代行実績",fields:[]}]})!==null) throw new Error("dev自動代行実績が対象外botに反応している");
-  if(buildGameAchievementForward({guild_id:DEV_GUILD_ID,channel_id:DEV_ACHIEVEMENT_CHANNEL_ID,author:{id:"1586403503411044484",bot:true},embeds:[{title:"お知らせ",fields:[]}]})!==null) throw new Error("dev自動代行実績が実績以外に反応している");
   if(!isModLogChannelId("1543966492549320707","1587526586461065313")||!isModLogChannelId("1582929983246967015","1587526597160865893")||isModLogChannelId("1543966492549320707","1587526597160865893")) throw new Error("モデレーションログID判定が不正");
   const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
   if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
@@ -5885,7 +5803,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","gameAchievementForwardedIds"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -7979,6 +7897,11 @@ function connect() {
         try { await withVendingLock(() => refreshInviteCache(d.guild_id)); }
         catch (e) { console.error("招待キャッシュ更新に失敗 guild=" + d.guild_id + ": " + e.message); }
       }
+    } else if (op === 0 && (t === "MESSAGE_DELETE" || t === "MESSAGE_DELETE_BULK")) {
+      // 実績ログを消した時も実績数を数え直して両店・サイトへ同期する。
+      try{ const cfg=d.guild_id?guildVendingConfig(d.guild_id):null;
+        if(cfg&&String(d.channel_id)===String(cfg.logChannelId||"")) scheduleJissekiCount();
+      }catch(e){}
     } else if (op === 0 && t === "MESSAGE_UPDATE") {
       if (d.content) { try { await handleBannedWordMessage(d); } catch (e) { console.error("禁止ワード処理に失敗:", e.message); } }
     } else if (op === 0 && t === "MESSAGE_CREATE") {
@@ -8144,7 +8067,6 @@ function connect() {
           await api("POST", "/channels/" + d.channel_id + "/messages", { content: "OFFICIAL_RESULT_V1 - error " + e.message, allowed_mentions: { parse: [] } }).catch(() => {});
         }
       }
-      try { if (await handleGameAchievementForward(d)) return; } catch(e){ console.error("dev自動代行実績の転送に失敗:", e.message); }
       if (await handleBannedWordMessage(d)) return;
       try{ const st=supportTicketStore()[d.channel_id];
         if(st&&!st.closedAt&&d.author&&!d.author.bot&&String(st.userId)===String(d.author.id)&&Date.now()-(st.lastCustomerAt||0)>60000){
