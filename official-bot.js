@@ -228,6 +228,39 @@ const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 const OWN_SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 function isOwnShopGuild(guildId){ return OWN_SHOP_GUILD_IDS.includes(String(guildId||"")); }
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
+// Server Stats（メンバー数等をチャンネル名で表示）。本店・2号店・dev鯖。
+// 公式botはdev鯖にも管理者で入っているため、3鯖とも公式botが更新する。
+const DEV_GUILD_ID = "1586260844306628692";
+const SERVER_STATS_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, DEV_GUILD_ID];
+const SERVER_STATS_CATEGORY_NAME = "📊 Server Stats 📊";
+const SERVER_STATS_DEFS = [
+  { key: "member", label: "Member Count" },
+  { key: "bot", label: "Bot Count" },
+  { key: "channel", label: "Channel Count" },
+  { key: "role", label: "Role Count" },
+  { key: "user", label: "User Count" },
+];
+// チャンネル名変更は1チャンネルにつき10分2回まで。更新は10分間隔に抑える。
+const SERVER_STATS_UPDATE_MS = 10 * 60 * 1000;
+function serverStatsChannelName(key, value){
+  const def = SERVER_STATS_DEFS.find(d => d.key === key);
+  if(!def) return null;
+  const n = Math.max(0, Math.floor(Number(value) || 0));
+  return def.label + ": " + n;
+}
+function serverStatsCounts(input){
+  const members = Array.isArray(input && input.members) ? input.members : [];
+  const bot = members.filter(m => m && m.user && m.user.bot).length;
+  const listed = members.length;
+  const approx = Number(input && input.approximateMemberCount) || 0;
+  return {
+    member: approx > 0 ? approx : listed,
+    bot,
+    channel: Math.max(0, Math.floor(Number(input && input.channelCount) || 0)),
+    role: Math.max(0, Math.floor(Number(input && input.roleCount) || 0)),
+    user: Math.max(0, listed - bot),
+  };
+}
 // 入室したら即永久BANするユーザーID。環境変数 BANNED_USER_IDS（カンマ区切り）で上書き可。
 const BANNED_USER_IDS = new Set(
   String(process.env.BANNED_USER_IDS || "1290960165016961057")
@@ -1292,6 +1325,13 @@ if (process.argv.includes("--self-test")) {
   const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
   if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
   if(!COMMANDS.some(c=>c.name==="invites")||!COMMANDS.some(c=>c.name==="invite-ranking"&&c.default_member_permissions==="8")) throw new Error("招待コマンドがない");
+  if(SERVER_STATS_GUILD_IDS.join(",")!=="1543966492549320707,1582929983246967015,1586260844306628692") throw new Error("Server Stats対象鯖が不正");
+  if(SERVER_STATS_DEFS.map(d=>d.label).join(",")!=="Member Count,Bot Count,Channel Count,Role Count,User Count") throw new Error("Server Stats項目が不正");
+  if(serverStatsChannelName("member",756)!=="Member Count: 756"||serverStatsChannelName("user",0)!=="User Count: 0"||serverStatsChannelName("unknown",1)!==null) throw new Error("Server Statsチャンネル名が不正");
+  const statsTest=serverStatsCounts({approximateMemberCount:756,channelCount:79,roleCount:36,members:[{user:{bot:true}},{user:{bot:false}},{user:{bot:false}}]});
+  if(statsTest.member!==756||statsTest.bot!==1||statsTest.channel!==79||statsTest.role!==36||statsTest.user!==2) throw new Error("Server Stats集計が不正");
+  if(serverStatsCounts({members:[{user:{bot:true}}]}).member!==1) throw new Error("Server Stats概数なし集計が不正");
+  if(SERVER_STATS_UPDATE_MS<10*60*1000) throw new Error("Server Stats更新間隔が短すぎる");
   if("rankingChannelId" in MAIN_GUILD_DEFAULTS||COMMANDS.some(c=>(c.options||[]).some(o=>o.name==="ranking_channel_id"))) throw new Error("購入金額ランキング設定が残っている");
   if(Object.keys(MOD_TARGETS).length!==2||Object.values(MOD_TARGETS).some(t=>!t.inviteChannelId||!t.joinChannelId||!t.leaveChannelId||!t.opsCategoryId)) throw new Error("モデレーション設置先が不正");
   if(formatDurationJa(90061000)!=="1日 1時間 1分"||formatDurationJa(60000)!=="1分") throw new Error("在籍期間表示が不正");
@@ -3052,6 +3092,128 @@ async function moderationStatusText(){
       +" top="+(top?top[0]+":"+top[1]:"-"));
   }
   return parts.join(" | ");
+}
+
+// ---- Server Stats（本店・2号店・dev鯖） ----
+// カテゴリ「📊 Server Stats 📊」配下のボイスチャンネル名で数を表示する。
+// 入れないよう@everyoneは接続拒否・閲覧許可。更新は10分間隔（改名制限対策）で、
+// 数が変わったチャンネルだけ改名する。作成直後は正しい名前で作る。
+function serverStatsStore(){
+  if(!vending.config) vending.config={};
+  if(!isPlainObject(vending.config.serverStats)) vending.config.serverStats={};
+  return vending.config.serverStats;
+}
+async function fetchAllGuildMembers(guildId){
+  const out=[]; let after=null;
+  for(let page=0; page<20; page++){
+    const list=await api("GET","/guilds/"+guildId+"/members?limit=1000"+(after?"&after="+after:""));
+    if(!Array.isArray(list)||!list.length) break;
+    out.push(...list);
+    if(list.length<1000) break;
+    after=list[list.length-1].user&&list[list.length-1].user.id;
+    if(!after) break;
+  }
+  return out;
+}
+const serverStatsLastUpdate=new Map(); // guildId -> 最後に更新した時刻
+const serverStatsTimers=new Map(); // guildId -> 予約タイマー
+async function ensureServerStats(guildId){
+  const gid=String(guildId);
+  if(!SERVER_STATS_GUILD_IDS.includes(gid)) return null;
+  const store=serverStatsStore();
+  if(!isPlainObject(store[gid])) store[gid]={categoryId:null,channels:{},values:{}};
+  const saved=store[gid];
+  if(!isPlainObject(saved.channels)) saved.channels={};
+  if(!isPlainObject(saved.values)) saved.values={};
+  let channels=await api("GET","/guilds/"+gid+"/channels");
+  if(!Array.isArray(channels)) channels=[];
+  let category=saved.categoryId?channels.find(c=>String(c.id)===String(saved.categoryId)&&c.type===4):null;
+  if(!category) category=channels.find(c=>c.type===4&&c.name===SERVER_STATS_CATEGORY_NAME)||null;
+  let createdCategory=false;
+  if(!category){
+    category=await api("POST","/guilds/"+gid+"/channels",{name:SERVER_STATS_CATEGORY_NAME,type:4,position:0,
+      permission_overwrites:withBotChannelOverwrite([{id:gid,type:0,allow:"1024",deny:"0"}],botUserId)});
+    channels.push(category); createdCategory=true;
+    console.log("Server Statsカテゴリ作成: "+gid+" "+category.id);
+  }
+  saved.categoryId=category.id;
+  // 既存の統計チャンネルを特定する（保存ID優先、無ければカテゴリ配下の名前で拾う）
+  const found={};
+  for(const def of SERVER_STATS_DEFS){
+    let ch=saved.channels[def.key]?channels.find(c=>String(c.id)===String(saved.channels[def.key])):null;
+    if(!ch) ch=channels.find(c=>String(c.parent_id||"")===String(category.id)&&c.type===2
+      &&String(c.name||"").startsWith(def.label+":"))||null;
+    if(ch) found[def.key]=ch;
+  }
+  // 数を数える。未作成分は作成後にチャンネル数へ含まれるため先に足す。
+  const missing=SERVER_STATS_DEFS.filter(d=>!found[d.key]).length;
+  const [guild,roles,members]=await Promise.all([
+    api("GET","/guilds/"+gid+"?with_counts=true").catch(()=>null),
+    api("GET","/guilds/"+gid+"/roles").catch(()=>[]),
+    fetchAllGuildMembers(gid).catch(e=>{ console.error("Server Statsメンバー取得失敗 "+gid+":",e.message); return []; }),
+  ]);
+  const counts=serverStatsCounts({
+    approximateMemberCount:guild&&guild.approximate_member_count,
+    channelCount:channels.length+missing,
+    roleCount:Array.isArray(roles)?roles.length:0,
+    members,
+  });
+  for(let i=0;i<SERVER_STATS_DEFS.length;i++){
+    const def=SERVER_STATS_DEFS[i];
+    const name=serverStatsChannelName(def.key,counts[def.key]);
+    let ch=found[def.key];
+    if(!ch){
+      ch=await api("POST","/guilds/"+gid+"/channels",{name,type:2,parent_id:category.id,position:i,
+        permission_overwrites:withBotChannelOverwrite([{id:gid,type:0,allow:"1024",deny:"1048576"}],botUserId)});
+      channels.push(ch);
+      console.log("Server Statsチャンネル作成: "+gid+" "+name);
+    }else if(ch.name!==name||String(ch.parent_id||"")!==String(category.id)){
+      ch=await api("PATCH","/channels/"+ch.id,{name,parent_id:category.id,position:i});
+    }
+    saved.channels[def.key]=ch.id;
+    saved.values[def.key]=counts[def.key];
+  }
+  if(createdCategory){
+    // 一番上へ。既存カテゴリは相対順のまま連番にし直す（触らない指定カテゴリは除く）。
+    try{
+      const cats=channels.filter(c=>c.type===4&&String(c.id)!==String(category.id)
+        &&!BOT_OVERWRITE_SKIP_CATEGORY_IDS.has(String(c.id)))
+        .sort((a,b)=>(a.position-b.position)||(BigInt(a.id)<BigInt(b.id)?-1:1));
+      const payload=[{id:category.id,position:0},...cats.map((c,i)=>({id:c.id,position:i+1}))];
+      await api("PATCH","/guilds/"+gid+"/channels",payload);
+    }catch(e){ console.error("Server Statsカテゴリ並べ替え失敗 "+gid+":",e.message); }
+  }
+  saved.updatedAt=Date.now();
+  serverStatsLastUpdate.set(gid,Date.now());
+  saveVending();
+  return counts;
+}
+async function ensureAllServerStats(){
+  const parts=[];
+  for(const gid of SERVER_STATS_GUILD_IDS){
+    try{
+      const counts=await ensureServerStats(gid);
+      parts.push(gid+" "+SERVER_STATS_DEFS.map(d=>d.key+"="+counts[d.key]).join(" "));
+    }catch(e){
+      console.error("Server Stats更新失敗 "+gid+":",e.message);
+      parts.push(gid+" error="+e.message);
+    }
+  }
+  return parts.join(" | ");
+}
+// 入退室・チャンネル増減のたびに即改名すると制限に当たるため、
+// 前回更新から10分経つまでは予約だけしてまとめて更新する。
+function scheduleServerStats(guildId){
+  const gid=String(guildId||"");
+  if(!SERVER_STATS_GUILD_IDS.includes(gid)) return;
+  if(serverStatsTimers.has(gid)) return;
+  const wait=Math.max(0,SERVER_STATS_UPDATE_MS-(Date.now()-(serverStatsLastUpdate.get(gid)||0)));
+  const timer=setTimeout(()=>{
+    serverStatsTimers.delete(gid);
+    withVendingLock(()=>ensureServerStats(gid)).catch(e=>console.error("Server Stats更新失敗 "+gid+":",e.message));
+  },wait);
+  if(timer.unref) timer.unref();
+  serverStatsTimers.set(gid,timer);
 }
 
 
@@ -7461,13 +7623,16 @@ function connect() {
       }
       const tcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
       if (tcfg && d.parent_id === tcfg.categoryId) await notifyTicketOwner("チケットが開かれたよ：<#" + d.id + ">（" + d.name + "）");
+      if (!SERVER_STATS_DEFS.some(def => String(d.name || "").startsWith(def.label + ":")) && d.name !== SERVER_STATS_CATEGORY_NAME) scheduleServerStats(d.guild_id);
     } else if (op === 0 && t === "CHANNEL_UPDATE") {
       ticketChannelParents.set(d.id, d.parent_id || null);
       await syncJissekiChannelName(d);
     } else if (op === 0 && t === "CHANNEL_DELETE") {
       ticketChannelParents.delete(d.id);
       try{ const st=supportTicketStore()[d.id]; if(st&&!st.closedAt){ st.closedAt=Date.now(); st.closeReason=st.closeReason||"channel-deleted"; saveVending(); } }catch(e){}
+      scheduleServerStats(d.guild_id);
     } else if (op === 0 && t === "GUILD_MEMBER_ADD") {
+      scheduleServerStats(d.guild_id);
       if (d.user && BANNED_USER_IDS.has(String(d.user.id))) {
         try { await banBannedUser(d.guild_id, d.user.id); }
         catch (e) { console.error("入室禁止対象の即BANに失敗 guild=" + d.guild_id + ": " + e.message); }
@@ -7476,6 +7641,7 @@ function connect() {
         catch (e) { console.error("入室ログ・招待記録に失敗 guild=" + d.guild_id + ": " + e.message); }
       }
     } else if (op === 0 && t === "GUILD_MEMBER_REMOVE") {
+      scheduleServerStats(d.guild_id);
       try { await withVendingLock(() => handleMemberLeaveLog(d)); }
       catch (e) { console.error("退室ログに失敗 guild=" + d.guild_id + ": " + e.message); }
     } else if (op === 0 && (t === "INVITE_CREATE" || t === "INVITE_DELETE")) {
@@ -7542,6 +7708,8 @@ function connect() {
             result = await withVendingLock(() => smmControlImport());
           } else if (cmd.action === "moderation-status") {
             result = await withVendingLock(async () => { await ensureModerationSetup(); return moderationStatusText(); });
+          } else if (cmd.action === "server-stats") {
+            result = await withVendingLock(() => ensureAllServerStats());
           } else if (cmd.action === "cleanup-order") {
             // テスト注文の後片付け: 未入金(waiting・everPaidなし)注文だけ対象。
             // 注文レコード・チケット・両店の購入ログを消し、実績数を数え直す。
@@ -8210,6 +8378,9 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setInterval(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),60*60*1000);
   setTimeout(()=>withVendingLock(()=>refreshSmmPanels()).catch(()=>{}),25000);
   setTimeout(()=>withVendingLock(()=>ensureModerationSetup()).catch(()=>{}),27000);
+  // Server Stats（本店・2号店・dev鯖）: 起動時に設置し、以降10分ごとに更新
+  setTimeout(()=>withVendingLock(()=>ensureAllServerStats()).then(r=>console.log("Server Stats: "+r)).catch(e=>console.error("Server Stats失敗:",e.message)),33000);
+  setInterval(()=>withVendingLock(()=>ensureAllServerStats()).catch(()=>{}),SERVER_STATS_UPDATE_MS);
   // 公式サイト表示用の実績数を起動直後に数え直す（以降は実績投稿のたびに更新）
   setTimeout(()=>scheduleJissekiCount(),35000);
   setInterval(()=>{ for(const gid of SHOP_GUILD_IDS) withVendingLock(()=>refreshInviteCache(gid)).catch(()=>{}); },10*60*1000);
