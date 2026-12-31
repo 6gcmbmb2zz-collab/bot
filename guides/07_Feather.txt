@@ -645,7 +645,7 @@ iPhone の機種名と iOS のバージョン（「設定」→「一般」→�
 
 運営へ相談する（Discord）↗
 
-https://discord.gg/6psEP5qZ
+https://discord.gg/vbJ9Buc9
 リンクが開けない場合は、Discord で運営へ直接メッセージをお送りください。
 
 禁止送らないでください
@@ -717,7 +717,7 @@ https://github.com/claration/feather/wiki/Troubleshooting
 手順で止まってしまったときは、エラー画面のスクリーンショットを添えてこちらへご連絡ください。
 
 Discord を開く ↗
-https://discord.gg/6psEP5qZ
+https://discord.gg/vbJ9Buc9
 URLをコピー
 
 Feather を名乗る別のサイトからダウンロードしないでください。公式の配布先は上の GitHub だけです。署名サイトも、このガイドに書かれた UDIDSign 以外は使わないでください。
