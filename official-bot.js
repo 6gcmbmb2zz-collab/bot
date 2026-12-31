@@ -614,42 +614,243 @@ function publicProductsPayload(data, categories) {
   const st = data && data.config && data.config.supportStatus; const skey = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
   return { updatedAt: new Date().toISOString(), categories: cats, products, jisseki: publicJissekiCount(data), supportStatus: { key: skey, label: SUPPORT_STATUS_LABELS[skey], message: SUPPORT_STATUS_MESSAGES[skey], updatedAt: (st && st.updatedAt) || null } };
 }
+
+// ---- 公式サイト注文（Discord OAuth2 identify → 2号店チケット）----
+// client secretはRailway環境変数 DISCORD_CLIENT_SECRET のみに置く。
+// サイトからは商品ID・数量・クーポンコードだけを受け取り、価格・在庫は商品マスタで再計算する。
+const WEB_ORDER_GUILD_ID=SECOND_GUILD_ID_EARLY;
+const WEB_ORDER_INVITE_URL="https://discord.gg/8RkG4Ycs2m";
+const WEB_ORDER_SITE_ORIGIN="https://ipahanbai.dpdns.org";
+const webOrderSessions=new Map(); // sessionId -> session
+const webOrderByIdempotency=new Map(); // idempotencyKey -> sessionId
+function webOrderConfig(){
+  return {
+    clientId:String(process.env.DISCORD_CLIENT_ID||"1581236853061980183").trim(),
+    clientSecret:String(process.env.DISCORD_CLIENT_SECRET||"").trim(),
+    redirectUri:String(process.env.DISCORD_OAUTH_REDIRECT_URI||"https://bot-production-ef67d1d6.up.railway.app/oauth/callback").trim(),
+  };
+}
+function normalizeWebOrderItems(raw,products){
+  if(!Array.isArray(raw)||!raw.length||raw.length>30) return {error:"カートが空です。"};
+  const agg=new Map();
+  for(const row of raw){
+    if(!row||typeof row!=="object") return {error:"カート内容が不正です。"};
+    const qty=Number(row.qty);
+    if(!Number.isInteger(qty)||qty<1||qty>99) return {error:"個数は1〜99で入力してください。"};
+    const parts=String(row.id||"").split("|").map(x=>x.trim()).filter(Boolean);
+    if(!parts.length||parts.length>10) return {error:"商品IDが不正です。"};
+    for(const id of parts){
+      const product=(products||{})[id];
+      if(!product||!(Number(product.price)>0)) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
+      agg.set(id,(agg.get(id)||0)+qty);
+      if(agg.get(id)>99) return {error:"個数は1〜99で入力してください。"};
+    }
+  }
+  if(agg.size>20) return {error:"商品の種類が多すぎます。"};
+  return {items:[...agg.entries()].map(([id,qty])=>({id,qty}))};
+}
+function priceWebOrder(items,products,coupon){
+  const entries=items.map(x=>({p:products[x.id],qty:x.qty,price:Number(products[x.id].price)}));
+  const grossTotal=entries.reduce((sum,e)=>sum+e.price*e.qty,0);
+  const couponDiscount=couponDiscountAmount(grossTotal,coupon);
+  return {entries,grossTotal,couponDiscount,total:grossTotal-couponDiscount};
+}
+function escapeHtmlWeb(x){return String(x||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function webOrderPage(title,bodyHtml){
+  return "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"+escapeHtmlWeb(title)+"</title>"
+    +"<style>body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#f6f7fb;color:#171923}main{max-width:560px;margin:48px auto;padding:28px;background:#fff;border:1px solid #ddd;border-radius:16px}h1{font-size:24px}p{line-height:1.8}a.btn{display:inline-block;background:#5865f2;color:#fff;text-decoration:none;font-weight:700;padding:14px 20px;border-radius:10px;margin:8px 8px 8px 0}a.sub{background:#eef0ff;color:#26308f}</style></head><body><main><h1>"+escapeHtmlWeb(title)+"</h1>"+bodyHtml+"</main></body></html>";
+}
+function cleanupWebOrderSessions(now){
+  for(const [id,s] of webOrderSessions){
+    if(s.expiresAt<now&&!s.completedAt){webOrderSessions.delete(id);if(webOrderByIdempotency.get(s.idempotencyKey)===id)webOrderByIdempotency.delete(s.idempotencyKey);}
+    else if(s.completedAt&&now-s.completedAt>60*60*1000){webOrderSessions.delete(id);if(webOrderByIdempotency.get(s.idempotencyKey)===id)webOrderByIdempotency.delete(s.idempotencyKey);}
+  }
+}
+async function createWebOrderTicket(session,user){
+  normalizeVending(); await expireWaitingOrders();
+  const userId=String(user.id);
+  const existingWeb=Object.values(vending.orders).find(o=>o.source==="web"&&String(o.userId)===userId&&String(o.guildId)===WEB_ORDER_GUILD_ID&&(o.status==="waiting"||o.status==="confirming"));
+  if(existingWeb) return {order:existingWeb,existing:true};
+  const cfg=guildVendingConfig(WEB_ORDER_GUILD_ID)||{};
+  if(!cfg.categoryId) throw new Error("2号店の注文チケット設定が未完了です。");
+  const paymentText=cfg.paymentText&&/https?:\/\//.test(cfg.paymentText)?cfg.paymentText:"";
+  const couponCode=session.couponCode?normalizeCouponCode(session.couponCode):null;
+  const coupon=couponCode?usableCoupon(couponCode):null;
+  if(couponCode&&!coupon) throw new Error("クーポンが使えなくなりました。サイトに戻って、もう一度お試しください。");
+  const priced=priceWebOrder(session.items,vending.products,coupon);
+  if(priced.total>0&&!paymentText) throw new Error("支払いリンクが未設定です。運営にご連絡ください。");
+  const counts=vendingWaitingCounts(session.idempotencyKey);
+  if(priced.entries.some(e=>vendingAvailable(e.p,counts)<e.qty)) throw new Error("売り切れた商品が含まれています。サイトに戻って選び直してください。");
+  vending.seq+=1; const orderId=String(vending.seq); let ch;
+  try{
+    const roles=await api("GET","/guilds/"+WEB_ORDER_GUILD_ID+"/roles").catch(()=>[]);
+    const overwrites=withBotChannelOverwrite([{id:WEB_ORDER_GUILD_ID,type:0,allow:"0",deny:"1024"},{id:userId,type:1,allow:"3072",deny:"0"}],botUserId);
+    if(cfg.notifyUserId&&String(cfg.notifyUserId)!==userId) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
+    for(const r of roles) if(r.id!==WEB_ORDER_GUILD_ID&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    ch=await api("POST","/guilds/"+WEB_ORDER_GUILD_ID+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
+  }catch(e){vending.seq-=1;throw e;}
+  vending.orders[orderId]={id:orderId,guildId:WEB_ORDER_GUILD_ID,channelId:ch.id,userId,source:"web",
+    productIds:priced.entries.map(e=>e.p.id),productName:priced.entries.map(e=>e.p.name+"×"+e.qty).join("、"),
+    permanentIds:[],permanentFee:0,quantities:priced.entries.map(e=>e.qty),isTest:false,price:priced.total,
+    pendingAmount:priced.total,pendingSince:Date.now(),paidAmount:0,everPaid:false,paymentType:"money",paypayLink:"",
+    status:"waiting",createdAt:Date.now(),processedCheckoutIds:[session.idempotencyKey],
+    couponCode:coupon?couponCode:null,couponDiscount:priced.couponDiscount,itemSnapshots:priced.entries.map(snapshotEntry)};
+  if(coupon){coupon.reservedOrderId=orderId;coupon.reservedBy=userId;}
+  if(!saveVending()){delete vending.orders[orderId];if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;}await api("DELETE","/channels/"+ch.id).catch(()=>{});throw new Error("保存に失敗しました。もう一度お試しください。");}
+  const itemLines=[...priced.entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円（単価"+e.price+"円）"),...(coupon?["- **クーポン（"+couponLabel(coupon)+"）**：-"+priced.couponDiscount+"円"]:[])];
+  const payGuide=priced.total>0
+    ? "\n\n**お支払い**\n1. 下のリンクをタップしてください\n"+paymentText+"\n2. 金額に「"+priced.total+"」と入力して送金してください\n3. 送金できたら、あなたのPayPayのIDまたは名前をこのチケットに書いてください\n\nマネーライトでお支払いの場合は、合計に20%が加算されます。その場合は送金前にこのチケットでお知らせください。"
+    : "\n\nお支払いはありません。運営が確認してご案内いたします。";
+  const content="<@"+userId+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" 公式サイトからのご注文ありがとうございます。\n\n"+itemLines.join("\n")
+    +"\n\n**合計**："+priced.total+"円（PayPayマネー）\n**注文番号**："+orderId+payGuide+"\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
+  const buttons=ticketPanelComponents([
+    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+priced.total},
+    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
+    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]);
+  const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean).map(String))],parse:[]};
+  try{await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:allowed});}
+  catch(e){console.error("Web注文文投稿失敗",e.message);await api("POST","/channels/"+ch.id+"/messages",{content:"注文を受け付けました。合計"+priced.total+"円／注文番号"+orderId,components:buttons,allowed_mentions:allowed}).catch(()=>{});}
+  await postVendingLogAll({embeds:[{title:"自販機ログ（公式サイト・2号店）",color:0x8F8CC3,fields:[
+    {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
+    {name:"商品",value:itemLines.join("\n").slice(0,1024)},{name:"合計",value:priced.total+"円（PayPayマネー）",inline:true}],timestamp:new Date().toISOString()}]},WEB_ORDER_GUILD_ID);
+  return {order:vending.orders[orderId],existing:false};
+}
 function startPublicProductsServer() {
   if (process.argv.includes("--self-test")) return null;
   const port = Number(process.env.PORT) || 3000;
   const hits = new Map(); // ip -> {count, resetAt} 簡易レート制限（120回/分）
-  const server = http.createServer((req, res) => {
+  const webOrderStartHits=new Map();
+  const server = http.createServer(async (req, res) => {
     const headers = {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
       "Cache-Control": "public, max-age=30",
       "Content-Type": "application/json; charset=utf-8",
       "X-Content-Type-Options": "nosniff",
     };
-    const send = (status, obj) => {
+    const send = (status, obj, extra) => {
       const body = JSON.stringify(obj);
-      res.writeHead(status, Object.assign({}, headers, { "Content-Length": Buffer.byteLength(body) }));
+      res.writeHead(status, Object.assign({}, headers, extra||{}, { "Content-Length": Buffer.byteLength(body) }));
       res.end(req.method === "HEAD" ? undefined : body);
     };
+    const sendHtml=(status,html)=>{
+      res.writeHead(status,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Length":Buffer.byteLength(html)});
+      res.end(html);
+    };
     try {
-      if (req.method === "OPTIONS") { res.writeHead(204, headers); res.end(); return; }
-      if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
+      let url; try { url = new URL(req.url || "/", "http://localhost"); } catch (e) { url=new URL("/","http://localhost"); }
+      const pathname=url.pathname;
+      const origin=String(req.headers.origin||"");
+      const isWebOrder=pathname.startsWith("/api/web-order/")||pathname==="/oauth/callback";
+      if (req.method === "OPTIONS") {
+        const cors=isWebOrder?{"Access-Control-Allow-Origin":origin===WEB_ORDER_SITE_ORIGIN?origin:"null","Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type","Vary":"Origin"}:headers;
+        res.writeHead(204,cors); res.end(); return;
+      }
       const now = Date.now();
       const ip = String((req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "unknown");
       let hit = hits.get(ip);
       if (!hit || hit.resetAt <= now) { hit = { count: 0, resetAt: now + 60000 }; hits.set(ip, hit); }
       if (++hit.count > 120) { send(429, { error: "too many requests" }); return; }
       if (hits.size > 10000) { for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k); }
-      let pathname = "/";
-      try { pathname = new URL(req.url || "/", "http://localhost").pathname; } catch (e) {}
+      cleanupWebOrderSessions(now);
+
+      if(pathname==="/api/web-order/start"){
+        const cors={"Access-Control-Allow-Origin":origin===WEB_ORDER_SITE_ORIGIN?origin:"null","Vary":"Origin","Cache-Control":"no-store"};
+        if(req.method!=="POST"){send(405,{error:"method not allowed"},cors);return;}
+        if(origin!==WEB_ORDER_SITE_ORIGIN){send(403,{error:"origin not allowed"},cors);return;}
+        let startHit=webOrderStartHits.get(ip);
+        if(!startHit||startHit.resetAt<=now){startHit={count:0,resetAt:now+10*60*1000};webOrderStartHits.set(ip,startHit);}
+        if(++startHit.count>10){send(429,{error:"注文の開始が多すぎます。少し待ってからお試しください。"},cors);return;}
+        const cfg=webOrderConfig();
+        if(!cfg.clientSecret){send(503,{error:"Discord注文は準備中です。注文内容をコピーして運営にDMで送ってください。"},cors);return;}
+        let raw=""; let tooLarge=false;
+        for await(const chunk of req){raw+=chunk;if(raw.length>16384){tooLarge=true;break;}}
+        if(tooLarge){send(413,{error:"カート内容が大きすぎます。"},cors);return;}
+        let body; try{body=JSON.parse(raw||"{}");}catch(e){send(400,{error:"カート内容が不正です。"},cors);return;}
+        const idempotencyKey=String(body.idempotencyKey||"");
+        if(!/^[A-Za-z0-9_-]{16,80}$/.test(idempotencyKey)){send(400,{error:"注文キーが不正です。"},cors);return;}
+        normalizeVending();
+        const normalized=normalizeWebOrderItems(body.items,vending.products);
+        if(normalized.error){send(400,{error:normalized.error},cors);return;}
+        const couponCode=body.couponCode?normalizeCouponCode(body.couponCode):null;
+        if(couponCode&&!usableCoupon(couponCode)){send(400,{error:couponUnavailableMessage(couponCode)},cors);return;}
+        const cartHash=require("crypto").createHash("sha256").update(JSON.stringify({items:normalized.items,couponCode})).digest("hex");
+        const existingId=webOrderByIdempotency.get(idempotencyKey);
+        const existing=existingId?webOrderSessions.get(existingId):null;
+        if(existing&&existing.cartHash===cartHash){
+          if(existing.completedAt&&existing.ticketUrl){send(200,{ticketUrl:existing.ticketUrl,existing:true},cors);return;}
+          if(existing.expiresAt>now){send(200,{oauthUrl:"/api/web-order/oauth?session="+encodeURIComponent(existing.id)},cors);return;}
+        }
+        if(existing&&existing.cartHash!==cartHash){send(409,{error:"同じ注文キーで内容が変わっています。ページを再読み込みしてください。"},cors);return;}
+        const session={id:require("crypto").randomBytes(24).toString("base64url"),state:require("crypto").randomBytes(32).toString("base64url"),
+          items:normalized.items,couponCode,idempotencyKey,cartHash,createdAt:now,expiresAt:now+15*60*1000,completedAt:null,ticketUrl:null,orderId:null};
+        webOrderSessions.set(session.id,session); webOrderByIdempotency.set(idempotencyKey,session.id);
+        send(200,{oauthUrl:"/api/web-order/oauth?session="+encodeURIComponent(session.id)},cors); return;
+      }
+      if(pathname==="/api/web-order/oauth"){
+        if(req.method!=="GET"){send(405,{error:"method not allowed"});return;}
+        const session=webOrderSessions.get(String(url.searchParams.get("session")||""));
+        if(!session||session.expiresAt<=now){sendHtml(410,webOrderPage("注文の有効期限が切れました","<p>公式サイトに戻って、もう一度「Discordで注文する」を押してください。</p><p><a class=\"btn\" href=\""+WEB_ORDER_SITE_ORIGIN+"\">公式サイトに戻る</a></p>"));return;}
+        if(session.completedAt&&session.ticketUrl){sendHtml(200,webOrderPage("注文を受け付けました","<p>チケットを作成済みです。</p><p><a class=\"btn\" href=\""+escapeHtmlWeb(session.ticketUrl)+"\">チケットを開く</a></p>"));return;}
+        const cfg=webOrderConfig();
+        if(!cfg.clientSecret){sendHtml(503,webOrderPage("Discord注文は準備中です","<p>注文内容をコピーして運営にDMで送ってください。</p>"));return;}
+        const auth=new URL("https://discord.com/oauth2/authorize");
+        auth.searchParams.set("client_id",cfg.clientId); auth.searchParams.set("redirect_uri",cfg.redirectUri);
+        auth.searchParams.set("response_type","code"); auth.searchParams.set("scope","identify"); auth.searchParams.set("state",session.state);
+        res.writeHead(302,{Location:auth.toString(),"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}); res.end(); return;
+      }
+      if(pathname==="/oauth/callback"){
+        if(req.method!=="GET"){send(405,{error:"method not allowed"});return;}
+        const state=String(url.searchParams.get("state")||"");
+        const session=[...webOrderSessions.values()].find(s=>s.state===state);
+        if(!session){sendHtml(400,webOrderPage("注文を確認できませんでした","<p>公式サイトに戻って、もう一度お試しください。</p><p><a class=\"btn\" href=\""+WEB_ORDER_SITE_ORIGIN+"\">公式サイトに戻る</a></p>"));return;}
+        if(session.completedAt&&session.ticketUrl){sendHtml(200,webOrderPage("注文を受け付けました","<p>チケットを作成済みです。</p><p><a class=\"btn\" href=\""+escapeHtmlWeb(session.ticketUrl)+"\">チケットを開く</a></p>"));return;}
+        if(session.expiresAt<=now){sendHtml(410,webOrderPage("注文の有効期限が切れました","<p>公式サイトに戻って、もう一度お試しください。</p>"));return;}
+        const code=String(url.searchParams.get("code")||"");
+        if(!code){sendHtml(400,webOrderPage("Discord認証が完了しませんでした","<p>公式サイトに戻って、もう一度お試しください。</p>"));return;}
+        const cfg=webOrderConfig();
+        const tokenRes=await fetch("https://discord.com/api/v10/oauth2/token",{method:"POST",
+          headers:{"Content-Type":"application/x-www-form-urlencoded"},
+          body:new URLSearchParams({client_id:cfg.clientId,client_secret:cfg.clientSecret,grant_type:"authorization_code",code,redirect_uri:cfg.redirectUri}),
+          signal:AbortSignal.timeout(15000)});
+        const tokenData=await tokenRes.json().catch(()=>null);
+        if(!tokenRes.ok||!tokenData||!tokenData.access_token) throw new Error("Discord OAuth token exchange failed: "+tokenRes.status);
+        const userRes=await fetch("https://discord.com/api/v10/users/@me",{headers:{Authorization:"Bearer "+tokenData.access_token},signal:AbortSignal.timeout(15000)});
+        const user=await userRes.json().catch(()=>null);
+        if(!userRes.ok||!user||!/^\d{15,20}$/.test(String(user.id||""))) throw new Error("Discord user fetch failed: "+userRes.status);
+        let member=null;
+        try{member=await api("GET","/guilds/"+WEB_ORDER_GUILD_ID+"/members/"+user.id);}
+        catch(e){
+          if(!String(e.message).includes("404")) throw e;
+          session.state=require("crypto").randomBytes(32).toString("base64url"); session.expiresAt=Date.now()+15*60*1000;
+          sendHtml(200,webOrderPage("先に2号店へ参加してください",
+            "<p>注文チケットを作るには、dev総合ショップ2号店への参加が必要です。</p>"
+            +"<p><a class=\"btn\" href=\""+WEB_ORDER_INVITE_URL+"\">2号店に参加する</a>"
+            +"<a class=\"btn sub\" href=\"/api/web-order/oauth?session="+encodeURIComponent(session.id)+"\">参加後に注文を続ける</a></p>"
+            +"<p>参加できたら、このページに戻って「参加後に注文を続ける」を押してください。</p>")); return;
+        }
+        if(!member) throw new Error("member check failed");
+        const result=await createWebOrderTicket(session,user);
+        const ticketUrl="https://discord.com/channels/"+WEB_ORDER_GUILD_ID+"/"+result.order.channelId;
+        session.completedAt=Date.now(); session.ticketUrl=ticketUrl; session.orderId=result.order.id;
+        sendHtml(200,webOrderPage(result.existing?"開いている注文チケットがあります":"注文を受け付けました",
+          "<p>"+(result.existing?"すでに開いている注文チケットがあります。そちらで対応いたします。":"2号店に注文チケットを作成しました。お支払いの案内をチケットに投稿しています。")+"</p>"
+          +"<p><a class=\"btn\" href=\""+escapeHtmlWeb(ticketUrl)+"\">チケットを開く</a></p>")); return;
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
       if (pathname === "/status.json" || pathname === "/api/status") { send(200, { supportStatus: currentSupportStatus(), jisseki: publicJissekiCount(vending) }); return; }
       if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, healthLog.payload()); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
     } catch (e) {
       console.error("公開API処理に失敗:", e.message);
-      try { send(500, { error: "internal error" }); } catch (e2) {}
+      try {
+        if(String(req.url||"").includes("/oauth/callback")||String(req.url||"").includes("/api/web-order/oauth"))
+          sendHtml(500,webOrderPage("注文を作成できませんでした","<p>"+escapeHtmlWeb(e.message)+"</p><p>注文内容をコピーして運営にDMで送る方法もご利用いただけます。</p><p><a class=\"btn\" href=\""+WEB_ORDER_SITE_ORIGIN+"\">公式サイトに戻る</a></p>"));
+        else send(500, { error: "internal error" });
+      } catch (e2) {}
     }
   });
   server.on("error", (e) => console.error("公開APIサーバー起動失敗（botは続行）:", e.message));
@@ -881,6 +1082,12 @@ if (process.argv.includes("--self-test")) {
   const backupEnvelope=createBackupEnvelope(backupTestFiles,backupTestKey,"2026-01-01T00:00:00.000Z");
   if(backupEnvelope.version!==1||backupEnvelope.bot!=="official-bot"||backupEnvelope.algorithm!=="AES-256-GCM") throw new Error("バックアップ封筒が不正");
   if(JSON.stringify(decryptBackupEnvelope(backupEnvelope,backupTestKey))!==JSON.stringify(backupTestFiles)) throw new Error("バックアップ暗号化・復号の往復が不正");
+  const webItems=normalizeWebOrderItems([{id:"a|b",qty:2},{id:"a",qty:1}],{a:{id:"a",name:"A",price:300},b:{id:"b",name:"B",price:100}});
+  if(webItems.error||webItems.items.length!==2||webItems.items.find(x=>x.id==="a").qty!==3) throw new Error("Web注文の商品ID展開が不正");
+  if(!normalizeWebOrderItems([{id:"unknown",qty:1}],{a:{id:"a",name:"A",price:300}}).error) throw new Error("Web注文で不明商品を受け付けている");
+  const webPriced=priceWebOrder(webItems.items,{a:{id:"a",name:"A",price:300},b:{id:"b",name:"B",price:100}},{type:"yen",value:100});
+  if(webPriced.grossTotal!==1100||webPriced.couponDiscount!==100||webPriced.total!==1000) throw new Error("Web注文の価格・クーポン再計算が不正");
+  if(WEB_ORDER_GUILD_ID!=="1582929983246967015"||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の2号店・コールバック設定が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
 }
