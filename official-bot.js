@@ -117,7 +117,7 @@ const COMMANDS = [
   },
   {
     name: "panel",
-    description: "導入ガイド・リンク・返信ボタンを投稿する（管理者のみ）",
+    description: "チケットのボタン全部を投稿する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
   },
@@ -317,9 +317,31 @@ const REMOVED_GUIDE_BUTTON_IDS=new Set(["guide-file:01_SideInstaller.html","guid
 function guidePanelComponents(){return [{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
 function paypayLinkButton(){return {type:2,style:2,label:"リンク（運営のみ）",custom_id:"panel-paypay-link-post"};}
-// /panel の単独パネル。ガイド3件の下にリンク・返信を置く（どちらも運営のみ押下可）。
-// チケットを開いた直後のパネルでは、定型文の行にリンクを置く。
-function panelCommandComponents(){return [guidePanelComponents()[0],{type:1,components:[paypayLinkButton(),ticketReplyButton()]}];}
+// /panel の単独パネル。チケットを開いた直後のパネルに書かれているボタンを全部出す。
+// 注文チケットでは入金確認・キャンセル・チケット削除・追加注文・返信・定型文・リンク・ガイド、
+// 問い合わせチケットではチケットを閉じる・返信・定型文・リンク・ガイドを出す。
+// 運営のみのボタンは、既存ハンドラ側の運営チェックをそのまま使う。
+function orderTicketPanelFirstRow(order){
+  const pending=order.pendingAmount!=null?order.pendingAmount:Math.max(0,(order.price||0)-(order.paidAmount||0));
+  return [
+    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+order.id+":"+pending},
+    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+order.id},
+    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()];
+}
+function supportTicketPanelFirstRow(){
+  return [{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()];
+}
+function panelCommandComponents(order,isSupportTicket){
+  if(order){
+    const rows=ticketPanelComponents(orderTicketPanelFirstRow(order));
+    if(isSupportTicket) rows.push({type:1,components:[supportTicketPanelFirstRow()[0]]});
+    if((order.status==="paid"||order.everPaid)&&(order.paidPermanentIds||order.permanentIds||[]).length&&rows.length<5)
+      rows.push({type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id}]});
+    return rows;
+  }
+  return ticketPanelComponents(supportTicketPanelFirstRow());
+}
 // 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移し、
 // 定型文・入金確認ボタンは削除済み（2026-12-31）。導入サポート案内も
 // ガイド3件（新導入・SideStore修正版・Feather）と被るため削除済み。
@@ -925,11 +947,7 @@ async function createWebOrderTicket(session,user){
     : "\n\nお支払いはありません。運営が確認してご案内いたします。";
   const content="<@"+userId+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" 公式サイトからのご注文ありがとうございます。\n\n"+itemLines.join("\n")
     +"\n\n**合計**："+priced.total+"円（PayPayマネー）\n**注文番号**："+orderId+payGuide+"\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
-  const buttons=ticketPanelComponents([
-    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+priced.total},
-    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
-    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
-    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]);
+  const buttons=ticketPanelComponents(orderTicketPanelFirstRow({id:orderId,pendingAmount:priced.total}));
   const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean).map(String))],parse:[]};
   try{await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:allowed});}
   catch(e){console.error("Web注文文投稿失敗",e.message);await api("POST","/channels/"+ch.id+"/messages",{content:"注文を受け付けました。合計"+priced.total+"円／注文番号"+orderId,components:buttons,allowed_mentions:allowed}).catch(()=>{});}
@@ -1103,6 +1121,7 @@ function panelMessageCustomIds(m){
 function isPanelMessage(m,spec){
   if(!m||!m.author||!m.author.bot||!spec) return false;
   if(spec.exactContent!=null&&String(m.content||"")!==spec.exactContent) return false;
+  if(Array.isArray(spec.exactContents)&&!spec.exactContents.includes(String(m.content||""))) return false;
   const ids=panelMessageCustomIds(m);
   if((spec.customIds||[]).some(id=>ids.includes(id))) return true;
   if((spec.customIdPrefixes||[]).some(pre=>ids.some(id=>id.startsWith(pre)))) return true;
@@ -1141,7 +1160,7 @@ const PANEL_SPECS={
   ticket:{customIds:["support-ticket-open"]},
   smm:{customIds:["smm-open"]},
   admin:{customIds:["admin-announcement","admin-panel-update"]},
-  guide:{customIdPrefixes:["guide-file:"],exactContent:"ガイドパネル"},
+  guide:{customIdPrefixes:["guide-file:"],exactContents:["ガイドパネル","チケットパネル"]},
   jisseki:{customIds:["jisseki-open"]},
   vending:{customIds:["vending-panel-update"]},
   coupon:{customIds:["coupon-create","coupon-lottery-create","coupon-lottery-both-create","coupon-winners-check"]},
@@ -1172,9 +1191,16 @@ if (process.argv.includes("--self-test")) {
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
   if(guideButtons.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("ガイドパネルのボタンが不正");
   if(guideButtons.some(b=>REMOVED_GUIDE_BUTTON_IDS.has(b.custom_id))) throw new Error("削除済みガイドボタンが残っている");
-  const panelCmdButtons=panelCommandComponents().flatMap(row=>row.components);
-  if(panelCmdButtons.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド,リンク（運営のみ）,返信（運営のみ）") throw new Error("/panelパネルのボタンが不正");
-  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html,panel-paypay-link-post,ticket-reply") throw new Error("/panelパネルのcustom_idが不正");
+  const panelOrderRows=panelCommandComponents({id:99,pendingAmount:850,price:850,paidAmount:0,status:"waiting"});
+  const panelCmdButtons=panelOrderRows.flatMap(row=>row.components);
+  if(panelOrderRows.length>5||panelOrderRows.some(r=>r.components.length>5)) throw new Error("/panel注文パネルの行・ボタン数が上限を超えている");
+  if(panelCmdButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,キャンセル,チケット削除（運営のみ）,追加注文,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel注文パネルのボタンが不正");
+  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,vending-cancel:99,ticket-delete-ask,vending-open,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
+  const panelSupportButtons=panelCommandComponents().flatMap(row=>row.components);
+  if(panelSupportButtons.map(b=>b.label).join(",")!=="チケットを閉じる,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel問い合わせパネルのボタンが不正");
+  if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
+  const panelPaidButtons=panelCommandComponents({id:99,pendingAmount:0,price:850,paidAmount:850,status:"paid",everPaid:true,permanentIds:["x"]},true).flatMap(row=>row.components);
+  if(!panelPaidButtons.some(b=>b.custom_id==="support-ticket-close")||!panelPaidButtons.some(b=>b.custom_id==="vending-role-retry:99")) throw new Error("/panel入金済みパネルの追加ボタンが不正");
   if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
   if(!REMOVED_GUIDE_BUTTON_IDS.has("paypay-link-post")||REMOVED_GUIDE_BUTTON_IDS.has("panel-paypay-link-post")) throw new Error("旧リンクボタンの削除対象が不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
@@ -1297,6 +1323,7 @@ if (process.argv.includes("--self-test")) {
   if(!isPanelMessage(panelBotMsg("1","",["verify"]),PANEL_SPECS.verify)) throw new Error("認証パネル判定が不正");
   if(isPanelMessage({id:"2",content:"",author:{bot:false},components:[{type:1,components:[{custom_id:"verify"}]}]},PANEL_SPECS.verify)) throw new Error("客の投稿をパネルと誤判定");
   if(!isPanelMessage(panelBotMsg("3","ガイドパネル",["guide-file:01_SideInstaller.html"]),PANEL_SPECS.guide)) throw new Error("ガイドパネル判定が不正");
+  if(!isPanelMessage(panelBotMsg("3b","チケットパネル",["guide-file:05_Zeus.html","vending-confirm:99:850"]),PANEL_SPECS.guide)) throw new Error("チケットパネル判定が不正");
   if(isPanelMessage(panelBotMsg("4","ご注文ありがとうございます",["guide-file:01_SideInstaller.html","vending-confirm:1:100"]),PANEL_SPECS.guide)) throw new Error("注文チケット投稿をガイドパネルと誤判定");
   if(!isPanelMessage(panelBotMsg("5","",["vending-open","vending-panel-update"]),PANEL_SPECS.vending)) throw new Error("自販機パネル判定が不正");
   if(isPanelMessage(panelBotMsg("6","",["vending-open","vending-confirm:1:100"]),PANEL_SPECS.vending)) throw new Error("注文投稿を自販機パネルと誤判定");
@@ -1967,9 +1994,12 @@ async function handleAdminPanel(d) {
 }
 async function handlePanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
+  const order=Object.values(vending.orders||{}).find(o=>o&&String(o.channelId)===String(d.channel_id)&&String(o.guildId||MAIN_GUILD_ID)===String(d.guild_id));
+  const ticket=supportTicketStore()[d.channel_id];
+  const isSupportTicket=!!(ticket&&!ticket.closedAt&&String(ticket.guildId)===String(d.guild_id));
   await postPanelReplacing(d.channel_id, {
-    content: "ガイドパネル", components: panelCommandComponents() }, PANEL_SPECS.guide);
-  await replyInteraction(d, { content: "ガイドパネルを投稿したよ（古いガイドパネルがあれば消したよ）。" });
+    content: "チケットパネル", components: panelCommandComponents(order,isSupportTicket) }, PANEL_SPECS.guide);
+  await replyInteraction(d, { content: "チケットパネルを投稿したよ（古いパネルがあれば消したよ）。" });
 }
 const announcementRecent=new Map();
 const supportStatusRecent=new Map();
@@ -2661,7 +2691,7 @@ async function handleSupportTicketOpen(d){
       (target.aiChannelId?"- AI商品質問：<#"+target.aiChannelId+">\n":"")+
       "";
     await api("POST","/channels/"+ch.id+"/messages",{content,allowed_mentions:allowed,
-      components:ticketPanelComponents([{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()])});
+      components:ticketPanelComponents(supportTicketPanelFirstRow())});
     await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"});
   }catch(e){
     console.error("チケット作成失敗:",e.message);
@@ -2669,7 +2699,7 @@ async function handleSupportTicketOpen(d){
       // 初期投稿に失敗しても、開いたチケット自体は使えるよう残す
       await api("POST","/channels/"+ch.id+"/messages",{content:"<@"+user.id+"> チケットを作成しました。購入希望・ご質問の内容をこちらに書いてください。",
         allowed_mentions:{users:[user.id],parse:[]},
-        components:[{type:1,components:[{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]},ticketTemplateRow()]}).catch(()=>{});
+        components:[{type:1,components:supportTicketPanelFirstRow()},ticketTemplateRow()]}).catch(()=>{});
       await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"}).catch(()=>{});
       return;
     }
@@ -5183,11 +5213,7 @@ async function handleSmmPayModal(d){
     +"\n\n**合計**："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
     +"\n**注文番号**："+orderId+"\n**PayPayのIDまたは名前**："+paypayLink
     +"\n\n運営が入金を確認でき次第、発注いたします。少しお待ちください。";
-  const buttons=ticketPanelComponents([
-    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+t.total},
-    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
-    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
-    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]);
+  const buttons=ticketPanelComponents(orderTicketPanelFirstRow({id:orderId,pendingAmount:t.total}));
   try{ await api("POST","/channels/"+ch.id+"/messages",{content:content.slice(0,2000),components:buttons,allowed_mentions:{users:[...new Set([uid,cfg.notifyUserId].filter(Boolean))],parse:[]}}); }
   catch(e){ console.error("SNS拡散注文文投稿失敗",e.message); }
   const logLines=["- **"+productName+"**："+t.total+"円","- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")];
@@ -6949,11 +6975,7 @@ async function handleVendingPayModal(d) {
   const itemLines=[...entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円（単価"+e.price+"円）"),...permanentIds.map(id=>"- **"+vending.products[id].name+" 永久更新**："+Math.round(entries.find(e=>e.p.id===id).price*2.5)+"円（商品価格の250%）"),...(coupon?["- **クーポン（"+couponLabel(coupon)+"）**：-"+couponDiscount+"円"]:[])];
   const orderHead=(isTest?"【テスト注文】\n":"")+"<@"+userId+">"+(cfg.notifyUserId?" <@"+cfg.notifyUserId+">":"")+" ご注文ありがとうございます。\n\n";
   const orderTail="\n\n**合計**："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+"\n**注文番号**："+orderId+"\n**PayPayのIDまたは名前**："+paypayLink+"\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
-  const orderButtons=ticketPanelComponents([
-    {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+orderId+":"+total},
-    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+orderId},
-    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
-    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()]);
+  const orderButtons=ticketPanelComponents(orderTicketPanelFirstRow({id:orderId,pendingAmount:total}));
   const allowed={users:[...new Set([userId,cfg.notifyUserId].filter(Boolean))],parse:[]};
   const full=orderHead+itemLines.join("\n")+orderTail;
   try{
