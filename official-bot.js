@@ -1001,6 +1001,10 @@ if (process.argv.includes("--self-test")) {
   const replyFeather=ticketReplyText([{author:{id:"999"},content:"ガイド"},{author:{id:"111"},content:"feの署名はUDIDの後にも、fe自身で署名するんですか？"},{author:{id:"111"},content:"ipaとりこんで"}],"111",null,[]);
   if(!replyFeather.includes("Feather")||!replyFeather.includes("署名")||!replyFeather.includes("導入サポート")||replyFeather.includes("少々お待ちください。追加で")) throw new Error("返信文のFeather相談が定型文になっている");
   if(!ticketReplyText([{author:{id:"111"},content:"スポティファイはいくらですか"}],"111",null,[{name:"Spotify改造版",price:300,description:"説明文"}]).includes("300円")) throw new Error("返信文の別名価格回答が不正");
+  const pendingTest=ticketPendingMessages([{author:{id:"999"},content:"案内"},{author:{id:"111"},content:"質問1"},{author:{id:"111"},content:"質問2",attachments:[{id:"1"}]}],"111");
+  if(pendingTest.length!==2||pendingTest[0].content!=="質問1") throw new Error("未返信メッセージ抽出が不正");
+  const notifyTest=ticketReplyNotifyText({channelId:"123",guildId:"456",customerId:"111",orderId:"7"},pendingTest);
+  if(!notifyTest.includes("ticketId=123")||!notifyTest.includes("channelId=123")||!notifyTest.includes("質問2")||!notifyTest.includes("ticket-reply-send")) throw new Error("返信依頼通知文が不正");
   if(!ticketReplyText([{author:{id:"111"},content:"PayPayで支払いました"}],"111",{id:7,price:300,status:"waiting"},[]).includes("PayPayのID")) throw new Error("返信文の支払い確認が不正");
   if(!ticketReplyText([{author:{id:"111"},content:"できました、ありがとうございます"}],"111",null,[]).includes("よかった")) throw new Error("返信文の解決お礼が不正");
   const replyUnknown=ticketReplyText([{author:{id:"111"},content:"これってどうなりますか"}],"111",null,[]);
@@ -2156,31 +2160,147 @@ async function resolveTicketContext(d){
   }
   return {ticket,order,customerId};
 }
+// 返信ボタンは1号へ通知し、1号が会話を読んで公式bot名義で直接返信する。
+// 通知できない時と、5分以内に対応が無い時はパターン返信へフォールバックする。
+const TICKET_REPLY_FALLBACK_MS=5*60*1000;
+const ticketReplyFallbackTimers=new Map();
+function ticketReplyRequestStore(){
+  normalizeVending();
+  if(!isPlainObject(vending.config.ticketReplyRequests)) vending.config.ticketReplyRequests={};
+  return vending.config.ticketReplyRequests;
+}
+function ticketPendingMessages(messages,customerId){
+  const all=(Array.isArray(messages)?messages:[]).filter(m=>m&&m.author);
+  let lastOther=-1;
+  all.forEach((m,i)=>{ if(String(m.author.id)!==String(customerId)) lastOther=i; });
+  return all.slice(lastOther+1).filter(m=>String(m.author.id)===String(customerId));
+}
+function ticketReplyNotifyText(req,pending){
+  const lines=[
+    "返信ボタン：1号が直接返信してね",
+    "ticketId="+req.channelId+" channelId="+req.channelId+" guildId="+req.guildId+" customerId="+req.customerId+(req.orderId?" orderId="+req.orderId:""),
+    "未返信メッセージ:",
+  ];
+  if(pending.length){
+    for(const m of pending.slice(-10)){
+      const body=String(m.content||"").replace(/\s+/g," ").trim().slice(0,500);
+      const attach=(m.attachments||[]).length?"（添付"+m.attachments.length+"件）":"";
+      lines.push("- "+(body||"（本文なし）")+attach);
+    }
+  }else lines.push("- （新しい客発言なし。状況確認の声かけ）");
+  lines.push("返信は制御チャンネルへ公式bot名義で OFFICIAL_CONTROL_V1 {\"action\":\"ticket-reply-send\",\"channelId\":\""+req.channelId+"\",\"guildId\":\""+req.guildId+"\",\"text\":\"返信文\"} を投稿してね。");
+  lines.push("5分以内に対応が無ければパターン返信へフォールバックするよ。");
+  return lines.join("\n").slice(0,3500);
+}
+function ticketReplyProducts(){
+  return Object.values(vending.products||{}).map(x=>({...x,
+    description:(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]
+      :(String(x.category||"").startsWith("課金・サブスク代行")?"課金・サブスク代行です。IPAではありません。手数料込みの価格です。"
+      :(["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(x.category)?"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。":"")),
+    options:VENDING_OPTION_NAMES[x.name]||[]}));
+}
+async function sendPatternTicketReply(channelId,guildId,customerId,order){
+  const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
+  const sorted=[...(Array.isArray(msgs)?msgs:[])].reverse();
+  const text=ticketReplyText(sorted,customerId,order,ticketReplyProducts());
+  return api("POST","/channels/"+channelId+"/messages",{content:("<@"+customerId+"> "+text).slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
+}
+function clearTicketReplyRequest(channelId,status){
+  const store=ticketReplyRequestStore();
+  if(store[channelId]){ delete store[channelId]; saveVending(); }
+  const timer=ticketReplyFallbackTimers.get(channelId);
+  if(timer){ clearTimeout(timer); ticketReplyFallbackTimers.delete(channelId); }
+  return status;
+}
+async function runTicketReplyFallback(channelId){
+  ticketReplyFallbackTimers.delete(channelId);
+  const req=ticketReplyRequestStore()[channelId];
+  if(!req) return;
+  try{
+    const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
+    const sorted=[...(Array.isArray(msgs)?msgs:[])].reverse();
+    // 依頼後にbot・運営の発言があれば、対応済みとして何も送らない
+    const answered=sorted.some(m=>m&&m.author&&String(m.author.id)!==String(req.customerId)
+      && Date.parse(m.timestamp||"")>=Number(req.requestedAt||0));
+    if(answered){ clearTicketReplyRequest(channelId,"answered"); return; }
+    const {order,customerId}=await resolveTicketContext({channel_id:channelId,guild_id:req.guildId});
+    if(!customerId||String(customerId)!==String(req.customerId)){ clearTicketReplyRequest(channelId,"unresolved"); return; }
+    await sendPatternTicketReply(channelId,req.guildId,customerId,order);
+    clearTicketReplyRequest(channelId,"fallback");
+    try{ await notifyTicketOwner("返信ボタンのフォールバック返信を送ったよ：<#"+channelId+"> channelId="+channelId+" guildId="+req.guildId); }catch(e){}
+  }catch(e){
+    console.error("チケット返信フォールバックに失敗:",e.message);
+    // 次回起動時・再押下時に拾えるよう依頼は残し、少し待って再試行する
+    if(ticketReplyRequestStore()[channelId]) scheduleTicketReplyFallback(channelId,60000);
+  }
+}
+function scheduleTicketReplyFallback(channelId,delayMs){
+  const old=ticketReplyFallbackTimers.get(channelId);
+  if(old) clearTimeout(old);
+  const timer=setTimeout(()=>{ runTicketReplyFallback(channelId).catch(e=>console.error("チケット返信フォールバックに失敗:",e.message)); },Math.max(0,delayMs));
+  if(timer.unref) timer.unref();
+  ticketReplyFallbackTimers.set(channelId,timer);
+}
+function restoreTicketReplyFallbacks(){
+  const now=Date.now();
+  for(const req of Object.values(ticketReplyRequestStore())){
+    if(!req||!req.channelId) continue;
+    scheduleTicketReplyFallback(req.channelId,Number(req.requestedAt||now)+TICKET_REPLY_FALLBACK_MS-now);
+  }
+}
+// 1号が制御チャンネル経由で送る直接返信。客は保存データ／注文／トピックから特定する。
+async function sendDirectTicketReply(cmd){
+  const channelId=String(cmd.channelId||"");
+  const guildId=String(cmd.guildId||"");
+  const text=String(cmd.text||"").trim();
+  if(!/^\d{5,}$/.test(channelId)||!isShopGuild(guildId)) throw new Error("invalid ticket reply target");
+  if(!text||text.length>1800) throw new Error("invalid ticket reply text");
+  const ch=await api("GET","/channels/"+channelId);
+  if(!ch||String(ch.guild_id)!==guildId) throw new Error("ticket channel guild mismatch");
+  const {order,customerId}=await resolveTicketContext({channel_id:channelId,guild_id:guildId});
+  if(!customerId) throw new Error("ticket customer not found");
+  if(cmd.customerId&&String(cmd.customerId)!==String(customerId)) throw new Error("ticket customer mismatch");
+  const msg=await api("POST","/channels/"+channelId+"/messages",{
+    content:("<@"+customerId+"> "+text).slice(0,2000),
+    allowed_mentions:{users:[String(customerId)],parse:[]},
+  });
+  clearTicketReplyRequest(channelId,"direct");
+  return "ticket-reply sent channel="+channelId+" message="+(msg&&msg.id?msg.id:"-");
+}
 async function handleTicketReply(d){
   if(!isAdmin(d)){ await replyInteraction(d,{content:"このボタンは、運営が返信するためのものです。ご質問はこのチケットに書いてください。運営が確認して対応いたします。"}); return; }
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のチケット内で押してください。"}); return; }
   const {order,customerId}=await resolveTicketContext(d);
   if(!customerId){ await replyInteraction(d,{content:"このチャンネルは自販機・お問い合わせチケットではありません。"}); return; }
   const now=Date.now();
-  if(now-(ticketReplyCooldown.get(d.channel_id)||0)<30000){ await replyInteraction(d,{content:"返信したばかりだよ。30秒待ってね。"}); return; }
+  if(now-(ticketReplyCooldown.get(d.channel_id)||0)<30000){ await replyInteraction(d,{content:"返信依頼したばかりだよ。30秒待ってね。"}); return; }
   ticketReplyCooldown.set(d.channel_id,now);
   await deferInteraction(d);
   try{
     const msgs=await api("GET","/channels/"+d.channel_id+"/messages?limit=50");
     const sorted=[...(Array.isArray(msgs)?msgs:[])].reverse();
-    const replyProducts=Object.values(vending.products||{}).map(x=>({...x,
-      description:(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]
-        :(String(x.category||"").startsWith("課金・サブスク代行")?"課金・サブスク代行です。IPAではありません。手数料込みの価格です。"
-        :(["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(x.category)?"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。":"")),
-      options:VENDING_OPTION_NAMES[x.name]||[]}));
-    const text=ticketReplyText(sorted,customerId,order,replyProducts);
-    await api("POST","/channels/"+d.channel_id+"/messages",{content:("<@"+customerId+"> "+text).slice(0,2000),allowed_mentions:{users:[String(customerId)],parse:[]}});
-    try{ await notifyTicketOwner("返信ボタンが押されたよ：<#"+d.channel_id+"> channelId="+d.channel_id+" guildId="+d.guild_id); }catch(e){}
-    await editDeferred(d,"返信したよ。");
+    const pending=ticketPendingMessages(sorted,customerId);
+    const req={
+      channelId:String(d.channel_id),guildId:String(d.guild_id),customerId:String(customerId),
+      orderId:order?String(order.id):null,requestedAt:now,
+      lastPendingMessageId:pending.length?String(pending[pending.length-1].id):null,
+    };
+    ticketReplyRequestStore()[req.channelId]=req;
+    saveVending();
+    const notified=await notifyTicketOwner(ticketReplyNotifyText(req,pending));
+    if(!notified){
+      // 1号へ届かない時は待たせず、その場でパターン返信する
+      await sendPatternTicketReply(req.channelId,req.guildId,customerId,order);
+      clearTicketReplyRequest(req.channelId,"notify-failed-fallback");
+      await editDeferred(d,"1号への通知に失敗したため、パターン返信を送ったよ。");
+      return;
+    }
+    scheduleTicketReplyFallback(req.channelId,TICKET_REPLY_FALLBACK_MS);
+    await editDeferred(d,"1号へ返信依頼を通知したよ。1号が会話を読んで直接返信するね。5分以内に対応が無ければパターン返信へフォールバックするよ。");
   }catch(e){
     ticketReplyCooldown.delete(d.channel_id);
-    console.error("チケット返信に失敗:",e.message);
-    await editDeferred(d,"返信に失敗したよ："+e.message).catch(()=>{});
+    console.error("チケット返信依頼に失敗:",e.message);
+    await editDeferred(d,"返信依頼に失敗したよ："+e.message).catch(()=>{});
   }
 }
 async function handleTicketTemplate(d){
@@ -4974,7 +5094,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","inviteTracker","modLogChannels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -6876,8 +6996,11 @@ let botUserId = null;
 const ticketChannelParents = new Map();
 async function notifyTicketOwner(text) {
   const topic = process.env.MUSE_NOTIFY_TOPIC;
-  if (!topic) return;
-  try { await fetch("https://ntfy.sh/" + encodeURIComponent(topic), { method: "POST", body: text, signal: AbortSignal.timeout(5000) }); } catch (e) { console.error("チケット通知に失敗:", e.message); }
+  if (!topic) return false;
+  try {
+    const res = await fetch("https://ntfy.sh/" + encodeURIComponent(topic), { method: "POST", body: text, signal: AbortSignal.timeout(5000) });
+    return !!(res && res.ok);
+  } catch (e) { console.error("チケット通知に失敗:", e.message); return false; }
 }
 async function refreshTicketChannelParents(guildId) {
   try { const chs = await api("GET", "/guilds/" + guildId + "/channels"); for (const c of chs) ticketChannelParents.set(c.id, c.parent_id || null); } catch (e) {}
@@ -7129,6 +7252,8 @@ function connect() {
               return "cleanup-giveaway postsDeleted=" + postsDeleted + " resultsDeleted=" + resultsDeleted
                 + " couponsInvalidated=" + couponsInvalidated + " couponsKept=" + couponsKept;
             });
+          } else if (cmd.action === "ticket-reply-send") {
+            result = await sendDirectTicketReply(cmd);
           } else if (cmd.action === "paypay-status") {
             normalizeVending();
             const has = gid => !!(vending.guilds[gid] && /paypay\.ne\.jp/.test(String(vending.guilds[gid].paymentText || "")));
@@ -7676,6 +7801,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   }
   catch(e){ console.error("起動停止:",e.message); process.exit(1); }
   loadGiveaways();
+  try { restoreTicketReplyFallbacks(); } catch(e){ console.error("返信フォールバック復元に失敗:",e.message); }
   try { startPublicProductsServer(); } catch (e) { console.error("公開API起動失敗（botは続行）:", e.message); }
   try { startExternalBackup({ dataDir: DATA_DIR, appDir: __dirname }); } catch (e) { console.error("外部バックアップ起動失敗（botは続行）:", e.message); }
   try { await registerCommands(); }
