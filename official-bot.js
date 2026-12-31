@@ -637,27 +637,210 @@ function webOrderConfig(){
     redirectUri:String(process.env.DISCORD_OAUTH_REDIRECT_URI||"https://bot-production-ef67d1d6.up.railway.app/oauth/callback").trim(),
   };
 }
-function normalizeWebOrderItems(raw,products){
+// サイト手書き商品（課金代行・貸出・SNS拡散・要相談）も公式bot側で価格再計算する。
+// 課金代行・貸出は自販機商品（基本＋差額オプション）の組み合わせで表す。
+const WEB_SUBSCRIPTION_MAP={
+  "sub-0-0":{name:"Spotify Premium（3ヶ月）",parts:["spotify-premium-3ヶ月"]},
+  "sub-0-1":{name:"Spotify Premium（6ヶ月）",parts:["spotify-premium-3ヶ月","spotify-premium-6ヶ月"]},
+  "sub-0-2":{name:"Spotify Premium（12ヶ月）",parts:["spotify-premium-3ヶ月","spotify-premium-12ヶ月"]},
+  "sub-1-0":{name:"Prime Video（12ヶ月）",parts:["prime-video-12ヶ月"]},
+  "sub-2-0":{name:"Nintendo Switch Online 個人（12ヶ月）",parts:["nintendo-switch-online-個人-12ヶ月"]},
+  "sub-2-1":{name:"Nintendo Switch Online 個人（12ヶ月（追加パック付き））",parts:["nintendo-switch-online-個人-12ヶ月","nintendo-switch-online-個人＋追加パック-12ヶ月"]},
+  "sub-3-0":{name:"Nintendo Switch Online ファミリー（12ヶ月）",parts:["nintendo-switch-online-ファミリー-12ヶ月"]},
+  "sub-3-1":{name:"Nintendo Switch Online ファミリー（12ヶ月（追加パック付き））",parts:["nintendo-switch-online-ファミリー-12ヶ月","nintendo-switch-online-ファミリー＋追加パック-12ヶ月"]},
+  "sub-4-0":{name:"Fortnite Crew（3ヶ月）",parts:["fortnite-crew-3ヶ月"]},
+  "sub-4-1":{name:"Fortnite Crew（6ヶ月）",parts:["fortnite-crew-3ヶ月","fortnite-crew-6ヶ月"]},
+  "sub-5-0":{name:"フォートナイト V-Bucks（9,000個）",parts:["フォートナイト-v-bucks-9,000個"]},
+  "sub-5-1":{name:"フォートナイト V-Bucks（12,500個）",parts:["フォートナイト-v-bucks-9,000個","フォートナイト-v-bucks-12,500個"]},
+  "sub-5-2":{name:"フォートナイト V-Bucks（25,000個）",parts:["フォートナイト-v-bucks-9,000個","フォートナイト-v-bucks-25,000個"]},
+  "sub-5-3":{name:"フォートナイト V-Bucks（50,000個）",parts:["フォートナイト-v-bucks-9,000個","フォートナイト-v-bucks-50,000個"]},
+  "sub-5-4":{name:"フォートナイト V-Bucks（62,500個）",parts:["フォートナイト-v-bucks-9,000個","フォートナイト-v-bucks-62,500個"]},
+  "sub-5-5":{name:"フォートナイト V-Bucks（125,000個）",parts:["フォートナイト-v-bucks-9,000個","フォートナイト-v-bucks-125,000個"]},
+  "sub-6-0":{name:"ポケモンGO ポケコイン（2,500個）",parts:["ポケモンgo-ポケコイン-2,500個"]},
+  "sub-6-1":{name:"ポケモンGO ポケコイン（5,600個）",parts:["ポケモンgo-ポケコイン-2,500個","ポケモンgo-ポケコイン-5,600個"]},
+  "sub-6-2":{name:"ポケモンGO ポケコイン（15,500個）",parts:["ポケモンgo-ポケコイン-2,500個","ポケモンgo-ポケコイン-15,500個"]},
+  "sub-6-3":{name:"ポケモンGO ポケコイン（31,000個）",parts:["ポケモンgo-ポケコイン-2,500個","ポケモンgo-ポケコイン-31,000個"]},
+  "sub-6-4":{name:"ポケモンGO ポケコイン（46,500個）",parts:["ポケモンgo-ポケコイン-2,500個","ポケモンgo-ポケコイン-46,500個"]},
+  "sub-6-5":{name:"ポケモンGO ポケコイン（62,000個）",parts:["ポケモンgo-ポケコイン-2,500個","ポケモンgo-ポケコイン-62,000個"]},
+};
+const WEB_RENTAL_MAP={
+  "rental-tsumutsumu":{name:"ツムツムBOT貸出",parts:["ツムツム貸出"],sosco:"ツムツムソスコ"},
+  "rental-punipuni":{name:"ぷにぷにBOT貸出",parts:["ぷにぷに貸出"],sosco:"ぷにぷにソスコ"},
+  "rental-prospi":{name:"プロスピBOT貸出",parts:["プロスピ貸出"],sosco:"プロスピソスコ"},
+  "rental-nyanko":{name:"にゃんこBOT貸出",parts:["にゃんこ貸出"],sosco:"にゃんこソスコ"},
+  "rental-vending-bot":{name:"自販機BOT貸出",parts:["自販機bot貸出"],sosco:"自販機botソスコ"},
+};
+// サイトのSNS拡散18件と一致させる（価格は1,000件あたり、希望数量で目安金額を再計算）
+const WEB_SMM_PRODUCTS=[
+  {cat:"Instagram",name:"Instagram LQいいね",price:400,min:100,max:100000,guaranteed:false},
+  {cat:"Instagram",name:"Instagram HQいいね",price:400,min:10,max:100000,guaranteed:true},
+  {cat:"Instagram",name:"Instagram HQフォロワー（インド人）",price:800,min:10,max:100000,guaranteed:true},
+  {cat:"Instagram",name:"Instagramフォロワー",price:800,min:100,max:100000,guaranteed:true},
+  {cat:"TikTok",name:"TikTok再生回数",price:400,min:100,max:100000,guaranteed:false},
+  {cat:"TikTok",name:"TikTokいいね",price:400,min:50,max:100000,guaranteed:false},
+  {cat:"TikTok",name:"TikTokいいね（減少保証）",price:500,min:10,max:100000,guaranteed:true},
+  {cat:"TikTok",name:"TikTok HQフォロワー（7日間保証）",price:700,min:15,max:100000,guaranteed:true},
+  {cat:"TikTok",name:"TikTok HQフォロワー（15日間保証）",price:700,min:15,max:100000,guaranteed:true},
+  {cat:"X",name:"Xインプレッション",price:400,min:100,max:100000,guaranteed:false},
+  {cat:"X",name:"Xいいね",price:700,min:10,max:100000,guaranteed:false},
+  {cat:"X",name:"Xフォロワー（7日間保証）",price:1400,min:100,max:100000,guaranteed:true},
+  {cat:"X",name:"Xフォロワー（15日間保証）",price:1500,min:100,max:100000,guaranteed:true},
+  {cat:"YouTube",name:"YouTubeチャンネル登録者（高速）",price:400,min:100,max:100000,guaranteed:false},
+  {cat:"YouTube",name:"YouTubeチャンネル登録者",price:400,min:100,max:100000,guaranteed:false},
+  {cat:"YouTube",name:"YouTube高評価",price:400,min:50,max:100000,guaranteed:false},
+  {cat:"YouTube",name:"YouTube再生回数",price:600,min:200,max:100000,guaranteed:false},
+  {cat:"YouTube",name:"YouTube再生回数（日本人・1分〜2分視聴）",price:600,min:1000,max:100000,guaranteed:false},
+];
+const WEB_CONSULT_MAP={
+  "ipa-consult":{name:"IPA作成（要相談）",detail:"価格・機能ともに要相談です。ご希望の内容をこのチケットに書いてください。"},
+  "discordbot-consult":{name:"Discord bot作成・起動（要相談）",detail:"価格・機能ともに要相談です。ご希望の内容をこのチケットに書いてください。"},
+};
+function webSmmEstimate(unitPrice,desiredQty){
+  const variable=Math.max(0,Number(unitPrice)-300);
+  return Math.ceil((variable*desiredQty/1000+300)/100)*100;
+}
+function resolveWebProduct(id,products){
+  const list=Object.values(products||{});
+  return (products||{})[id]
+    ||list.find(x=>String(x.id).toLowerCase()===String(id).toLowerCase())
+    ||list.find(x=>x.name===id)
+    ||null;
+}
+function webEntryFromProduct(product,qty){
+  return {id:product.id,name:product.name,price:Number(product.price)||0,qty,kind:"vending",
+    deliveryText:product.deliveryText||"運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。",
+    roleId:product.roleId||null,roleIdsByGuild:product.roleIdsByGuild||{},components:[{id:product.id,qty}]};
+}
+function webCompositeEntry(cartId,spec,qty,products,extraParts){
+  const partIds=[...(spec.parts||[]),...(extraParts||[])];
+  const parts=partIds.map(id=>resolveWebProduct(id,products));
+  if(parts.some(x=>!x)) return null;
+  const delivery=parts.map(x=>x.deliveryText).filter(Boolean).join("\n\n");
+  return {id:cartId,name:spec.name+(extraParts&&extraParts.length?"（+ソスコ）":""),
+    price:parts.reduce((sum,x)=>sum+(Number(x.price)||0),0),qty,kind:"composite",
+    deliveryText:delivery||"運営が入金を確認でき次第、ご案内いたします。少しお待ちください。",
+    roleId:null,roleIdsByGuild:{},components:parts.map(x=>({id:x.id,qty}))};
+}
+// Discord垢一覧は公式サイトが正。注文時にサイトから読み、ID・販売価格・作成年を再計算する。
+let webDiscordAccountsCache={at:0,list:null};
+async function fetchWebDiscordAccounts(){
+  if(webDiscordAccountsCache.list&&Date.now()-webDiscordAccountsCache.at<5*60*1000) return webDiscordAccountsCache.list;
+  const res=await fetch(WEB_ORDER_SITE_ORIGIN+"/",{signal:AbortSignal.timeout(15000)});
+  if(!res.ok) throw new Error("Discord垢一覧を取得できませんでした");
+  const html=await res.text();
+  const m=html.match(/var DISCORD_ACCOUNTS=(\[.*?\]);/s);
+  if(!m) throw new Error("Discord垢一覧を取得できませんでした");
+  const list=JSON.parse(m[1]).filter(a=>a&&typeof a.id==="string"&&Number(a.sell)>0);
+  if(!list.length) throw new Error("Discord垢一覧を取得できませんでした");
+  webDiscordAccountsCache={at:Date.now(),list};
+  return list;
+}
+function normalizeWebOrderItems(raw,products,accounts){
   if(!Array.isArray(raw)||!raw.length||raw.length>30) return {error:"カートが空です。"};
   const agg=new Map();
+  const add=(entry)=>{
+    const key=entry.id+"|"+(entry.detail||"");
+    const prev=agg.get(key);
+    if(prev){prev.qty+=entry.qty; for(const c of entry.components||[]){const pc=(prev.components||[]).find(x=>x.id===c.id); if(pc)pc.qty+=c.qty;}}
+    else agg.set(key,entry);
+    if(agg.get(key).qty>99) return false;
+    return true;
+  };
   for(const row of raw){
     if(!row||typeof row!=="object") return {error:"カート内容が不正です。"};
     const qty=Number(row.qty);
     if(!Number.isInteger(qty)||qty<1||qty>99) return {error:"個数は1〜99で入力してください。"};
-    const parts=String(row.id||"").split("|").map(x=>x.trim()).filter(Boolean);
+    const cartId=String(row.id||"").trim();
+    if(!cartId||cartId.length>200) return {error:"商品IDが不正です。"};
+    // SNS拡散：希望数量・対象URL必須、目安金額を再計算
+    const smmMatch=cartId.match(/^smm-(\d+)$/);
+    if(smmMatch){
+      const item=WEB_SMM_PRODUCTS[Number(smmMatch[1])];
+      if(!item) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
+      if(qty!==1) return {error:"SNS拡散は1商品につき1件で注文してください。希望数量で件数を指定してください。"};
+      const desiredQty=Number(row.smmQty);
+      const link=String(row.smmUrl||"").trim();
+      if(!Number.isInteger(desiredQty)||desiredQty<item.min||desiredQty>item.max)
+        return {error:"SNS拡散「"+item.name+"」の希望数量は"+item.min.toLocaleString()+"〜"+item.max.toLocaleString()+"件で入力してください。"};
+      if(!link||/\s/.test(link)||link.length>500||!/^(https?:\/\/)?[^\s]+\.[^\s]+$/.test(link))
+        return {error:"SNS拡散「"+item.name+"」の対象URLを入力してください。"};
+      const price=webSmmEstimate(item.price,desiredQty);
+      if(!add({id:cartId,name:"SNS拡散："+item.name+" ×"+desiredQty.toLocaleString()+"件",price,qty:1,kind:"smm",
+        detail:"希望数量："+desiredQty.toLocaleString()+"件／対象URL："+link+"／区分："+(item.guaranteed?"減少保証あり":"減少保証なし")+"／目安金額です。最終金額はチケットで確認いたします。",
+        deliveryText:"入金確認後に発注いたします。完了までしばらくお待ちください。",
+        roleId:null,roleIdsByGuild:{},components:[],
+        smm:{name:item.name,category:item.cat,guaranteed:item.guaranteed,qty:desiredQty,link,unitPrice:item.price}}))
+        return {error:"個数は1〜99で入力してください。"};
+      continue;
+    }
+    // Discord垢：ID指定（旧形式 discord-account-<番号> も一覧の並びで解決）
+    if(cartId.startsWith("discord-account:")||/^discord-account-\d+$/.test(cartId)){
+      if(qty!==1) return {error:"Discord垢は1点もののため、1個で注文してください。"};
+      const list=Array.isArray(accounts)?accounts:[];
+      const account=cartId.startsWith("discord-account:")
+        ?list.find(a=>a.id===cartId.slice("discord-account:".length))
+        :list[Number(cartId.slice("discord-account-".length))];
+      if(!account) return {error:"そのDiscord垢は現在の一覧にありません。サイトで選び直すか、注文内容をコピーして運営にDMで送ってください。"};
+      if(agg.has("discord-account:"+account.id+"|")) return {error:"同じDiscord垢が重複しています。"};
+      if(!add({id:"discord-account:"+account.id,name:"Discord垢「"+account.id+"」（作成年："+account.year+"）",
+        price:Number(account.sell),qty:1,kind:"discord-account",
+        detail:"Discord垢ID："+account.id+"／作成年："+account.year+"／手数料込みの価格です。在庫はチケットで確認いたします。",
+        deliveryText:"運営が在庫を確認でき次第、垢情報をお渡しします。少しお待ちください。",
+        roleId:null,roleIdsByGuild:{},components:[]}))
+        return {error:"個数は1〜99で入力してください。"};
+      continue;
+    }
+    // 要相談（0円でチケット作成し、内容はチケットで確認）
+    if(WEB_CONSULT_MAP[cartId]){
+      const spec=WEB_CONSULT_MAP[cartId];
+      if(!add({id:cartId,name:spec.name,price:0,qty,kind:"consult",detail:spec.detail,
+        deliveryText:spec.detail,roleId:null,roleIdsByGuild:{},components:[]}))
+        return {error:"個数は1〜99で入力してください。"};
+      continue;
+    }
+    // 課金・サブスク代行（自販機の基本＋差額で再計算）
+    if(WEB_SUBSCRIPTION_MAP[cartId]){
+      const entry=webCompositeEntry(cartId,WEB_SUBSCRIPTION_MAP[cartId],qty,products);
+      if(!entry) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
+      entry.detail="課金・サブスク代行です。手数料込みの価格です。お客様のアカウントをそのままお使いいただけます。";
+      if(!add(entry)) return {error:"個数は1〜99で入力してください。"};
+      continue;
+    }
+    // Discord系貸出・ソスコ（|sosco オプション付きも可）
+    const rentalParts=cartId.split("|").map(x=>x.trim()).filter(Boolean);
+    if(WEB_RENTAL_MAP[rentalParts[0]]){
+      const spec=WEB_RENTAL_MAP[rentalParts[0]];
+      const opts=rentalParts.slice(1);
+      if(opts.some(o=>o!=="sosco")||opts.length>1) return {error:"オプションが不正です。"};
+      const entry=webCompositeEntry(cartId,spec,qty,products,opts.length?[spec.sosco]:[]);
+      if(!entry) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
+      if(!add(entry)) return {error:"個数は1〜99で入力してください。"};
+      continue;
+    }
+    // IPA等：自販機商品＋オプション（永久更新・サポート・ROM等）を展開
+    const parts=cartId.split("|").map(x=>x.trim()).filter(Boolean);
     if(!parts.length||parts.length>10) return {error:"商品IDが不正です。"};
     for(const id of parts){
-      const product=(products||{})[id];
-      if(!product||!(Number(product.price)>0)) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
-      agg.set(id,(agg.get(id)||0)+qty);
-      if(agg.get(id)>99) return {error:"個数は1〜99で入力してください。"};
+      if(id.startsWith("permanent-")){
+        const base=resolveWebProduct(id.slice("permanent-".length),products);
+        if(!base||!(Number(base.price)>0)) return {error:"この商品はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
+        if(!add({id:"permanent-"+base.id,name:base.name+" 永久更新",price:Math.round(Number(base.price)*2.5),qty,
+          kind:"permanent",permanentForId:base.id,
+          deliveryText:"永久更新の対象として登録いたします。購入者専用チャンネルで更新をお知らせします。",
+          roleId:base.roleId||null,roleIdsByGuild:base.roleIdsByGuild||{},components:[]}))
+          return {error:"個数は1〜99で入力してください。"};
+        continue;
+      }
+      const product=resolveWebProduct(id,products);
+      if(!product||!(Number(product.price)>=0)) return {error:"この商品（"+id+"）はDiscord注文に対応していません。注文内容をコピーして運営にDMで送ってください。"};
+      if(!add(webEntryFromProduct(product,qty))) return {error:"個数は1〜99で入力してください。"};
     }
   }
   if(agg.size>20) return {error:"商品の種類が多すぎます。"};
-  return {items:[...agg.entries()].map(([id,qty])=>({id,qty}))};
+  return {items:[...agg.values()]};
 }
-function priceWebOrder(items,products,coupon){
-  const entries=items.map(x=>({p:products[x.id],qty:x.qty,price:Number(products[x.id].price)}));
+function priceWebOrder(items,coupon){
+  const entries=items;
   const grossTotal=entries.reduce((sum,e)=>sum+e.price*e.qty,0);
   const couponDiscount=couponDiscountAmount(grossTotal,coupon);
   return {entries,grossTotal,couponDiscount,total:grossTotal-couponDiscount};
@@ -684,10 +867,31 @@ async function createWebOrderTicket(session,user){
   const couponCode=session.couponCode?normalizeCouponCode(session.couponCode):null;
   const coupon=couponCode?usableCoupon(couponCode):null;
   if(couponCode&&!coupon) throw new Error("クーポンが使えなくなりました。サイトに戻って、もう一度お試しください。");
-  const priced=priceWebOrder(session.items,vending.products,coupon);
+  if(couponCode&&session.items.some(e=>e.kind==="smm")) throw new Error("SNS拡散・フォロ爆ではクーポンは使えません。クーポン欄を空にして、もう一度お試しください。");
+  const priced=priceWebOrder(session.items,coupon);
   if(priced.total>0&&!paymentText) throw new Error("支払いリンクが未設定です。運営にご連絡ください。");
   const counts=vendingWaitingCounts(session.idempotencyKey);
-  if(priced.entries.some(e=>vendingAvailable(e.p,counts)<e.qty)) throw new Error("売り切れた商品が含まれています。サイトに戻って選び直してください。");
+  const stockShort=priced.entries.some(e=>(e.components||[]).some(c=>{
+    const prod=vending.products[c.id];
+    return prod&&Number(prod.stock)>=0&&vendingAvailable(prod,counts)<c.qty;
+  }));
+  if(stockShort) throw new Error("売り切れた商品が含まれています。サイトに戻って選び直してください。");
+  const permanentEntries=priced.entries.filter(e=>e.kind==="permanent");
+  const smmEntries=priced.entries.filter(e=>e.kind==="smm");
+  const matchSmmService=(entry)=>{
+    const services=Object.values(smmStore().services||{});
+    const norm=(x)=>String(x||"").toLowerCase().replace(/[\s　（）()・]/g,"");
+    return services.find(sv=>norm(sv.name)===norm(entry.smm.name))
+      ||services.find(sv=>sv.category===entry.smm.category&&sv.guaranteed===entry.smm.guaranteed
+        &&(norm(sv.name).includes(norm(entry.smm.name))||norm(entry.smm.name).includes(norm(sv.name))))
+      ||null;
+  };
+  const smmOrders=smmEntries.map(e=>{
+    const sv=matchSmmService(e);
+    return {serviceId:sv?sv.serviceId:null,name:e.smm.name,category:e.smm.category,guaranteed:e.smm.guaranteed,
+      qty:e.smm.qty,link:e.smm.link,costRate:sv?sv.costRate:null,unitPrice:e.smm.unitPrice,
+      dispatchedAt:null,smmOrderId:null,manual:false,dispatchError:null};
+  });
   vending.seq+=1; const orderId=String(vending.seq); let ch;
   try{
     const roles=await api("GET","/guilds/"+WEB_ORDER_GUILD_ID+"/roles").catch(()=>[]);
@@ -697,14 +901,19 @@ async function createWebOrderTicket(session,user){
     ch=await api("POST","/guilds/"+WEB_ORDER_GUILD_ID+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
   }catch(e){vending.seq-=1;throw e;}
   vending.orders[orderId]={id:orderId,guildId:WEB_ORDER_GUILD_ID,channelId:ch.id,userId,source:"web",
-    productIds:priced.entries.map(e=>e.p.id),productName:priced.entries.map(e=>e.p.name+"×"+e.qty).join("、"),
-    permanentIds:[],permanentFee:0,quantities:priced.entries.map(e=>e.qty),isTest:false,price:priced.total,
+    productIds:priced.entries.map(e=>e.id),productName:priced.entries.map(e=>e.name+"×"+e.qty).join("、"),
+    permanentIds:permanentEntries.map(e=>e.permanentForId),
+    permanentFee:permanentEntries.reduce((sum,e)=>sum+e.price*e.qty,0),
+    quantities:priced.entries.map(e=>e.qty),isTest:false,price:priced.total,
+    ...(smmOrders.length?{smm:smmOrders[0],smmOrders}:{}),
     pendingAmount:priced.total,pendingSince:Date.now(),paidAmount:0,everPaid:false,paymentType:"money",paypayLink:"",
     status:"waiting",createdAt:Date.now(),processedCheckoutIds:[session.idempotencyKey],
-    couponCode:coupon?couponCode:null,couponDiscount:priced.couponDiscount,itemSnapshots:priced.entries.map(snapshotEntry)};
+    couponCode:coupon?couponCode:null,couponDiscount:priced.couponDiscount,
+    itemSnapshots:priced.entries.map(e=>({id:e.kind==="permanent"?e.permanentForId:e.id,name:e.name,price:e.price,qty:e.qty,
+      deliveryText:e.deliveryText,roleId:e.roleId||null,roleIdsByGuild:e.roleIdsByGuild||{}}))};
   if(coupon){coupon.reservedOrderId=orderId;coupon.reservedBy=userId;}
   if(!saveVending()){delete vending.orders[orderId];if(coupon){coupon.reservedOrderId=null;coupon.reservedBy=null;}await api("DELETE","/channels/"+ch.id).catch(()=>{});throw new Error("保存に失敗しました。もう一度お試しください。");}
-  const itemLines=[...priced.entries.map(e=>"- **"+e.p.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円（単価"+e.price+"円）"),...(coupon?["- **クーポン（"+couponLabel(coupon)+"）**：-"+priced.couponDiscount+"円"]:[])];
+  const itemLines=[...priced.entries.flatMap(e=>["- **"+e.name+"** ×"+e.qty+"："+(e.price*e.qty)+"円（単価"+e.price+"円）",...(e.detail?["　"+e.detail]:[])]),...(coupon?["- **クーポン（"+couponLabel(coupon)+"）**：-"+priced.couponDiscount+"円"]:[])];
   const payGuide=priced.total>0
     ? "\n\n**お支払い**\n1. 下のリンクをタップしてください\n"+paymentText+"\n2. 金額に「"+priced.total+"」と入力して送金してください\n3. 送金できたら、あなたのPayPayのIDまたは名前をこのチケットに書いてください\n\nマネーライトでお支払いの場合は、合計に20%が加算されます。その場合は送金前にこのチケットでお知らせください。"
     : "\n\nお支払いはありません。運営が確認してご案内いたします。";
@@ -779,8 +988,14 @@ function startPublicProductsServer() {
         const idempotencyKey=String(body.idempotencyKey||"");
         if(!/^[A-Za-z0-9_-]{16,80}$/.test(idempotencyKey)){send(400,{error:"注文キーが不正です。"},cors);return;}
         normalizeVending();
-        const normalized=normalizeWebOrderItems(body.items,vending.products);
+        let accounts=null;
+        if(Array.isArray(body.items)&&body.items.some(x=>x&&String(x.id||"").startsWith("discord-account"))){
+          try{accounts=await fetchWebDiscordAccounts();}
+          catch(e){send(503,{error:"Discord垢一覧を確認できませんでした。少し待ってからお試しいただくか、注文内容をコピーして運営にDMで送ってください。"},cors);return;}
+        }
+        const normalized=normalizeWebOrderItems(body.items,vending.products,accounts);
         if(normalized.error){send(400,{error:normalized.error},cors);return;}
+        if(body.couponCode&&normalized.items.some(e=>e.kind==="smm")){send(400,{error:"SNS拡散・フォロ爆ではクーポンは使えません。クーポン欄を空にして、もう一度お試しください。"},cors);return;}
         const couponCode=body.couponCode?normalizeCouponCode(body.couponCode):null;
         if(couponCode&&!usableCoupon(couponCode)){send(400,{error:couponUnavailableMessage(couponCode)},cors);return;}
         const cartHash=require("crypto").createHash("sha256").update(JSON.stringify({items:normalized.items,couponCode})).digest("hex");
@@ -1099,11 +1314,37 @@ if (process.argv.includes("--self-test")) {
   const backupEnvelope=createBackupEnvelope(backupTestFiles,backupTestKey,"2026-01-01T00:00:00.000Z");
   if(backupEnvelope.version!==1||backupEnvelope.bot!=="official-bot"||backupEnvelope.algorithm!=="AES-256-GCM") throw new Error("バックアップ封筒が不正");
   if(JSON.stringify(decryptBackupEnvelope(backupEnvelope,backupTestKey))!==JSON.stringify(backupTestFiles)) throw new Error("バックアップ暗号化・復号の往復が不正");
-  const webItems=normalizeWebOrderItems([{id:"a|b",qty:2},{id:"a",qty:1}],{a:{id:"a",name:"A",price:300},b:{id:"b",name:"B",price:100}});
+  const webProducts={a:{id:"a",name:"A",price:300,stock:-1},b:{id:"b",name:"B",price:100,stock:-1},
+    "Netflix改造版":{id:"Netflix改造版",name:"Netflix改造版",price:300,stock:-1},
+    "spotify-premium-3ヶ月":{id:"spotify-premium-3ヶ月",name:"Spotify Premium 3ヶ月",price:1600,stock:-1},
+    "spotify-premium-6ヶ月":{id:"spotify-premium-6ヶ月",name:"Spotify Premium 6ヶ月",price:2500,stock:-1},
+    "ツムツム貸出":{id:"ツムツム貸出",name:"ツムツム貸出",price:1000,stock:-1},
+    "ツムツムソスコ":{id:"ツムツムソスコ",name:"ツムツムソスコ",price:1000,stock:-1},
+    "自販機bot貸出":{id:"自販機bot貸出",name:"自販機BOT貸出",price:0,stock:-1}};
+  const webItems=normalizeWebOrderItems([{id:"a|b",qty:2},{id:"a",qty:1}],webProducts);
   if(webItems.error||webItems.items.length!==2||webItems.items.find(x=>x.id==="a").qty!==3) throw new Error("Web注文の商品ID展開が不正");
-  if(!normalizeWebOrderItems([{id:"unknown",qty:1}],{a:{id:"a",name:"A",price:300}}).error) throw new Error("Web注文で不明商品を受け付けている");
-  const webPriced=priceWebOrder(webItems.items,{a:{id:"a",name:"A",price:300},b:{id:"b",name:"B",price:100}},{type:"yen",value:100});
+  if(!normalizeWebOrderItems([{id:"unknown",qty:1}],webProducts).error) throw new Error("Web注文で不明商品を受け付けている");
+  const webPriced=priceWebOrder(webItems.items,{type:"yen",value:100});
   if(webPriced.grossTotal!==1100||webPriced.couponDiscount!==100||webPriced.total!==1000) throw new Error("Web注文の価格・クーポン再計算が不正");
+  // IPA: 大文字小文字違いID・永久更新・要相談・0円貸出
+  const webIpa=normalizeWebOrderItems([{id:"netflix改造版|permanent-netflix改造版|導入サポート",qty:1},{id:"ipa-consult",qty:1}],{...webProducts,"導入サポート":{id:"導入サポート",name:"導入サポート",price:500,stock:-1}});
+  if(webIpa.error||priceWebOrder(webIpa.items,null).total!==300+750+500) throw new Error("Web注文IPA（ID揺れ・永久更新・要相談）が不正: "+(webIpa.error||""));
+  // 課金代行・貸出+ソスコ・無料貸出
+  const webSub=normalizeWebOrderItems([{id:"sub-0-1",qty:1},{id:"rental-tsumutsumu|sosco",qty:1},{id:"rental-vending-bot",qty:1},{id:"discordbot-consult",qty:1}],webProducts);
+  if(webSub.error||priceWebOrder(webSub.items,null).total!==4100+2000) throw new Error("Web注文の課金代行・貸出が不正: "+(webSub.error||""));
+  // Discord垢ID指定・旧番号形式
+  const webAccounts=[{id:"afhb",sell:2100,year:"2026年"},{id:".0vh",sell:3900,year:"2023年"}];
+  const webAcc=normalizeWebOrderItems([{id:"discord-account:.0vh",qty:1}],webProducts,webAccounts);
+  if(webAcc.error||webAcc.items[0].price!==3900) throw new Error("Web注文Discord垢が不正");
+  const webAccOld=normalizeWebOrderItems([{id:"discord-account-0",qty:1}],webProducts,webAccounts);
+  if(webAccOld.error||webAccOld.items[0].price!==2100) throw new Error("Web注文Discord垢（旧形式）が不正");
+  if(!normalizeWebOrderItems([{id:"discord-account:zzzz",qty:1}],webProducts,webAccounts).error) throw new Error("Web注文で無いDiscord垢を受け付けている");
+  // SNS拡散：数量・URL必須と目安金額（サイトと同じ計算）
+  const webSmm=normalizeWebOrderItems([{id:"smm-0",qty:1,smmQty:1000,smmUrl:"https://www.instagram.com/example"}],webProducts);
+  if(webSmm.error||webSmm.items[0].price!==400||webSmm.items[0].smm.qty!==1000) throw new Error("Web注文SNS拡散が不正: "+(webSmm.error||""));
+  if(!normalizeWebOrderItems([{id:"smm-0",qty:1,smmQty:1000}],webProducts).error) throw new Error("Web注文SNS拡散でURLなしを受け付けている");
+  if(!normalizeWebOrderItems([{id:"smm-0",qty:1,smmQty:10,smmUrl:"https://example.com/x"}],webProducts).error) throw new Error("Web注文SNS拡散で最小未満を受け付けている");
+  if(webSmmEstimate(400,10000)!==1300||webSmmEstimate(1500,1000)!==1500) throw new Error("SNS拡散目安金額が不正");
   if(WEB_ORDER_GUILD_ID!=="1582929983246967015"||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の2号店・コールバック設定が不正");
   console.log(JSON.stringify(COMMANDS));
   process.exit(0);
@@ -4912,11 +5153,23 @@ async function handleSmmPayModal(d){
 }
 // 入金確認後に呼ぶ。発注済みなら何もしない（二重発注防止）。
 async function smmDispatch(order){
-  if(!order||!order.smm||order.smm.dispatchedAt||order.smm.dispatching) return null;
-  const s=order.smm;
-  if(!smmApiKey()){
+  const list=order&&Array.isArray(order.smmOrders)&&order.smmOrders.length?order.smmOrders:(order&&order.smm?[order.smm]:[]);
+  if(!list.length) return null;
+  let result=null;
+  for(const s of list){
+    const r=await smmDispatchOne(order,s);
+    if(r==="error") result="error";
+    else if(r==="manual"&&result!=="error") result="manual";
+    else if(r==="dispatched"&&!result) result="dispatched";
+  }
+  if(order.smmOrders&&order.smmOrders.length) order.smm=order.smmOrders[0];
+  return result;
+}
+async function smmDispatchOne(order,s){
+  if(!order||!s||s.dispatchedAt||s.dispatching) return null;
+  if(!smmApiKey()||!s.serviceId){
     s.manual=true; s.dispatchError=null; saveVending();
-    await api("POST","/channels/"+order.channelId+"/messages",{content:"【運営用・手動発注】APIキー未設定のため自動発注していません。業者サイトで以下を発注してください。\n- 商品ID："+s.serviceId+"\n- 商品名："+s.name+"\n- 数量："+s.qty+"\n- 対象URL："+s.link+"\n\n発注できたら下のボタンを押してください。",
+    await api("POST","/channels/"+order.channelId+"/messages",{content:"【運営用・手動発注】"+(!s.serviceId?"業者商品と対応付けできなかったため":"APIキー未設定のため")+"自動発注していません。業者サイトで以下を発注してください。\n- 商品ID："+(s.serviceId||"未対応付け")+"\n- 商品名："+s.name+"\n- 数量："+s.qty+"\n- 対象URL："+s.link+"\n\n発注できたら下のボタンを押してください。",
       components:[{type:1,components:[{type:2,style:3,label:"手動発注済みにする（運営のみ）",custom_id:"smm-manual-done:"+order.id}]}],
       allowed_mentions:{parse:[]}}).catch(()=>{});
     return "manual";
@@ -4942,8 +5195,10 @@ async function handleSmmManualDone(d){
   const orderId=String(d.data.custom_id||"").split(":")[1];
   const o=vending.orders[orderId];
   if(!o||!o.smm){ await replyInteraction(d,{content:"その注文は見つからなかったよ。"}); return; }
-  if(o.smm.dispatchedAt){ await replyInteraction(d,{content:"もう発注済みだよ。"}); return; }
-  o.smm.dispatchedAt=Date.now(); o.smm.manual=true; saveVending();
+  const smmList=Array.isArray(o.smmOrders)&&o.smmOrders.length?o.smmOrders:[o.smm];
+  if(smmList.every(x=>x.dispatchedAt)){ await replyInteraction(d,{content:"もう発注済みだよ。"}); return; }
+  for(const x of smmList){ if(!x.dispatchedAt){x.dispatchedAt=Date.now(); x.manual=true;} }
+  o.smm=smmList[0]; saveVending();
   await api("POST","/channels/"+o.channelId+"/messages",{content:"発注が完了しました。反映までしばらくお待ちください。",allowed_mentions:{parse:[]}}).catch(()=>{});
   await replyInteraction(d,{content:"手動発注済みにしたよ（注文"+orderId+"）。"});
 }
@@ -4952,10 +5207,11 @@ async function handleSmmRedispatch(d){
   const orderId=String(d.data.custom_id||"").split(":")[1];
   const o=vending.orders[orderId];
   if(!o||!o.smm){ await replyInteraction(d,{content:"その注文は見つからなかったよ。"}); return; }
-  if(o.smm.dispatchedAt){ await replyInteraction(d,{content:"もう発注済みだよ（二重発注防止）。"}); return; }
+  const smmList2=Array.isArray(o.smmOrders)&&o.smmOrders.length?o.smmOrders:[o.smm];
+  if(smmList2.every(x=>x.dispatchedAt)){ await replyInteraction(d,{content:"もう発注済みだよ（二重発注防止）。"}); return; }
   if(o.status!=="paid"&&!o.everPaid){ await replyInteraction(d,{content:"入金確認済みの注文だけ発注できるよ。"}); return; }
   await deferInteraction(d);
-  o.smm.dispatching=false; // 運営が再発注を押した時だけ、発注中フラグの残りを外す
+  for(const x of smmList2) x.dispatching=false; // 運営が再発注を押した時だけ、発注中フラグの残りを外す
   const r=await smmDispatch(o);
   await editDeferred(d,r==="dispatched"?"再発注できたよ（注文"+orderId+"）。":r==="manual"?"APIキー未設定のため手動発注の案内を出したよ。":"再発注に失敗したよ。チケットのエラーを見てね。");
 }
