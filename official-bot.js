@@ -117,7 +117,7 @@ const COMMANDS = [
   },
   {
     name: "panel",
-    description: "導入ガイドのボタンを投稿する（管理者のみ）",
+    description: "導入ガイド・リンク・返信ボタンを投稿する（管理者のみ）",
     type: 1,
     default_member_permissions: "8",
   },
@@ -309,11 +309,17 @@ function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
 {type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
-// 導入①②・PC・VPN・リンクはボタンが多すぎるため削除済み（2026-12-31）。
+// 導入①②・PC・VPN・リンクはボタンが多すぎるためチケット内パネルからは削除済み（2026-12-31）。
+// リンクと返信は /panel の単独パネルにだけ戻す（2026-12-31）。単独パネル用は
+// 旧リンクボタンと custom_id を分けるので、/kousin で古いチケット内リンクだけ外せる。
 // ガイドファイル自体と押下ハンドラは残すので、古いパネルから押されても動く。
 const REMOVED_GUIDE_BUTTON_IDS=new Set(["guide-file:01_SideInstaller.html","guide-file:02_LiveContainer.html","guide-file:03_iLoader.html","guide-file:04_VPN.html","paypay-link-post"]);
 function guidePanelComponents(){return [{type:1,components:[{type:2,style:1,label:"新導入",custom_id:"guide-file:05_Zeus.html"},{type:2,style:2,label:"SideStore修正版ガイド",custom_id:"guide-file:06_SideStoreFix.html"},{type:2,style:2,label:"Feather導入ガイド",custom_id:"guide-file:07_Feather.html"}]}];}
 function ticketReplyButton(){return {type:2,style:1,label:"返信（運営のみ）",custom_id:"ticket-reply"};}
+function paypayLinkButton(){return {type:2,style:2,label:"リンク（運営のみ）",custom_id:"panel-paypay-link-post"};}
+// /panel の単独パネル。ガイド3件の下にリンク・返信を置く（どちらも運営のみ押下可）。
+// チケットを開いた直後のパネル（ticketPanelComponents）にはリンクを足さない。
+function panelCommandComponents(){return [guidePanelComponents()[0],{type:1,components:[paypayLinkButton(),ticketReplyButton()]}];}
 // 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移し、
 // 定型文・入金確認ボタンは削除済み（2026-12-31）。導入サポート案内も
 // ガイド3件（新導入・SideStore修正版・Feather）と被るため削除済み。
@@ -1166,6 +1172,11 @@ if (process.argv.includes("--self-test")) {
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
   if(guideButtons.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("ガイドパネルのボタンが不正");
   if(guideButtons.some(b=>REMOVED_GUIDE_BUTTON_IDS.has(b.custom_id))) throw new Error("削除済みガイドボタンが残っている");
+  const panelCmdButtons=panelCommandComponents().flatMap(row=>row.components);
+  if(panelCmdButtons.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド,リンク（運営のみ）,返信（運営のみ）") throw new Error("/panelパネルのボタンが不正");
+  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html,panel-paypay-link-post,ticket-reply") throw new Error("/panelパネルのcustom_idが不正");
+  if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
+  if(!REMOVED_GUIDE_BUTTON_IDS.has("paypay-link-post")||REMOVED_GUIDE_BUTTON_IDS.has("panel-paypay-link-post")) throw new Error("旧リンクボタンの削除対象が不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
@@ -1956,7 +1967,7 @@ async function handleAdminPanel(d) {
 async function handlePanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   await postPanelReplacing(d.channel_id, {
-    content: "ガイドパネル", components: guidePanelComponents() }, PANEL_SPECS.guide);
+    content: "ガイドパネル", components: panelCommandComponents() }, PANEL_SPECS.guide);
   await replyInteraction(d, { content: "ガイドパネルを投稿したよ（古いガイドパネルがあれば消したよ）。" });
 }
 const announcementRecent=new Map();
@@ -7907,7 +7918,7 @@ function connect() {
         try { await withVendingLock(()=>handleVendingImportConfirm(d)); } catch (e) { console.error("import確認に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id||"").startsWith("vending-role-retry:")) {
         try { await withVendingLock(()=>handleRoleRetry(d)); } catch (e) { console.error("ロール再試行に失敗:", e.message); }
-      } else if (d.type === 3 && d.data && d.data.custom_id === "paypay-link-post") {
+      } else if (d.type === 3 && d.data && ["paypay-link-post","panel-paypay-link-post"].includes(d.data.custom_id)) {
         try { if (!isAdmin(d)) { await replyInteraction(d, { content: GUIDE_BUTTON_CUSTOMER_MESSAGE }); } else { await deferInteraction(d); const pcfg2=guildVendingConfig(d.guild_id)||{}; const payText2=(pcfg2.paymentText && /https?:\/\//.test(pcfg2.paymentText)) ? pcfg2.paymentText : ""; if(!payText2){ await editDeferred(d, "支払いリンクが未設定だよ。古いリンクは投稿してないよ。"); } else { await api("POST", "/channels/" + d.channel_id + "/messages", { content: payText2, allowed_mentions:{parse:[]} }); await editDeferred(d, "PayPayリンクを投稿したよ。"); } } } catch (e) { console.error("PayPayリンク投稿に失敗:", e.message); }
       } else if (d.type === 3 && d.data && String(d.data.custom_id || "").startsWith("guide-file:")) {
         try { await handleGuideFile(d, d.data.custom_id.slice("guide-file:".length)); } catch (e) { console.error("ガイド投稿に失敗:", e.message); }
