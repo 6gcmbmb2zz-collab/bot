@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-01-product-desc-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-support-status-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -343,6 +343,24 @@ const SUPPORT_STATUS_LABELS = {
   sleep: "🌙 寝ます",
   school: "🏫 学校に行きます",
 };
+// 対応状況の文は、内容・文字装飾そのままで枠入りパネルで出す。
+// 切り替えのたびに新しいパネルを投稿し、既存の通常投稿も起動時・
+// panel-refresh時に同じ投稿のままパネルへ編集する（並び・履歴を変えない）。
+const SUPPORT_STATUS_HEADINGS = Object.values(SUPPORT_STATUS_MESSAGES).map(t => t.split("\n")[0]);
+function supportStatusPanelBody(content) {
+  return panelContainerBody(String(content || ""), []);
+}
+function supportStatusMessageText(m) {
+  return String((m && m.content) || "") || panelBodyText(m);
+}
+function isSupportStatusMessage(m) {
+  if (!m || !m.author || !m.author.bot) return false;
+  if (Array.isArray(m.attachments) && m.attachments.length) return false;
+  if (panelBodyCustomIds(m).length) return false;
+  const text = supportStatusMessageText(m);
+  if (!text || text.length > 500) return false;
+  return SUPPORT_STATUS_HEADINGS.some(h => text === h || text.startsWith(h + "\n"));
+}
 function currentSupportStatus() {
   const st = (typeof vending !== "undefined" && vending.config && vending.config.supportStatus) || null;
   const key = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
@@ -2037,6 +2055,19 @@ if (process.argv.includes("--self-test")) {
   if(SUPPORT_STATUS_TARGETS.length!==2||SUPPORT_STATUS_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("対応状況の投稿先が不正");
   if(!SUPPORT_STATUS_MESSAGES.available.includes("対応できます")||!SUPPORT_STATUS_MESSAGES.unavailable.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.bath.includes("お風呂に入ります")||!SUPPORT_STATUS_MESSAGES.bath.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.errand.includes("用事があります")||!SUPPORT_STATUS_MESSAGES.errand.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.sleep.includes("寝ます")||!SUPPORT_STATUS_MESSAGES.sleep.includes("対応できません")||!SUPPORT_STATUS_MESSAGES.school.includes("学校に行きます")||!SUPPORT_STATUS_MESSAGES.school.includes("対応できません")) throw new Error("対応状況の文面が不正");
   if(Object.keys(SUPPORT_STATUS_LABELS).join(",")!=="available,unavailable,bath,errand,sleep,school") throw new Error("対応状況ラベルが不正");
+  // 対応状況は全種類、内容・装飾そのままでボタンなしの枠入りパネル。
+  for(const msg of Object.values(SUPPORT_STATUS_MESSAGES)){
+    const b=supportStatusPanelBody(msg);
+    if(b.flags!==COMPONENTS_V2_FLAG||"content" in b||"embeds" in b) throw new Error("対応状況パネルがV2形式になっていない");
+    if(!Array.isArray(b.components)||b.components.length!==1||b.components[0].type!==17||b.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("対応状況パネルに枠がない");
+    if(b.components[0].components.map(c=>c.type).join(",")!=="10") throw new Error("対応状況パネルの構造が不正");
+    if(panelBodyText(b)!==msg||panelBodyCustomIds(b).length!==0) throw new Error("対応状況パネルの文面・ボタンが不正");
+    if(!isSupportStatusMessage({author:{bot:true},content:msg,attachments:[],components:[]})) throw new Error("対応状況投稿の判定が不正");
+  }
+  // 旧文面（公式サイト表記なし）もそのまま対象。人の投稿・無関係なbot投稿は対象外。
+  if(!isSupportStatusMessage({author:{bot:true},content:"# 🌙 寝ます\n\n> 寝るため、しばらく対応できません。\n> ご購入は自販機をご利用ください。",attachments:[],components:[]})) throw new Error("旧対応状況文面の判定が不正");
+  if(isSupportStatusMessage({author:{bot:false},content:SUPPORT_STATUS_MESSAGES.sleep,attachments:[],components:[]})) throw new Error("人の投稿を対応状況と誤判定");
+  if(isSupportStatusMessage({author:{bot:true},content:"お知らせです",attachments:[],components:[]})) throw new Error("無関係な投稿を対応状況と誤判定");
   if(!buyerRoleNameCandidates("Roblox 2.747.1486").includes("roblox-購入者専用購入者")) throw new Error("Roblox購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("ポケモンGO 0.441.0").includes("pokemogo-購入者専用購入者")) throw new Error("ポケモンGO購入者ロール名の候補が不正");
   if(!buyerRoleNameCandidates("Messenger Plus").includes("messenger-plus-購入者専用購入者")||!buyerRoleNameCandidates("ReGram").includes("regram-購入者専用購入者")||!buyerRoleNameCandidates("Spotify").includes("spotify-購入者専用購入者")||!buyerRoleNameCandidates("Discord Phoenix").includes("discordphoenix-購入者専用購入者")) throw new Error("購入者ロール名の候補が不正");
@@ -3157,10 +3188,7 @@ async function handleAdminSupportStatus(d, key) {
   let panelOk = true;
   try { await vendingRefreshPanel(); } catch (e) { panelOk = false; console.error("対応状況の自販機パネル更新に失敗:", e.message); }
   const results = await Promise.allSettled(SUPPORT_STATUS_TARGETS.map((target) =>
-    api("POST", "/channels/" + target.channelId + "/messages", {
-      content,
-      allowed_mentions: { parse: [] },
-    })
+    api("POST", "/channels/" + target.channelId + "/messages", supportStatusPanelBody(content))
   ));
   const lines = results.map((result, i) => {
     const target = SUPPORT_STATUS_TARGETS[i];
@@ -3170,7 +3198,7 @@ async function handleAdminSupportStatus(d, key) {
   });
   try {
     await api("POST", "/channels/" + DEV_SUPPORT_STATUS.controlChannelId + "/messages", {
-      content: "<@" + DEV_SUPPORT_STATUS.devBotId + "> DEV_CONTROL_V1 " + JSON.stringify({ action: "post", channelId: DEV_SUPPORT_STATUS.channelId, content }),
+      content: "<@" + DEV_SUPPORT_STATUS.devBotId + "> DEV_CONTROL_V1 " + JSON.stringify({ action: "support-status-panel", channelId: DEV_SUPPORT_STATUS.channelId, content }),
       allowed_mentions: { users: [DEV_SUPPORT_STATUS.devBotId], parse: [] },
     });
     lines.push("✅ dev鯖の対応状況チャンネルへ投稿したよ。");
@@ -3601,6 +3629,36 @@ async function ensureProductDescPanels(force){
     }catch(e){ console.error("商品説明パネル設置失敗 "+gid+":",e.message); }
   })));
   if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
+}
+// 対応状況チャンネル（本店・2号店）に残っている通常投稿の対応状況を、
+// 内容・装飾そのままで同じ投稿のまま枠入りパネルへ編集する。
+// 人の投稿や対応状況以外の投稿は触らない。既にパネルなら何もしない。
+async function ensureSupportStatusPanels() {
+  await Promise.all(SUPPORT_STATUS_TARGETS.map((target) => withPanelWork("support-status-panel:" + target.guildId, async () => {
+    try {
+      const msgs = await api("GET", "/channels/" + target.channelId + "/messages?limit=100");
+      const targets = (Array.isArray(msgs) ? msgs : []).filter(isSupportStatusMessage);
+      let converted = 0, already = 0, failed = 0;
+      await mapWithConcurrency(targets, 3, async (m) => {
+        const text = supportStatusMessageText(m);
+        const body = supportStatusPanelBody(text);
+        if (((Number(m.flags) || 0) & COMPONENTS_V2_FLAG) && panelBodyText(m) === text) {
+          rememberPanelHash(m.id, body); already++; return;
+        }
+        try {
+          const edited = await patchPanelMessage(target.channelId, m.id, body);
+          if (!edited || !((Number(edited.flags) || 0) & COMPONENTS_V2_FLAG) || panelBodyText(edited) !== text)
+            throw new Error("編集後の対応状況パネル確認に失敗");
+          converted++;
+        } catch (e) {
+          failed++;
+          console.error("対応状況パネル化失敗 " + target.storeName + " " + m.id + ":", e.message);
+        }
+      });
+      console.log("対応状況パネル: " + target.storeName + " 対象" + targets.length + " 変換" + converted + " 済み" + already + " 失敗" + failed);
+    } catch (e) { console.error("対応状況パネル設置失敗 " + target.storeName + ":", e.message); }
+  })));
+  if (panelHashesDirty) { panelHashesDirty = false; saveVending(); }
 }
 // 購入お問い合わせの案内文とチケット作成・ボタンを1枚の枠入りパネルで出す。
 // 案内文の装飾は元の投稿そのまま、パネル側も見出し・引用・太字で装飾する。
@@ -9377,7 +9435,7 @@ function connect() {
               result="panel-text overrides="+(panelTextOverrideKeys().join(",")||"none")
                 +" deadPanelChannels="+Object.keys(deadPanelChannelStoreFrom(vending)).length;
             }else if(cmd.action==="panel-refresh"){
-              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),ensureProductDescPanels(true),refreshSmmPanels()]);
+              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),ensureProductDescPanels(true),ensureSupportStatusPanels(),refreshSmmPanels()]);
               result="panels refreshed";
             }else{
               const key=String(cmd.key||"");
@@ -9978,6 +10036,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setTimeout(()=>ensureTermsPanels().catch(()=>{}),8500);
   setTimeout(()=>ensureJissekiPanels().catch(()=>{}),8800);
   setTimeout(()=>ensureProductDescPanels().catch(()=>{}),9200);
+  setTimeout(()=>ensureSupportStatusPanels().catch(()=>{}),9600);
   setTimeout(()=>checkSupportTicketsIdle().catch(()=>{}),30000);
   schedulePeriodic(()=>checkSupportTicketsIdle(),60*60*1000,5*60*1000,{busyCheck:customerBusy,deferMs:60000});
   setTimeout(()=>refreshSmmPanels().catch(()=>{}),9000);
