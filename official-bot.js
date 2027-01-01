@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-support-ticket-two-buttons-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-invite-ranking-decoration-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -2396,6 +2396,8 @@ if (process.argv.includes("--self-test")) {
   if(!isModLogChannelId("1543966492549320707","1587526586461065313")||!isModLogChannelId("1582929983246967015","1587526597160865893")||isModLogChannelId("1543966492549320707","1587526597160865893")) throw new Error("モデレーションログID判定が不正");
   const seedTest=parseInviteLeaderboard("`1. ` <@737120908858359848> • **46** invites. (**78** regular, **30** left, **2** fake, **0** bonus)");
   if(!seedTest["737120908858359848"]||inviteNetCount(seedTest["737120908858359848"])!==46) throw new Error("招待ランキング引き継ぎ解析が不正");
+  const rankingText=inviteRankingText([{userId:"111",net:3,c:{regular:5,left:1,fake:1,bonus:0}}]);
+  if(!rankingText.startsWith("## 👥 "+INVITE_RANKING_MARKER)||!rankingText.includes("> 自分の招待リンクから参加した人数のランキングです。")||!rankingText.includes("1. <@111> — **3件**\n-# regular 5 / left 1 / fake 1 / bonus 0")||!rankingText.includes("`/invites`")) throw new Error("招待数ランキングの文字装飾が不正");
   const inviteSeq=(joinArgs,rec,leaveBot)=>{
     const c={regular:0,left:0,fake:0,bonus:0};
     applyInviteCountDelta(c,inviteJoinCountDelta(...joinArgs));
@@ -4370,6 +4372,13 @@ async function refreshInviteCache(guildId){
   if(JSON.stringify(g.invites)!==JSON.stringify(next)){ g.invites=next; saveVending(); }
   return g.invites;
 }
+function inviteRankingText(rows){
+  const lines=rows.length
+    ? rows.map((r,i)=>(i+1)+". <@"+r.userId+"> — **"+r.net+"件**\n-# regular "+(Number(r.c.regular)||0)+" / left "+(Number(r.c.left)||0)+" / fake "+(Number(r.c.fake)||0)+" / bonus "+(Number(r.c.bonus)||0))
+    : ["> まだ招待の記録がありません。"];
+  // 内容は変えず文字装飾だけ付ける（2027-01-02本人の指定）
+  return "## 👥 "+INVITE_RANKING_MARKER+"\n\n> 自分の招待リンクから参加した人数のランキングです。\n"+lines.join("\n")+"\n\n> `/invites` で自分の招待数を確認できます。件数は **regular − left − fake + bonus** です。";
+}
 function inviteRankingBody(guildId){
   const g=inviteGuildStore(guildId);
   const rows=Object.entries(g.counts)
@@ -4377,12 +4386,7 @@ function inviteRankingBody(guildId){
     .filter(r=>r.net!==0||(Number(r.c.regular)||0)>0)
     .sort((a,b)=>b.net-a.net||(Number(b.c.regular)||0)-(Number(a.c.regular)||0))
     .slice(0,20);
-  const lines=rows.length
-    ? rows.map((r,i)=>(i+1)+". <@"+r.userId+"> — "+r.net+"件\nregular "+(Number(r.c.regular)||0)+" / left "+(Number(r.c.left)||0)+" / fake "+(Number(r.c.fake)||0)+" / bonus "+(Number(r.c.bonus)||0))
-    : ["まだ招待の記録がありません。"];
-  return panelContainerBody(
-    INVITE_RANKING_MARKER+"\n\n自分の招待リンクから参加した人数のランキングです。\n"+lines.join("\n")+"\n\n/invites で自分の招待数を確認できます。件数は regular − left − fake + bonus です。",
-    []);
+  return panelContainerBody(inviteRankingText(rows),[]);
 }
 async function updateInviteRanking(guildId){
   const target=MOD_TARGETS[String(guildId)]; if(!target) return null;
