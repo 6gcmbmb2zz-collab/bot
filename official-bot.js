@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-01-verify-merged-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-01-terms-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1139,6 +1139,48 @@ const VERIFY_GUIDE_TEXT=[
 "",
 "> **即抜け禁止：入室してすぐに退出する行為はBAN対象です。今後このサーバーに入れなくなります。**"
 ].join("\n");
+// 利用規約チャンネルは、元の投稿の内容・文字装飾そのままで枠入りパネルにする。
+const TERMS_TARGETS={
+  "1543966492549320707":{termsChannelId:"1581248508361445426"},
+  "1582929983246967015":{termsChannelId:"1582970793132822648"},
+};
+const TERMS_MARKER="# 📜 利用規約";
+const TERMS_TEXT=[
+"# 📜 利用規約",
+"",
+"> 本サーバーをご利用いただいた時点で、**本規約に同意したもの**とみなします。",
+"> 取引の前に、必ず最後までお読みください。",
+"",
+"━━━━━━━━━━━━━━",
+"",
+"## 📱 ご利用について",
+"> **PCは不要で、iPhoneだけで完結します。**",
+"> 販売しているIPAは、**運営も実際に使用している便利なもの**です。",
+"> 動作保証もいたしますので、安心してお買い求めください。",
+"",
+"## 🚫 禁止事項",
+"- **詐＃行為**・なりすまし・虚偽の実績報告",
+"- 発覚した場合は__即BAN__し、実績は取り消します",
+"- 荒らし・スパム・宣伝・他サーバーへの勧誘",
+"- 個人情報（住所・電話番号・本名など）の公開",
+"- **即抜け禁止**：入室してすぐに退出する行為はBAN対象です",
+"",
+"## 🛒 取引について",
+"- 取引は**チケット内**で行ってください",
+"- チケット外での取引トラブルについて、運営は責任を負いません",
+"- 商品・価格・納期は、取引前にチケット内でご確認ください",
+"- お支払い後のキャンセル・返金は、商品の性質上お受けできない場合があります",
+"- アカウント販売・買取は規約違反となる場合があり、購入後のBAN・凍結について運営は責任を負いません",
+"- チケットで**3日以上ご返信がない場合**は、チケットを閉じさせていただきます",
+"",
+"## ⚠️ その他",
+"- 運営の指示に従わない場合、警告なしにキック・BANする場合があります",
+"- 本規約は予告なく変更する場合があります",
+"- 変更後もご利用を続けた場合は、変更後の規約に同意したものとみなします",
+"",
+"━━━━━━━━━━━━━━",
+"### ✅ 同意できる方は、認証チャンネルで認証を完了してください",
+].join("\n");
 const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル";
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
@@ -1803,6 +1845,7 @@ async function postPanelReplacing(channelId,body,spec,savedRefs){
 const PANEL_SPECS={
   verify:{customIds:["verify"]},
   verifyGuide:{markers:[VERIFY_GUIDE_MARKER]},
+  terms:{markers:[TERMS_MARKER]},
   ticket:{customIds:["support-ticket-open"]},
   smm:{customIds:["smm-open"]},
   admin:{customIds:["admin-announcement","admin-panel-update"]},
@@ -1939,6 +1982,15 @@ if (process.argv.includes("--self-test")) {
   if(!VERIFY_GUIDE_TEXT.startsWith("# 🔐 認証について\n\n> **認証を完了すると")||!VERIFY_GUIDE_TEXT.includes("## 🛠 完全サポートについて")||!VERIFY_GUIDE_TEXT.includes("## 🎁 配布について")||!VERIFY_GUIDE_TEXT.endsWith("今後このサーバーに入れなくなります。**")) throw new Error("認証案内文の装飾・内容が変わっている");
   if(!VERIFY_PANEL_TEXT.startsWith("## ✅ 認証パネル\n\n> **下のボタンを押すと")||!VERIFY_PANEL_TEXT.includes("**手順**\n1. 利用規約をご確認ください\n2. **「認証する」**を押してください")||!VERIFY_PANEL_TEXT.endsWith("もう一度お試しください。")) throw new Error("認証手順文の装飾・内容が変わっている");
   if(panelBodyCustomIds(verifyMergedBodyTest).join(",")!=="verify") throw new Error("認証1枚パネルのボタンが枠の中に1つだけになっていない");
+  // 利用規約は元の投稿の内容・装飾そのままで、ボタンなしの枠入りパネル。
+  const termsBodyTest=termsPanelBody();
+  if(termsBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in termsBodyTest||"embeds" in termsBodyTest) throw new Error("利用規約パネルがV2形式になっていない");
+  if(!Array.isArray(termsBodyTest.components)||termsBodyTest.components.length!==1||termsBodyTest.components[0].type!==17||termsBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("利用規約パネルに枠がない");
+  if(termsBodyTest.components[0].components.map(c=>c.type).join(",")!=="10") throw new Error("利用規約パネルの構造が不正");
+  if(panelBodyText(termsBodyTest)!==TERMS_TEXT) throw new Error("利用規約パネルの文面が元の投稿と一致していない");
+  if(!TERMS_TEXT.startsWith("# 📜 利用規約\n\n> 本サーバーをご利用いただいた時点で、**本規約に同意したもの**とみなします。")||!TERMS_TEXT.includes("## 🚫 禁止事項\n- **詐＃行為**")||!TERMS_TEXT.includes("## 🛒 取引について")||!TERMS_TEXT.endsWith("### ✅ 同意できる方は、認証チャンネルで認証を完了してください")) throw new Error("利用規約の装飾・内容が変わっている");
+  if(panelBodyCustomIds(termsBodyTest).length!==0) throw new Error("利用規約パネルにボタンが付いている");
+  if(Object.keys(TERMS_TARGETS).length!==2||Object.values(TERMS_TARGETS).some(t=>!t.termsChannelId)) throw new Error("利用規約の設置先が不正");
   if(panelBodyCustomIds(supportTicketPanelBody())[0]!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
   const templateBtns=ticketTemplateButtons();
@@ -3284,6 +3336,58 @@ async function ensureVerifyMergedPanel(target,saved){
   for(const id of oldIds)
     await api("DELETE","/channels/"+channelId+"/messages/"+id).catch(()=>{});
   return {msg:posted,created:true};
+}
+// 利用規約を、元の投稿そのままの文面で枠入りパネル（ボタンなし）で出す。
+function termsPanelBody(){
+  return panelContainerBody(TERMS_TEXT,[]);
+}
+// 利用規約チャンネルにパネル1枚だけを残す。元の通常投稿が残っていれば、
+// 新パネルを投稿してから古い分を消す（規約が無い時間を作らない）。
+// 既にパネル化済みで文面も同じなら重複投稿しない。
+async function ensureTermsPanel(target,saved){
+  const channelId=target.termsChannelId;
+  const msgs=await api("GET","/channels/"+channelId+"/messages?limit=100");
+  const candidates=(Array.isArray(msgs)?msgs:[]).filter(m=>isPanelMessage(m,PANEL_SPECS.terms));
+  const body=termsPanelBody();
+  const existing=candidates.find(m=>((Number(m.flags)||0)&COMPONENTS_V2_FLAG)
+    &&panelBodyText(m)===TERMS_TEXT&&panelBodyCustomIds(m).length===0);
+  if(existing){
+    for(const m of candidates) if(String(m.id)!==String(existing.id))
+      await api("DELETE","/channels/"+channelId+"/messages/"+m.id).catch(()=>{});
+    rememberPanelHash(existing.id,body);
+    return {msg:existing,created:false};
+  }
+  const posted=await api("POST","/channels/"+channelId+"/messages",body);
+  rememberPanelHash(posted.id,body);
+  const oldIds=new Set(candidates.map(m=>String(m.id)));
+  if(saved&&saved.termsMessageId) oldIds.add(String(saved.termsMessageId));
+  oldIds.delete(String(posted.id));
+  for(const id of oldIds)
+    await api("DELETE","/channels/"+channelId+"/messages/"+id).catch(()=>{});
+  return {msg:posted,created:true};
+}
+async function ensureTermsPanels(){
+  await Promise.all(SHOP_GUILD_IDS.map((gid)=>withPanelWork("terms-panel:"+gid,async()=>{
+    try{
+      const target=TERMS_TARGETS[gid]; if(!target) return;
+      if(isDeadPanelChannel(target.termsChannelId)) return;
+      if(!vending.config) vending.config={};
+      if(!isPlainObject(vending.config.termsPanels)) vending.config.termsPanels={};
+      const saved=vending.config.termsPanels[gid]||{};
+      const tHash=panelHashStore();
+      if(saved.termsMessageId&&tHash
+        &&tHash[String(saved.termsMessageId)]===panelBodyHash(termsPanelBody())) return;
+      const terms=await ensureTermsPanel(target,saved);
+      vending.config.termsPanels[gid]={termsChannelId:target.termsChannelId,termsMessageId:terms.msg.id};
+      saveVending();
+      console.log("利用規約パネル設置: "+gid+" terms="+terms.msg.id);
+    }catch(e){ if(e.deadPanel){ pruneDeadPanelRefs(vending,new Set([TERMS_TARGETS[gid].termsChannelId].filter(id=>isDeadPanelChannel(id)))); saveVending(); }
+      else if(isApiNotFound(e)){ const cache=new Map();
+        const dead=await verifyAndPruneDeadPanelChannel(gid,TERMS_TARGETS[gid].termsChannelId,cache);
+        if(dead) saveVending(); else console.error("利用規約パネル設置失敗 "+gid+":",e.message); }
+      else console.error("利用規約パネル設置失敗 "+gid+":",e.message); }
+  })));
+  if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
 }
 function supportTicketPanelBody(){
   return panelContainerBody(
@@ -8987,7 +9091,7 @@ function connect() {
               result="panel-text overrides="+(panelTextOverrideKeys().join(",")||"none")
                 +" deadPanelChannels="+Object.keys(deadPanelChannelStoreFrom(vending)).length;
             }else if(cmd.action==="panel-refresh"){
-              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),refreshSmmPanels()]);
+              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),refreshSmmPanels()]);
               result="panels refreshed";
             }else{
               const key=String(cmd.key||"");
@@ -9585,6 +9689,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setTimeout(()=>ensureCouponPanels().catch(()=>{}),6000);
   setTimeout(()=>ensureAdminPanels().catch(()=>{}),7000);
   setTimeout(()=>ensureVerifyTicketPanels().catch(()=>{}),8000);
+  setTimeout(()=>ensureTermsPanels().catch(()=>{}),8500);
   setTimeout(()=>checkSupportTicketsIdle().catch(()=>{}),30000);
   schedulePeriodic(()=>checkSupportTicketsIdle(),60*60*1000,5*60*1000,{busyCheck:customerBusy,deferMs:60000});
   setTimeout(()=>refreshSmmPanels().catch(()=>{}),9000);
