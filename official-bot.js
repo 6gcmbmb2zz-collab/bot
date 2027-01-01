@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-achievement-log-link-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-audit-decisions-official-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -233,10 +233,25 @@ const SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 const OWN_SHOP_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 function isOwnShopGuild(guildId){ return OWN_SHOP_GUILD_IDS.includes(String(guildId||"")); }
 function isShopGuild(guildId){ return SHOP_GUILD_IDS.includes(String(guildId||"")); }
-// Server Stats（メンバー数等をチャンネル名で表示）。本店・2号店・dev鯖。
-// 公式botはdev鯖にも管理者で入っているため、3鯖とも公式botが更新する。
+// 運営操作（入金確認・クーポン・お知らせ・対応状況・自販機設定など）は本人だけ。
+// Administrator権限だけでは実行できない。OWNER_ID環境変数があればそれも本人として扱う。
+const OWNER_USER_IDS = new Set(["1539610672558510241",
+  ...String(process.env.OWNER_ID||"").split(",").map(x=>x.trim()).filter(x=>/^\d{15,20}$/.test(x))]);
+function isOwnerUserId(userId){ return OWNER_USER_IDS.has(String(userId||"")); }
+function interactionUserId(d){ return d&&d.member&&d.member.user?String(d.member.user.id||""):(d&&d.user?String(d.user.id||""):""); }
+// チケットが見えるのは本人・客・botだけ（名前ロールへは許可しない）。
+// 管理者権限持ちと鯖主はDiscord仕様上、権限上書きに関係なく見える分が残る。
+function ticketOverwrites(guildId,userId,botId,notifyUserId){
+  const ow=[{id:String(guildId),type:0,allow:"0",deny:"1024"},{id:String(userId),type:1,allow:"3072",deny:"0"}];
+  for(const id of OWNER_USER_IDS) if(id!==String(userId)) ow.push({id,type:1,allow:"3072",deny:"0"});
+  if(notifyUserId&&isOwnerUserId(notifyUserId)&&String(notifyUserId)!==String(userId)
+      &&!ow.some(o=>o.id===String(notifyUserId))) ow.push({id:String(notifyUserId),type:1,allow:"3072",deny:"0"});
+  return withBotChannelOverwrite(ow,botId);
+}
+// Server Stats（メンバー数等をチャンネル名で表示）。本店・2号店のみ。
+// dev鯖分はdev-botへ移管したため公式botでは更新しない（既存チャンネルは消さない）。
 const DEV_GUILD_ID = "1586260844306628692";
-const SERVER_STATS_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, DEV_GUILD_ID];
+const SERVER_STATS_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 const SERVER_STATS_CATEGORY_NAME = "📊 Server Stats 📊";
 const SERVER_STATS_DEFS = [
   { key: "member", label: "Member Count" },
@@ -1379,7 +1394,7 @@ function inquiryGuideText(aiChannelId){
   "",
   "## 🤖 AI質問について",
   "> 鯖主が対応できない時は、<#"+aiChannelId+"> をご利用ください。",
-  "> 商品の説明・価格・導入方法について、鯖主のAIがお答えいたします。"
+  "> 商品の説明・機能・価格について、鯖主のAIがお答えいたします。"
   ].join("\n");
 }
 // チケット作成パネル側の文面（内容は従来のパネルと同じで、装飾だけ付けたもの）。
@@ -1442,7 +1457,6 @@ const AI_QUESTION_TEXT=[
 "### 質問できる内容",
 "- 商品の説明や機能について",
 "- 価格について",
-"- 導入方法について",
 "",
 "ご質問の際は、**商品名**を書いていただけるとスムーズにご案内できます。",
 "順番にお答えいたしますので、少しお待ちください。",
@@ -1456,6 +1470,40 @@ const AI_QUESTION_TEXT=[
 ].join("\n");
 function aiQuestionPanelBody(){
   return panelContainerBody(AI_QUESTION_TEXT,[]);
+}
+// AI質問は1日1人5回まで（本店・2号店分）。bot側で永続化して数え、
+// 6回目以降は投稿を消して上限案内を出す（中継側が拾う前に止める）。
+// dev・卵・ぷにぷに分はdev-bot側の担当で、合計5回の厳密な共有はできない。
+const AI_QUESTION_DAILY_LIMIT=5;
+const AI_QUESTION_CHANNEL_IDS=new Set(Object.values(VERIFY_TICKET_TARGETS).map(t=>String(t.aiChannelId||"")).filter(Boolean));
+function aiQuestionDayKey(now){
+  const jst=new Date((Number(now)||Date.now())+9*60*60*1000);
+  return jst.getUTCFullYear()+"-"+String(jst.getUTCMonth()+1).padStart(2,"0")+"-"+String(jst.getUTCDate()).padStart(2,"0");
+}
+function aiQuestionCountNext(store,userId,now){
+  const day=aiQuestionDayKey(now);
+  if(!store||typeof store!=="object") store={};
+  for(const k of Object.keys(store)) if(k!==day) delete store[k];
+  if(!store[day]||typeof store[day]!=="object") store[day]={};
+  const uid=String(userId||"");
+  store[day][uid]=(Number(store[day][uid])||0)+1;
+  return {store,count:store[day][uid],day,over:store[day][uid]>AI_QUESTION_DAILY_LIMIT};
+}
+async function handleAiQuestionLimit(d){
+  if(!d||!isShopGuild(d.guild_id)||!AI_QUESTION_CHANNEL_IDS.has(String(d.channel_id||""))) return false;
+  const author=d.author||{};
+  if(author.bot||!author.id||isOwnerUserId(author.id)) return false;
+  const cfg=guildVendingConfig(d.guild_id);
+  if(cfg&&cfg.notifyUserId&&String(cfg.notifyUserId)===String(author.id)) return false;
+  normalizeVending();
+  if(!isPlainObject(vending.config.aiQuestionCounts)) vending.config.aiQuestionCounts={};
+  const r=aiQuestionCountNext(vending.config.aiQuestionCounts,author.id,Date.now());
+  vending.config.aiQuestionCounts=r.store;
+  mirrorMainGuildConfig(); saveVending();
+  if(!r.over) return false;
+  try{ await api("DELETE","/channels/"+d.channel_id+"/messages/"+d.id); }catch(e){}
+  await api("POST","/channels/"+d.channel_id+"/messages",{content:"<@"+author.id+"> 質問は1日に1人5回までです。本日の上限に達したため、明日またご質問ください。商品の購入・お問い合わせはチケットからお願いいたします。",allowed_mentions:{users:[String(author.id)],parse:[]}}).catch(()=>{});
+  return true;
 }
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
@@ -1567,8 +1615,8 @@ function publicProductsPayload(data, categories) {
       stock: Number.isFinite(Number(x.stock)) ? Number(x.stock) : -1,
       permanentExcluded: excluded.has(x.id),
     }));
-  const st = data && data.config && data.config.supportStatus; const skey = st && SUPPORT_STATUS_MESSAGES[st.key] ? st.key : "available";
-  return { updatedAt: new Date().toISOString(), categories: cats, products, jisseki: publicJissekiCount(data), supportStatus: { key: skey, label: SUPPORT_STATUS_LABELS[skey], message: SUPPORT_STATUS_MESSAGES[skey], updatedAt: (st && st.updatedAt) || null } };
+  // 対応状況は公開APIへ出さない（実績数だけサイト表示用に残す）。
+  return { updatedAt: new Date().toISOString(), categories: cats, products, jisseki: publicJissekiCount(data) };
 }
 
 // ---- 公式サイト注文（Discord OAuth2 identify → 本店／2号店チケット）----
@@ -1866,10 +1914,7 @@ async function createWebOrderTicket(session,user){
   });
   vending.seq+=1; const orderId=String(vending.seq); let ch;
   try{
-    const roles=await api("GET","/guilds/"+guildId+"/roles").catch(()=>[]);
-    const overwrites=withBotChannelOverwrite([{id:guildId,type:0,allow:"0",deny:"1024"},{id:userId,type:1,allow:"3072",deny:"0"}],botUserId);
-    if(cfg.notifyUserId&&String(cfg.notifyUserId)!==userId) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
-    for(const r of roles) if(r.id!==guildId&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    const overwrites=ticketOverwrites(guildId,userId,botUserId,cfg.notifyUserId);
     ch=await api("POST","/guilds/"+guildId+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
   }catch(e){vending.seq-=1;throw e;}
   vending.orders[orderId]={id:orderId,guildId,channelId:ch.id,userId,source:"web",
@@ -2049,7 +2094,7 @@ function startPublicProductsServer() {
           +"<p><a class=\"btn\" href=\""+escapeHtmlWeb(ticketUrl)+"\">チケットを開く</a></p>")); return;
       }
       if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
-      if (pathname === "/status.json" || pathname === "/api/status") { send(200, { supportStatus: currentSupportStatus(), jisseki: publicJissekiCount(vending) }); return; }
+      if (pathname === "/status.json" || pathname === "/api/status") { send(200, { jisseki: publicJissekiCount(vending) }); return; }
       if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, {...healthLog.payload(), build: BOT_BUILD, queues: workQueueStats()}); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
@@ -2313,7 +2358,7 @@ if (process.argv.includes("--self-test")) {
   if(panelBodyCustomIds(termsBodyTest).length!==0) throw new Error("利用規約パネルにボタンが付いている");
   const aiBodyTest=aiQuestionPanelBody();
   if(aiBodyTest.flags!==COMPONENTS_V2_FLAG||aiBodyTest.components[0].type!==17||panelBodyText(aiBodyTest)!==AI_QUESTION_TEXT||panelBodyCustomIds(aiBodyTest).length!==0) throw new Error("AI商品質問パネルの枠・文面が不正");
-  if(!AI_QUESTION_TEXT.startsWith("## 〔🤖〕┊AI商品質問\n\n> 商品についての質問は、こちらで受け付けています。\n> こちらでは、**鯖主のAI**がお答えいたします。")||!AI_QUESTION_TEXT.includes("### 質問できる内容\n- 商品の説明や機能について\n- 価格について\n- 導入方法について")||!AI_QUESTION_TEXT.includes("- 質問は**1日に1人5回まで**です")) throw new Error("AI商品質問パネル文の装飾・内容が変わっている");
+  if(!AI_QUESTION_TEXT.startsWith("## 〔🤖〕┊AI商品質問\n\n> 商品についての質問は、こちらで受け付けています。\n> こちらでは、**鯖主のAI**がお答えいたします。")||!AI_QUESTION_TEXT.includes("### 質問できる内容\n- 商品の説明や機能について\n- 価格について")||AI_QUESTION_TEXT.includes("導入方法")||!AI_QUESTION_TEXT.includes("- 質問は**1日に1人5回まで**です")) throw new Error("AI商品質問パネル文の装飾・内容が変わっている");
   if(Object.keys(TERMS_TARGETS).length!==2||Object.values(TERMS_TARGETS).some(t=>!t.termsChannelId)) throw new Error("利用規約の設置先が不正");
   // 商品チャンネルの商品説明は、元の投稿そのままでボタンなしの枠入りパネル。
   const productDescSample="# ⭐ 商品\n\n> **説明**です。\n\n### 💰 価格：300円";
@@ -2480,7 +2525,7 @@ if (process.argv.includes("--self-test")) {
   const normalInviteSeq=inviteSeq(["222","111",false,false],{inviterId:"222",fake:false,counted:true,leftAt:null},false);
   if(normalInviteSeq.regular!==1||normalInviteSeq.left!==1||inviteNetCount(normalInviteSeq)!==0) throw new Error("通常招待の入退室集計が不正");
   if(!COMMANDS.some(c=>c.name==="invites")||!COMMANDS.some(c=>c.name==="invite-ranking"&&c.default_member_permissions==="8")) throw new Error("招待コマンドがない");
-  if(SERVER_STATS_GUILD_IDS.join(",")!=="1543966492549320707,1582929983246967015,1586260844306628692") throw new Error("Server Stats対象鯖が不正");
+  if(SERVER_STATS_GUILD_IDS.join(",")!=="1543966492549320707,1582929983246967015") throw new Error("Server Stats対象鯖が不正");
   if(SERVER_STATS_DEFS.map(d=>d.label).join(",")!=="Member Count,Bot Count,Channel Count,Role Count,User Count") throw new Error("Server Stats項目が不正");
   if(serverStatsChannelName("member",756)!=="Member Count: 756"||serverStatsChannelName("user",0)!=="User Count: 0"||serverStatsChannelName("unknown",1)!==null) throw new Error("Server Statsチャンネル名が不正");
   const statsTest=serverStatsCounts({approximateMemberCount:756,channelCount:79,roleCount:36,members:[{user:{bot:true}},{user:{bot:false}},{user:{bot:false}}]});
@@ -2775,6 +2820,22 @@ if (process.argv.includes("--self-test")) {
   if(pruneData.config.verifyTicketPanels.g1.verifyChannelId!==null||pruneData.config.verifyTicketPanels.g1.inquiryChannelId!==aliveId)
     throw new Error("認証パネルの掃除が不正");
   if(pruneDeadPanelRefs(pruneData,new Set([deadId]))!==0) throw new Error("掃除済み設定を二重に数えている");
+  // 2027-01-02点検決定: 運営操作は本人だけ／チケットは本人・客・botだけ／公開APIに対応状況なし
+  if(!isAdmin({member:{user:{id:"1539610672558510241"},permissions:"0"}})) throw new Error("本人が運営操作できない");
+  if(isAdmin({member:{user:{id:"111111111111111111"},permissions:"8"}})) throw new Error("Administratorだけで運営操作できてしまう");
+  const tow=ticketOverwrites(MAIN_GUILD_ID,"222222222222222222","333333333333333333",null);
+  if(tow.some(o=>o.type===0&&o.id!==MAIN_GUILD_ID)) throw new Error("チケットに名前ロール許可が残っている");
+  if(!tow.some(o=>o.id==="222222222222222222")||!tow.some(o=>o.id==="1539610672558510241")||!tow.some(o=>o.id==="333333333333333333")) throw new Error("チケット上書きに本人・客・botが揃っていない");
+  const pubPayloadAudit2=publicProductsPayload({config:{supportStatus:{key:"sleep"},jissekiCount:{count:3}},products:{}},[]);
+  if("supportStatus" in pubPayloadAudit2||!pubPayloadAudit2.jisseki||pubPayloadAudit2.jisseki.count!==3) throw new Error("公開APIの対応状況・実績数が不正");
+  if(JSON.stringify(smmDescriptionBody([])).includes("YouTube")||JSON.stringify(smmDescriptionBody([])).includes("再生回数")) throw new Error("SNS拡散説明にYouTube・再生回数表記が残っている");
+  if(vendingLogTargetChannelIds("999999999999999999",{"999999999999999999":{logChannelId:"1"}}).length!==0) throw new Error("他guildへ実績が出てしまう");
+  if(vendingLogTargetChannelIds(MAIN_GUILD_ID,{[MAIN_GUILD_ID]:{logChannelId:"42"}}).join(",")!=="42") throw new Error("実績固定先が不正");
+  const aiStore={}; let aiLast=null;
+  for(let i=0;i<6;i++) aiLast=aiQuestionCountNext(aiStore,"444444444444444444",Date.UTC(2027,0,2,1,0,0));
+  if(aiLast.count!==6||!aiLast.over) throw new Error("AI質問1日5回制限が不正");
+  if(aiQuestionDayKey(Date.UTC(2027,0,2,15,0,0))!=="2027-01-03") throw new Error("AI質問の日付（JST）が不正");
+  if(giveawayChannels({guildId:"999999999999999999",channelId:"1"}).length!==0) throw new Error("他guild抽選が対象に残っている");
   // 高速化v2: 429の待ち（Retry-After尊重・上限）と定期処理の分散
   if(retryWaitMs(2,0,0)!==2000||retryWaitMs(0,3,0)!==3000) throw new Error("429待ち時間がRetry-Afterを尊重していない");
   if(retryWaitMs(120,0,0)!==30000) throw new Error("429待ち時間に上限が無い");
@@ -4453,10 +4514,7 @@ async function handleSupportTicketOpen(d){
   }
   let ch=null;
   try{
-    const roles=await api("GET","/guilds/"+guildId+"/roles").catch(()=>[]);
-    const overwrites=withBotChannelOverwrite([{id:guildId,type:0,allow:"0",deny:"1024"},{id:user.id,type:1,allow:"3072",deny:"0"}],botUserId||d.application_id);
-    if(cfg.notifyUserId&&String(cfg.notifyUserId)!==String(user.id)) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
-    for(const r of roles) if(r.id!==guildId&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    const overwrites=ticketOverwrites(guildId,user.id,botUserId||d.application_id,cfg.notifyUserId);
     const safeName=String(user.username||"user").toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"").slice(0,40)||"user";
     ch=await api("POST","/guilds/"+guildId+"/channels",{name:"ticket-"+safeName,type:0,parent_id:cfg.categoryId,
       topic:"購入・お問い合わせチケット userId="+user.id,permission_overwrites:overwrites});
@@ -4522,7 +4580,7 @@ async function handleSupportTicketCloseConfirm(d){
 }
 async function checkSupportTicketsIdle(){
   const store=supportTicketStore();
-  const expired=Object.entries(store).filter(([,ticket])=>ticket&&!ticket.closedAt&&supportTicketIdleExpired(ticket,Date.now()));
+  const expired=Object.entries(store).filter(([,ticket])=>ticket&&!ticket.closedAt&&isShopGuild(ticket.guildId)&&supportTicketIdleExpired(ticket,Date.now()));
   // 1件ずつ定期処理として並べる。客の操作が来たら、その合間に先に処理される。
   await Promise.all(expired.map(([channelId])=>withBackgroundLock("support-idle:"+channelId,async()=>{
     const ticket=supportTicketStore()[channelId];
@@ -5454,9 +5512,7 @@ async function handleFixBuyerPermissions(d) {
 // 任意のアプリ名の購入者専用チャンネル＋対応ロールを1組作る。
 // custom_id は固定文字列なので、botを再起動してもパネルのボタンは効く。
 function isAdminInteraction(d) {
-  const perms = d.member && d.member.permissions;
-  if (!perms) return false;
-  try { return (BigInt(perms) & 8n) === 8n; } catch (e) { return false; } // Administrator
+  return isOwnerUserId(interactionUserId(d)); // 運営操作は本人だけ（Administratorだけでは不可）
 }
 
 async function handleBuyerChannelForm(d) {
@@ -6245,7 +6301,7 @@ function loadGiveaways() {
 }
 function scheduleGiveawayEnd(messageId) {
   const g = giveaways[messageId];
-  if (!g || g.ended || g.cancelled) return;
+  if (!g || g.ended || g.cancelled || !giveawayChannels(g).length) return;
   if (giveawayTimers.has(messageId)) clearTimeout(giveawayTimers.get(messageId));
   const wait = Math.max(0, Math.min(g.endsAt - Date.now(), 2147483647));
   giveawayTimers.set(messageId, setTimeout(() => {
@@ -6281,8 +6337,9 @@ function giveawayComponents(messageId, state) {
 // 両店抽選は channels に両店分の投稿を持ち、参加・当選は1つの状態で共通管理する。
 // giveaways のキーは本店側（先頭）のメッセージIDだけ。もう一方の投稿IDからも引けるようにする。
 function giveawayChannels(g) {
-  if (Array.isArray(g.channels) && g.channels.length) return g.channels;
-  return [{ guildId: g.guildId, channelId: g.channelId, messageId: null }];
+  const list=(Array.isArray(g.channels) && g.channels.length) ? g.channels
+    : [{ guildId: g.guildId, channelId: g.channelId, messageId: null }];
+  return list.filter(c=>isShopGuild(c.guildId)); // 他guild設定が残っていても投稿・再起動処理の対象にしない
 }
 function findGiveaway(messageId) {
   if (giveaways[messageId]) return { id: messageId, g: giveaways[messageId] };
@@ -6312,6 +6369,7 @@ async function refreshGiveawayMessage(messageId) {
     }
     return;
   }
+  if(!isShopGuild(g.guildId)) return;
   await api("PATCH", "/channels/" + g.channelId + "/messages/" + messageId,
     Object.assign(giveawayBody(g), { components: giveawayComponents(messageId, g) }));
 }
@@ -6793,7 +6851,7 @@ function smmPanelBody(){
   // 表記はdev-botの自販機パネルと同じ形（見出し／案内／区切り線／価格／区切り線／ボタン）。
   return panelContainerBody(
     ["## sns拡散・フォロ爆自販機",
-     "Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
+     "Instagram・TikTok・Xのフォロワー、いいねなどを増やすサービスです。減少保証あり／なしから選べます。"
       +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
       +"\n\n**購入方法**\n1. 下の **「購入する」** を押す\n2. 保証あり／なし → カテゴリ → 商品を選ぶ\n3. 数量と対象URLを入力する\n4. 合計を確認してPayPayで入金し、**「支払い完了」** を押す"
       +"\n\n**ご注意**\nマネーライトは＋20%です。入金確認後に発注いたします。\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。",
@@ -6812,7 +6870,7 @@ function smmDescriptionBody(servicesArg){
     ? "1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）"
     : "準備が整い次第、自販機チャンネルでご案内いたします。";
   return panelContainerBody(
-    SMM_DESCRIPTION_MARKER+"\n\nInstagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
+    SMM_DESCRIPTION_MARKER+"\n\nInstagram・TikTok・Xのフォロワー、いいねなどを増やすサービスです。減少保証あり／なしから選べます。"
       +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
       +"\n\nご購入の流れ\n1. 自販機カテゴリのSNS拡散・フォロ爆自販機チャンネルで「購入する」を押してください\n2. 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n3. 合計を確認して入金し、「支払い完了」を押してください\n4. マネーライトは＋20%です。入金確認後に発注いたします"
       +"\n\nご注意\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です。\n減少保証ありの商品は、保証期間内に減った分を補充申請できます。"
@@ -6871,7 +6929,7 @@ async function refreshSmmPanels(){
 async function refreshSmmPanelsInner(){
   const refreshed=await ensureSmmShopChannels();
   // ensure側で更新済みの鯖は二度編集しない。失敗した鯖だけ保存済みパネルを直す。
-  const rest=Object.entries(smmStore().panels).filter(([gid,p])=>p&&p.channelId&&p.messageId&&!refreshed.has(String(gid))&&!isDeadPanelChannel(p.channelId));
+  const rest=Object.entries(smmStore().panels).filter(([gid,p])=>isShopGuild(gid)&&p&&p.channelId&&p.messageId&&!refreshed.has(String(gid))&&!isDeadPanelChannel(p.channelId));
   const deadCache=new Map(); let prunedAny=false;
   await mapWithConcurrency(rest,3,async([gid,p])=>{
     try{ await patchPanelMessage(p.channelId,p.messageId,smmPanelBody(),{skipIfUnchanged:true,existing:true}); }
@@ -7159,10 +7217,7 @@ async function handleSmmPayModal(d){
   vending.seq+=1; const orderId=String(vending.seq);
   let ch;
   try{
-    const roles=await api("GET","/guilds/"+d.guild_id+"/roles").catch(()=>[]);
-    const overwrites=withBotChannelOverwrite([{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:uid,type:1,allow:"3072",deny:"0"}],botUserId||d.application_id);
-    if(cfg.notifyUserId&&cfg.notifyUserId!==uid) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
-    for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    const overwrites=ticketOverwrites(d.guild_id,uid,botUserId||d.application_id,cfg.notifyUserId);
     ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
   }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作成できませんでした。運営にこの文を見せてください： "+e.message}); return; }
   const productName="SNS拡散："+s.name+" ×"+sel.qty.toLocaleString()+"件";
@@ -7308,7 +7363,7 @@ let vendingNormalized = false; // 正規化済みなら全注文走査を繰り�
 // config は共有設定（永久更新対象外など）＋既存鯖の旧形式ミラー。
 // guilds[guildId] が鯖ごとの設定（チケット/ログ/購入者専用/パネル/notify）。
 const SECOND_GUILD_ID = "1582929983246967015";
-const ORDER_RESERVATION_MS = 7 * 24 * 60 * 60 * 1000;
+const ORDER_RESERVATION_MS = 24 * 60 * 60 * 1000; // 未入金注文は24時間でキャンセル（入金済み・追加注文の未確定分は既存処理で戻す）
 function isPlainObject(x){return !!x && typeof x==="object" && !Array.isArray(x);}
 function validateVendingData(v){
   if(!isPlainObject(v)) return "全体がオブジェクトじゃない";
@@ -7402,7 +7457,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","jissekiCountByGuild","jissekiDuplicateBaseline","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","jissekiPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","panelBodyHashes","serverStats","panelTextOverrides","deadPanelChannels","adminPanels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","jissekiCountByGuild","jissekiDuplicateBaseline","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","jissekiPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","panelBodyHashes","serverStats","panelTextOverrides","deadPanelChannels","adminPanels","aiQuestionCounts"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -7410,7 +7465,7 @@ function guildVendingConfig(guildId) {
   normalizeVending();
   return vending.guilds[String(guildId)] || null;
 }
-function syncGuildIds(){ normalizeVending(); return vending.config.syncGuildIds.filter(id=>vending.guilds[id]); }
+function syncGuildIds(){ normalizeVending(); return vending.config.syncGuildIds.map(String).filter(id=>isShopGuild(id)&&vending.guilds[id]); } // 保存済みの他guild設定は消さず、自動更新・実績・通知の対象から外す
 // 実績数チャンネル（各店のlogChannelId）の名前を両店で同期する。
 // どちらかで「実績数-数字」に変えたら、もう片方も同じ名前にする。
 // 数えた実績数を保存する（公式サイト表示用）。変わった時だけ保存する。
@@ -7590,7 +7645,8 @@ function vendingOpts(d) {
   return opts;
 }
 function isAdmin(d) {
-  try { return (BigInt(d.member.permissions || "0") & 8n) === 8n; } catch (e) { return false; }
+  // 入金確認・運営操作は本人だけ。Administrator権限だけでは通さない。
+  return isOwnerUserId(interactionUserId(d));
 }
 const pendingPurges=new Map();
 async function handlePurgeConfirm(d){
@@ -7720,6 +7776,7 @@ function revertPendingOrder(o){
 async function expireWaitingOrders(){
   normalizeVending(); let changed=false;
   for(const o of Object.values(vending.orders)){
+    if(!isShopGuild(o.guildId||MAIN_GUILD_ID)) continue;
     if(o.status!=="waiting"&&o.status!=="confirming") continue;
     const since=o.pendingSince||o.createdAt||0;
     if(!since || Date.now()-since < ORDER_RESERVATION_MS) continue;
@@ -7980,7 +8037,8 @@ async function vendingRefreshPanel() {
 async function vendingRefreshPanelInner() {
   normalizeVending();
   // カテゴリ別パネルと同じチャンネルを指す全体パネル設定は壊れているので無効化する
-  for(const cfg of Object.values(vending.guilds)){
+  for(const [gid0,cfg] of Object.entries(vending.guilds)){
+    if(!isShopGuild(gid0)) continue;
     if(cfg.panelChannelId && cfg.panelChannels && Object.values(cfg.panelChannels).some(pc=>pc&&pc.channelId===cfg.panelChannelId)){
       cfg.panelChannelId=null; cfg.panelMessageId=null; cfg.panelMessageIds=[];
     }
@@ -7990,8 +8048,8 @@ async function vendingRefreshPanelInner() {
   // 同じチャンネルを指す作業は競合しないよう、そのチャンネル内では順番に処理する。
   const tasks=[];
   const primaryByChannel=new Map(), duplicateCfgs=[];
-  for(const cfg of Object.values(vending.guilds)){
-    if(!cfg.panelChannelId) continue;
+  for(const [gid1,cfg] of Object.entries(vending.guilds)){
+    if(!isShopGuild(gid1)||!cfg.panelChannelId) continue;
     if(primaryByChannel.has(cfg.panelChannelId)){ duplicateCfgs.push(cfg); continue; }
     primaryByChannel.set(cfg.panelChannelId,cfg);
     const ids=[...(cfg.panelMessageIds||[])];
@@ -8001,7 +8059,7 @@ async function vendingRefreshPanelInner() {
         cfg.panelMessageIds=newIds; cfg.panelMessageId=newIds[0]; return true; } return false; }});
   }
   for(const [gid,cfg] of Object.entries(vending.guilds)){
-    if(!cfg.panelChannels) continue;
+    if(!isShopGuild(gid)||!cfg.panelChannels) continue;
     for(const [cat,pc] of Object.entries(cfg.panelChannels)){
       if(!pc || !pc.channelId) continue;
       const ids=[...(pc.messageIds||[])];
@@ -9153,7 +9211,8 @@ function vendingLogPanelBody(body,link){
 // 実績は買われた鯖の実績チャンネルだけへ出す（本店の分は本店、2号店の分は2号店）。
 // 買われた鯖が不明な分は、別の鯖の実績へは出さない。
 function vendingLogTargetChannelIds(sourceGuildId, guilds){
-  const cfg=sourceGuildId&&guilds?guilds[String(sourceGuildId)]:null;
+  if(!isShopGuild(sourceGuildId)) return []; // 実績は買われた店の固定先だけ。別先へのフォールバック投稿はしない
+  const cfg=guilds?guilds[String(sourceGuildId)]:null;
   return cfg&&cfg.logChannelId?[String(cfg.logChannelId)]:[];
 }
 async function postVendingLogAll(body, sourceGuildId, hint){
@@ -9258,10 +9317,7 @@ async function handleVendingPayModal(d) {
   vending.seq+=1; const orderId=String(vending.seq);
   let ch;
   try{
-    const roles=await api("GET","/guilds/"+d.guild_id+"/roles").catch(()=>[]);
-    const overwrites=withBotChannelOverwrite([{id:d.guild_id,type:0,allow:"0",deny:"1024"},{id:userId,type:1,allow:"3072",deny:"0"}],botUserId||d.application_id);
-    if(cfg.notifyUserId&&cfg.notifyUserId!==userId) overwrites.push({id:cfg.notifyUserId,type:1,allow:"3072",deny:"0"});
-    for(const r of roles) if(r.id!==d.guild_id&&isStaffRoleName(r.name)) overwrites.push({id:r.id,type:0,allow:"3072",deny:"0"});
+    const overwrites=ticketOverwrites(d.guild_id,userId,botUserId||d.application_id,cfg.notifyUserId);
     ch=await api("POST","/guilds/"+d.guild_id+"/channels",{name:"order-"+orderId,type:0,parent_id:cfg.categoryId,permission_overwrites:overwrites});
   }catch(e){ vending.seq-=1; await replyInteraction(d,{content:"注文チャンネルを作成できませんでした。運営にこの文を見せてください： "+e.message}); return; }
   vending.orders[orderId]={id:orderId,guildId:d.guild_id,channelId:ch.id,userId,
@@ -9790,7 +9846,7 @@ function connect() {
         try { await api("PATCH", "/channels/" + d.id, { permission_overwrites: withBotChannelOverwrite(d.permission_overwrites, botUserId) }); }
         catch (e) { console.error("bot上書き付与に失敗 " + d.id + ": " + e.message); }
       }
-      const tcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
+      const tcfg = d.guild_id && isShopGuild(d.guild_id) ? guildVendingConfig(d.guild_id) : null;
       if (tcfg && d.parent_id === tcfg.categoryId) await notifyTicketOwner("チケットが開かれたよ：<#" + d.id + ">（" + d.name + "）");
       if (!SERVER_STATS_DEFS.some(def => String(d.name || "").startsWith(def.label + ":")) && d.name !== SERVER_STATS_CATEGORY_NAME) scheduleServerStats(d.guild_id);
     } else if (op === 0 && t === "CHANNEL_UPDATE") {
@@ -10027,12 +10083,13 @@ function connect() {
           await api("POST", "/channels/" + d.channel_id + "/messages", { content: "OFFICIAL_RESULT_V1 - error " + e.message, allowed_mentions: { parse: [] } }).catch(() => {});
         }
       }
+      try{ if(await handleAiQuestionLimit(d)) return; }catch(e){ console.error("AI質問回数制限に失敗:",e.message); }
       if (await handleBannedWordMessage(d)) return;
       try{ const st=supportTicketStore()[d.channel_id];
         if(st&&!st.closedAt&&d.author&&!d.author.bot&&String(st.userId)===String(d.author.id)&&Date.now()-(st.lastCustomerAt||0)>60000){
           st.lastCustomerAt=Date.now(); saveVending();
         } }catch(e){}
-      const mcfg = d.guild_id ? guildVendingConfig(d.guild_id) : null;
+      const mcfg = d.guild_id && isShopGuild(d.guild_id) ? guildVendingConfig(d.guild_id) : null;
       if (mcfg && String(d.channel_id) === String(mcfg.logChannelId || "")) scheduleJissekiCount();
       if (d.author && !d.author.bot && d.author.id !== botUserId && !(mcfg && String(d.author.id) === String(mcfg.notifyUserId))) {
         if (!ticketChannelParents.has(d.channel_id) && d.guild_id) await refreshTicketChannelParents(d.guild_id);
@@ -10607,7 +10664,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   schedulePeriodic(()=>checkSupportTicketsIdle(),60*60*1000,5*60*1000,{busyCheck:customerBusy,deferMs:60000});
   setTimeout(()=>refreshSmmPanels().catch(()=>{}),9000);
   setTimeout(()=>ensureModerationSetup().catch(()=>{}),10000);
-  // Server Stats（本店・2号店・dev鯖）: 起動時に設置し、以降10分ごとに更新
+  // Server Stats（本店・2号店のみ。dev鯖はdev-bot担当）: 起動時に設置し、以降10分ごとに更新
   setTimeout(()=>ensureAllServerStats().then(r=>console.log("Server Stats: "+r)).catch(e=>console.error("Server Stats失敗:",e.message)),12000);
   // チャンネル名変更の制限があるため前倒しはせず、後ろへだけずらす
   schedulePeriodic(()=>ensureAllServerStats(),SERVER_STATS_UPDATE_MS,90*1000,{busyCheck:customerBusy,deferMs:60000});
