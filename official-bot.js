@@ -408,10 +408,16 @@ async function patchPanelMessage(channelId,messageId,body){
     return await api("PATCH","/channels/"+channelId+"/messages/"+messageId,{...body,content:"",embeds:[]});
   }
 }
+// 自販機パネルのボタン。永久更新対象外一覧は運営パネルへ移動したため、ここには置かない。
+function vendingPanelButtonComponents(hasItems){return [{type:1,components:[
+  {type:2,style:1,label:"購入する",custom_id:"vending-open",disabled:!hasItems},
+  {type:2,style:2,label:"更新",custom_id:"vending-panel-update"},
+  {type:2,style:2,label:"商品説明",custom_id:"vending-desc-open"},
+]}];}
 function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
-{type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+{type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"永久更新対象外一覧",custom_id:"vending-permex-list"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 // 導入①②・PC・VPNはボタンが多すぎるためチケット内パネルからは削除済み（2026-12-31）。
 // リンクは /panel の単独パネルに加え、自販機注文・チケット開設時のパネルにも戻す（2026-12-31）。
 // 旧リンクボタンと custom_id を分けるので、/kousin で古いリンクだけ外して新しいリンクに替える。
@@ -1368,6 +1374,11 @@ if (process.argv.includes("--self-test")) {
   if (!hp.ok || typeof hp.restartCount !== "number" || !Array.isArray(hp.recentErrors)) throw new Error("health payloadが不正");
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
+  if(buttons.filter(b=>b.custom_id==="vending-permex-list"&&b.label==="永久更新対象外一覧").length!==1) throw new Error("運営パネルに永久更新対象外一覧ボタンが1つない");
+  const vendingBtns=vendingPanelButtonComponents(true).flatMap(row=>row.components);
+  if(vendingBtns.map(b=>b.custom_id).join(",")!=="vending-open,vending-panel-update,vending-desc-open") throw new Error("自販機パネルのボタンが不正（永久更新対象外一覧が残っている可能性）");
+  if(vendingBtns.some(b=>b.custom_id==="vending-permex-list"||b.label==="永久更新対象外一覧")) throw new Error("自販機パネルに永久更新対象外一覧が残っている");
+  if(!vendingPanelButtonComponents(false)[0].components[0].disabled) throw new Error("自販機パネルの購入ボタン無効化が不正");
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
   if(COMMANDS.some(c=>["sort-channels","sort-ticket-channels","delete-channels-form","post-product-messages","create-product-channel"].includes(c.name))) throw new Error("削除済みコマンドが残っている");
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
@@ -2254,7 +2265,7 @@ async function handleCreateForum(d) {
 
 function adminPanelBody(){
   return panelContainerBody(
-    "運営パネル\n\n対応状況の切り替えと、お知らせの投稿を行う運営用パネルです。\n\n対応状況\nボタンで現在の対応状況を切り替えます。両店に反映されます。\n\nお知らせ\n両店のお知らせチャンネルへ投稿します。",
+    "運営パネル\n\n対応状況の切り替えと、お知らせの投稿を行う運営用パネルです。\n\n対応状況\nボタンで現在の対応状況を切り替えます。両店に反映されます。\n\nお知らせ\n両店のお知らせチャンネルへ投稿します。\n\n永久更新対象外一覧\n永久更新の対象外になっている商品の一覧を表示します。",
     adminPanelComponents());
 }
 async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
@@ -2265,6 +2276,28 @@ async function handleAdminPanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   await postPanelReplacing(d.channel_id, adminPanelBody(), PANEL_SPECS.admin);
   await replyInteraction(d, { content: "運営パネルを投稿したよ（古い運営パネルがあれば消したよ）。" });
+}
+// 起動時に既存の運営パネル（ad-panel内）を最新形へ更新する。無ければ勝手に作らない。
+async function ensureAdminPanels(){
+  for(const gid of OWN_SHOP_GUILD_IDS){
+    try{
+      const ad=await findShopChannel(gid,"ad-panel");
+      if(!ad){ console.error("ad-panelが見つからない: "+gid); continue; }
+      const msgs=await api("GET","/channels/"+ad.id+"/messages?limit=50");
+      const mine=(Array.isArray(msgs)?msgs:[]).find(m=>isPanelMessage(m,PANEL_SPECS.admin));
+      if(!mine){ console.error("運営パネルが見つからない: "+gid); continue; }
+      try{ await patchPanelMessage(ad.id,mine.id,adminPanelBody()); }
+      catch(e){
+        const posted=await api("POST","/channels/"+ad.id+"/messages",adminPanelBody());
+        await api("DELETE","/channels/"+ad.id+"/messages/"+mine.id).catch(()=>{});
+        await deleteOldPanels(ad.id,[posted.id],PANEL_SPECS.admin);
+        console.log("運営パネル再設置: "+gid+" "+ad.id);
+        continue;
+      }
+      await deleteOldPanels(ad.id,[mine.id],PANEL_SPECS.admin);
+      console.log("運営パネル更新: "+gid+" "+ad.id);
+    }catch(e){ console.error("運営パネル更新失敗 "+gid+":",e.message); }
+  }
 }
 async function handlePanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
@@ -6316,13 +6349,7 @@ function vendingPanelMessages(catFilter, guildId) {
 }
 function vendingPanelComponents(guildId) {
   const items = vendingSortedProducts(Object.values(vending.products));
-  const comps=[
-      { type: 2, style: 1, label: "購入する", custom_id: "vending-open", disabled: !items.length },
-      { type: 2, style: 2, label: "更新", custom_id: "vending-panel-update" },
-      { type: 2, style: 2, label: "永久更新対象外一覧", custom_id: "vending-permex-list" },
-  ];
-  comps.push({ type: 2, style: 2, label: "商品説明", custom_id: "vending-desc-open" });
-  return [{ type: 1, components: comps }];
+  return vendingPanelButtonComponents(items.length>0);
 }
 async function handleVendingDescOpen(d){
   const cfg=guildVendingConfig(d.guild_id);
@@ -8720,6 +8747,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     try{ await vendingRefreshPanel(); }catch(e){}
   }).catch(()=>{}),15000);
   setTimeout(()=>ensureCouponPanels().catch(()=>{}),20000);
+  setTimeout(()=>ensureAdminPanels().catch(()=>{}),21000);
   setTimeout(()=>withVendingLock(()=>ensureVerifyTicketPanels()).catch(()=>{}),22000);
   setTimeout(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),30000);
   setInterval(()=>withVendingLock(()=>checkSupportTicketsIdle()).catch(()=>{}),60*60*1000);
