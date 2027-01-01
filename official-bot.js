@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-vending-achievement-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-achievement-per-guild-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -2641,6 +2641,13 @@ if (process.argv.includes("--self-test")) {
   // 既にV2形式のbodyはそのまま通す（アバターThumbnailも消えない）
   const v2LogBody=panelContainerBody(["## 🏆 購入実績",{separator:true},{section:"購入者：<@123>",thumbnailUrl:"https://cdn.discordapp.com/embed/avatars/1.png"}],[]);
   if(JSON.stringify(vendingLogPanelBody(v2LogBody))!==JSON.stringify(v2LogBody)) throw new Error("V2形式の実績ログがそのまま通っていない");
+  // 実績は買われた鯖だけへ出す（本店の分を2号店へ、2号店の分を本店へ出さない。不明は出さない）
+  const logGuilds={"1543966492549320707":{logChannelId:"1581248595582124046"},"1582929983246967015":{logChannelId:"1582970847658909876"}};
+  if(JSON.stringify(vendingLogTargetChannelIds("1543966492549320707",logGuilds))!==JSON.stringify(["1581248595582124046"])) throw new Error("実績の出し先（本店）が不正");
+  if(JSON.stringify(vendingLogTargetChannelIds("1582929983246967015",logGuilds))!==JSON.stringify(["1582970847658909876"])) throw new Error("実績の出し先（2号店）が不正");
+  if(vendingLogTargetChannelIds(null,logGuilds).length||vendingLogTargetChannelIds("9999999999999999999",logGuilds).length) throw new Error("実績の出し先（不明な鯖）が不正");
+  // 実績数の合計は、両店へ出していた頃の重なり分を引く
+  if(jissekiTotalFromCounts({a:125,b:125},125)!==125||jissekiTotalFromCounts({a:126,b:127},125)!==128) throw new Error("実績数の合計（重なり除外）が不正");
   // Web注文の対象URLは正規化して保存する（全角スラッシュ・スキームなし・認証情報付きを弾く）
   if(normalizeSmmLink("instagram.com/example")!=="https://instagram.com/example") throw new Error("対象URL正規化（スキームなし）が不正");
   if(!normalizeSmmLink("https://instagram.com/a／b").includes("%EF%BC%8F")) throw new Error("対象URL正規化（全角スラッシュ）が不正");
@@ -7321,7 +7328,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","jissekiPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","panelBodyHashes","serverStats","panelTextOverrides","deadPanelChannels","adminPanels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","jissekiCountByGuild","jissekiDuplicateBaseline","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","jissekiPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","panelBodyHashes","serverStats","panelTextOverrides","deadPanelChannels","adminPanels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -7360,6 +7367,53 @@ async function syncJissekiChannelName(d){
     }
   }catch(e){ console.error("実績数チャンネル名の同期に失敗:",e.message); }
 }
+// 実績は買われた鯖だけへ出すため、実績数は両店のチャンネルを数えて合計する。
+// 両店へ出していた頃の分は両チャンネルに重なっているので、その重なり分
+// （移行前の実績数）を引いて二重に数えない。
+function jissekiTotalFromCounts(counts,duplicateBaseline){
+  const vals=Object.values(counts||{}).map(Number).filter(Number.isFinite);
+  if(!vals.length) return 0;
+  const base=Number.isFinite(Number(duplicateBaseline))?Number(duplicateBaseline):Math.min(...vals);
+  return Math.max(0,vals.reduce((a,b)=>a+b,0)-base);
+}
+function jissekiDuplicateBaseline(counts){
+  normalizeVending();
+  const cur=vending.config.jissekiDuplicateBaseline;
+  if(Number.isFinite(Number(cur))&&cur!=null) return Number(cur);
+  const prev=vending.config.jissekiCount&&Number(vending.config.jissekiCount.count);
+  const vals=Object.values(counts||{}).map(Number).filter(Number.isFinite);
+  const baseline=Number.isFinite(prev)?prev:(vals.length?Math.min(...vals):0);
+  vending.config.jissekiDuplicateBaseline=baseline;
+  return baseline;
+}
+async function countJissekiChannel(cid,cur,full){
+  let count=null,lastId=null;
+  if(!full&&cur&&Number.isFinite(Number(cur.count))&&cur.lastMessageId){
+    // 差分だけ数える（実績投稿のたびに全件ページングしない）。削除時はfullで数え直す。
+    let after=String(cur.lastMessageId),added=0; lastId=after;
+    while(true){
+      const msgs=await api("GET","/channels/"+cid+"/messages?limit=100&after="+after);
+      if(!Array.isArray(msgs)||!msgs.length) break;
+      added+=msgs.length;
+      const maxId=msgs.map(m=>String(m.id)).sort((a,b)=>BigInt(a)<BigInt(b)?-1:1).pop();
+      if(BigInt(maxId)<=BigInt(lastId)) break;
+      lastId=maxId;
+      if(msgs.length<100) break;
+      after=maxId;
+    }
+    count=Number(cur.count)+added;
+  }else{
+    count=0; let before=null;
+    while(true){
+      const msgs=await api("GET","/channels/"+cid+"/messages?limit=100"+(before?"&before="+before:""));
+      if(!Array.isArray(msgs)||!msgs.length) break;
+      if(!lastId) lastId=String(msgs[0].id);
+      count+=msgs.length; before=msgs[msgs.length-1].id;
+      if(msgs.length<100) break;
+    }
+  }
+  return {count,lastMessageId:lastId};
+}
 let jissekiCountTimer=null,jissekiForceFull=false;
 function scheduleJissekiCount(forceFull){
   if(forceFull) jissekiForceFull=true;
@@ -7368,36 +7422,19 @@ function scheduleJissekiCount(forceFull){
     jissekiCountTimer=null;
     const full=jissekiForceFull; jissekiForceFull=false;
     try{
-      const mainCfg=vending.guilds[MAIN_GUILD_ID];
-      const cid=mainCfg&&mainCfg.logChannelId;
-      if(!cid||isDeadPanelChannel(cid)) return;
-      const cur=vending.config.jissekiCount;
-      let count=null,lastId=null;
-      if(!full&&cur&&Number.isFinite(Number(cur.count))&&cur.lastMessageId){
-        // 差分だけ数える（実績投稿のたびに全件ページングしない）。削除時はfullで数え直す。
-        let after=String(cur.lastMessageId),added=0; lastId=after;
-        while(true){
-          const msgs=await api("GET","/channels/"+cid+"/messages?limit=100&after="+after);
-          if(!Array.isArray(msgs)||!msgs.length) break;
-          added+=msgs.length;
-          const maxId=msgs.map(m=>String(m.id)).sort((a,b)=>BigInt(a)<BigInt(b)?-1:1).pop();
-          if(BigInt(maxId)<=BigInt(lastId)) break;
-          lastId=maxId;
-          if(msgs.length<100) break;
-          after=maxId;
-        }
-        count=Number(cur.count)+added;
-      }else{
-        count=0; let before=null;
-        while(true){
-          const msgs=await api("GET","/channels/"+cid+"/messages?limit=100"+(before?"&before="+before:""));
-          if(!Array.isArray(msgs)||!msgs.length) break;
-          if(!lastId) lastId=String(msgs[0].id);
-          count+=msgs.length; before=msgs[msgs.length-1].id;
-          if(msgs.length<100) break;
-        }
+      normalizeVending();
+      if(!isPlainObject(vending.config.jissekiCountByGuild)) vending.config.jissekiCountByGuild={};
+      const counts={};
+      for(const gid of syncGuildIds()){
+        const cid=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
+        if(!cid||isDeadPanelChannel(cid)) continue;
+        const r=await countJissekiChannel(cid,vending.config.jissekiCountByGuild[gid],full);
+        vending.config.jissekiCountByGuild[gid]=r;
+        counts[gid]=r.count;
       }
-      recordJissekiCount(count,lastId);
+      if(!Object.keys(counts).length) return;
+      const count=jissekiTotalFromCounts(counts,jissekiDuplicateBaseline(counts));
+      recordJissekiCount(count);
       const name="〔🏆〕┊実績数-"+count;
       await mapWithConcurrency(syncGuildIds(),3,async(gid)=>{
         const c=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
@@ -8962,12 +8999,16 @@ function vendingLogPanelBody(body){
   if(!chunks.length) chunks.push("## 🏆 自販機ログ");
   return panelContainerBody(chunks,[],{accentColor:accentColor==null?PANEL_ACCENT_COLOR:accentColor,allowed_mentions:{parse:[]}});
 }
+// 実績は買われた鯖の実績チャンネルだけへ出す（本店の分は本店、2号店の分は2号店）。
+// 買われた鯖が不明な分は、別の鯖の実績へは出さない。
+function vendingLogTargetChannelIds(sourceGuildId, guilds){
+  const cfg=sourceGuildId&&guilds?guilds[String(sourceGuildId)]:null;
+  return cfg&&cfg.logChannelId?[String(cfg.logChannelId)]:[];
+}
 async function postVendingLogAll(body, sourceGuildId){
   body=vendingLogPanelBody(body);
   normalizeVending();
-  const sync=syncGuildIds();
-  const targets = sourceGuildId && sync.includes(String(sourceGuildId)) ? sync : (sourceGuildId?[String(sourceGuildId)]:sync);
-  const ids=[...new Set(targets.map(id=>vending.guilds[id]&&vending.guilds[id].logChannelId).filter(Boolean))];
+  const ids=vendingLogTargetChannelIds(sourceGuildId, vending.guilds);
   await Promise.all(ids.map(async (id) => { try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }catch(e){ console.error("ログ投稿失敗",id,e.message); } }));
 }
 function snapshotEntry(e){return{id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId,roleIdsByGuild:e.p.roleIdsByGuild||{}};}
@@ -9712,17 +9753,21 @@ function connect() {
               }
               let ticketDeleted = false;
               if (channelId) { await api("DELETE", "/channels/" + channelId).then(() => { ticketDeleted = true; }).catch(() => {}); }
-              // 実績数を数え直して両店のチャンネル名へ反映
+              // 実績数を両店分数え直して両店のチャンネル名へ反映
               let jisseki = null;
-              const mainLog = vending.guilds[MAIN_GUILD_ID] && vending.guilds[MAIN_GUILD_ID].logChannelId;
-              if (mainLog) {
-                let count = 0, before = null;
-                while (true) {
-                  const msgs = await api("GET", "/channels/" + mainLog + "/messages?limit=100" + (before ? "&before=" + before : "")).catch(() => []);
-                  if (!Array.isArray(msgs) || !msgs.length) break;
-                  count += msgs.length; before = msgs[msgs.length - 1].id;
-                  if (msgs.length < 100) break;
+              const jissekiCounts = {};
+              for (const gid of syncGuildIds()) {
+                const logId = vending.guilds[gid] && vending.guilds[gid].logChannelId;
+                if (!logId) continue;
+                const r = await countJissekiChannel(logId, null, true).catch(() => null);
+                if (r) {
+                  if (!isPlainObject(vending.config.jissekiCountByGuild)) vending.config.jissekiCountByGuild = {};
+                  vending.config.jissekiCountByGuild[gid] = r;
+                  jissekiCounts[gid] = r.count;
                 }
+              }
+              if (Object.keys(jissekiCounts).length) {
+                const count = jissekiTotalFromCounts(jissekiCounts, jissekiDuplicateBaseline(jissekiCounts));
                 jisseki = count;
                 recordJissekiCount(count);
                 const name = "〔🏆〕┊実績数-" + count;
