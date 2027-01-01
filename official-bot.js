@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-01-fast-queue-v2"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-01-verify-guide-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1102,6 +1102,29 @@ const VERIFY_TICKET_TARGETS={
 };
 const SUPPORT_TICKET_IDLE_MS=3*24*60*60*1000;
 const VERIFY_PANEL_MARKER="認証パネル";
+// 認証チャンネルの案内文。内容・文字装飾は元の投稿そのままで、枠入りパネルで出す。
+const VERIFY_GUIDE_MARKER="# 🔐 認証について";
+const VERIFY_GUIDE_TEXT=[
+"# 🔐 認証について",
+"",
+"> **認証を完了すると、サーバーのチャンネルが見えるようになります。**",
+"> まずは下のボタンから認証を済ませてください。",
+"",
+"## 🛠 完全サポートについて",
+"",
+"> 導入から設定、使い方まで、完全サポートいたします。",
+"> 分からないことがあれば、最後まで丁寧に対応いたしますのでご安心ください。",
+"",
+"## 🎁 配布について",
+"",
+"不定期で無料配布も行っております。",
+"",
+"> ⚠️ 参加後すぐに退出されますと、配布の対象外となりますのでご注意ください。",
+"",
+"## ⚠️ 即抜けについて",
+"",
+"> **即抜け禁止：入室してすぐに退出する行為はBAN対象です。今後このサーバーに入れなくなります。**"
+].join("\n");
 const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル";
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
@@ -1765,6 +1788,7 @@ async function postPanelReplacing(channelId,body,spec,savedRefs){
 }
 const PANEL_SPECS={
   verify:{customIds:["verify"]},
+  verifyGuide:{markers:[VERIFY_GUIDE_MARKER]},
   ticket:{customIds:["support-ticket-open"]},
   smm:{customIds:["smm-open"]},
   admin:{customIds:["admin-announcement","admin-panel-update"]},
@@ -1892,6 +1916,12 @@ if (process.argv.includes("--self-test")) {
   if(!COMMANDS.some(c=>c.name==="verify-panel"&&c.default_member_permissions==="8")||!COMMANDS.some(c=>c.name==="ticket-panel"&&c.default_member_permissions==="8")) throw new Error("認証・チケットパネルコマンドがない");
   if(Object.keys(VERIFY_TICKET_TARGETS).length!==2||Object.values(VERIFY_TICKET_TARGETS).some(t=>!t.verifyChannelId||!t.inquiryChannelId||!t.aiChannelId)) throw new Error("認証・チケット設置先が不正");
   if(panelBodyCustomIds(verifyPanelBody())[0]!=="verify") throw new Error("認証パネルのボタンが不正");
+  const verifyGuideBodyTest=verifyGuidePanelBody();
+  if(verifyGuideBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in verifyGuideBodyTest||"embeds" in verifyGuideBodyTest) throw new Error("認証案内がV2パネルになっていない");
+  if(!Array.isArray(verifyGuideBodyTest.components)||verifyGuideBodyTest.components.length!==1||verifyGuideBodyTest.components[0].type!==17||verifyGuideBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("認証案内パネルに枠がない");
+  if(panelBodyText(verifyGuideBodyTest)!==VERIFY_GUIDE_TEXT) throw new Error("認証案内パネルの文面が元の投稿と違う");
+  if(!VERIFY_GUIDE_TEXT.startsWith("# 🔐 認証について\n\n> **認証を完了すると")||!VERIFY_GUIDE_TEXT.includes("## 🛠 完全サポートについて")||!VERIFY_GUIDE_TEXT.includes("## 🎁 配布について")||!VERIFY_GUIDE_TEXT.endsWith("今後このサーバーに入れなくなります。**")) throw new Error("認証案内文の装飾・内容が変わっている");
+  if(panelBodyCustomIds(verifyGuideBodyTest).length!==0) throw new Error("認証案内パネルにボタンが付いている");
   if(panelBodyCustomIds(supportTicketPanelBody())[0]!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
   const templateBtns=ticketTemplateButtons();
@@ -3200,6 +3230,36 @@ async function handleSetupVerify(d) {
   await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、未認証は #認証 だけ見えるようにしたよ（" + changed + "個を設定、運営・チケットなど非公開" + keptPrivate + "個は客ロールからも見えないまま、触らないカテゴリ配下" + skipped + "個はそのまま）。\n次は #認証 で Unify の /verify を打ってね。");
 }
 
+function verifyGuidePanelBody(){
+  return panelContainerBody(VERIFY_GUIDE_TEXT,[]);
+}
+// 認証案内文を枠入りパネルにする。元の通常投稿が残っていれば、
+// パネルを投稿してから元の投稿を消す（案内が無い時間を作らない）。
+// 戻り値 created=true の時は案内が認証パネルより下に来るため、
+// 呼び出し側で認証パネルを出し直して「案内→認証」の並びに戻す。
+async function ensureVerifyGuidePanel(target,saved){
+  const channelId=target.verifyChannelId;
+  const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
+  const guides=(Array.isArray(msgs)?msgs:[]).filter(m=>m&&m.author&&m.author.bot
+    &&(String(m.content||"").includes(VERIFY_GUIDE_MARKER)||panelBodyText(m).includes(VERIFY_GUIDE_MARKER)));
+  const body=verifyGuidePanelBody();
+  const existing=guides.find(m=>((Number(m.flags)||0)&COMPONENTS_V2_FLAG)&&panelBodyText(m)===VERIFY_GUIDE_TEXT);
+  if(existing){
+    for(const m of guides) if(String(m.id)!==String(existing.id))
+      await api("DELETE","/channels/"+channelId+"/messages/"+m.id).catch(()=>{});
+    rememberPanelHash(existing.id,body);
+    return {msg:existing,created:false};
+  }
+  const posted=await api("POST","/channels/"+channelId+"/messages",body);
+  rememberPanelHash(posted.id,body);
+  const oldIds=new Set(guides.map(m=>String(m.id)));
+  if(target.verifyTextMessageId) oldIds.add(String(target.verifyTextMessageId));
+  if(saved&&saved.verifyGuideMessageId) oldIds.add(String(saved.verifyGuideMessageId));
+  oldIds.delete(String(posted.id));
+  for(const id of oldIds)
+    await api("DELETE","/channels/"+channelId+"/messages/"+id).catch(()=>{});
+  return {msg:posted,created:true};
+}
 function verifyPanelBody(){
   return panelContainerBody(
     panelTextOverride("verify")||VERIFY_PANEL_MARKER+"\n\n下のボタンを押すと認証が完了し、サーバーのチャンネルが見えるようになります。\n\n手順\n1. 利用規約をご確認ください\n2. 「認証する」を押してください\n3. チャンネルが表示されたら完了です\n\n認証は1回だけです。押しても変わらない場合は、少し待ってからもう一度お試しください。",
@@ -3250,23 +3310,23 @@ async function ensureVerifyTicketPanels(){
       if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
       const saved=vending.config.verifyTicketPanels[gid]||{};
       const vHash=panelHashStore();
-      if(saved.verifyMessageId&&saved.ticketMessageId&&vHash
+      if(saved.verifyGuideMessageId&&saved.verifyMessageId&&saved.ticketMessageId&&vHash
+        &&vHash[String(saved.verifyGuideMessageId)]===panelBodyHash(verifyGuidePanelBody())
         &&vHash[String(saved.verifyMessageId)]===panelBodyHash(verifyPanelBody())
         &&vHash[String(saved.ticketMessageId)]===panelBodyHash(supportTicketPanelBody())) return;
-      // 統合文の「上のボタン」は、公式botパネルが文の下に来るため最小変更で合わせる
-      try{
-        const textMsg=await api("GET","/channels/"+target.verifyChannelId+"/messages/"+target.verifyTextMessageId);
-        if(textMsg&&String(textMsg.content||"").includes("上のボタン")){
-          await api("PATCH","/channels/"+target.verifyChannelId+"/messages/"+target.verifyTextMessageId,
-            {content:String(textMsg.content).replace("上のボタン","下のボタン"),allowed_mentions:{parse:[]}});
-        }
-      }catch(e){ console.error("認証文の調整失敗 "+gid+":",e.message); }
-      const verifyMsg=await ensurePanelMessage(target.verifyChannelId,saved.verifyMessageId,VERIFY_PANEL_MARKER,verifyPanelBody(),["認証パネル（公式bot）"]);
+      const guide=await ensureVerifyGuidePanel(target,saved);
+      // 案内を新規投稿した時（元の通常投稿をパネル化した時）は案内が下に来るため、
+      // 認証パネルを出し直して「案内→認証」の並びを保つ。
+      const guideBelowVerify=guide.created||(saved.verifyMessageId&&BigInt(guide.msg.id)>BigInt(saved.verifyMessageId));
+      const verifyMsg=guideBelowVerify
+        ? await postPanelReplacing(target.verifyChannelId,verifyPanelBody(),PANEL_SPECS.verify,
+            [{channelId:target.verifyChannelId,messageId:saved.verifyMessageId}])
+        : await ensurePanelMessage(target.verifyChannelId,saved.verifyMessageId,VERIFY_PANEL_MARKER,verifyPanelBody(),["認証パネル（公式bot）"]);
       const ticketMsg=await ensurePanelMessage(target.inquiryChannelId,saved.ticketMessageId,SUPPORT_TICKET_PANEL_MARKER,supportTicketPanelBody(),["チケット作成パネル（公式bot）"]);
-      vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyMessageId:verifyMsg.id,
+      vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyGuideMessageId:guide.msg.id,verifyMessageId:verifyMsg.id,
         inquiryChannelId:target.inquiryChannelId,ticketMessageId:ticketMsg.id};
       saveVending();
-      console.log("認証・チケットパネル設置: "+gid+" verify="+verifyMsg.id+" ticket="+ticketMsg.id);
+      console.log("認証・チケットパネル設置: "+gid+" guide="+guide.msg.id+" verify="+verifyMsg.id+" ticket="+ticketMsg.id);
     }catch(e){ if(e.deadPanel){ pruneDeadPanelRefs(vending,new Set([VERIFY_TICKET_TARGETS[gid].verifyChannelId,VERIFY_TICKET_TARGETS[gid].inquiryChannelId].filter(id=>isDeadPanelChannel(id)))); saveVending(); }
       else if(isApiNotFound(e)){ const cache=new Map();
         const deadV=await verifyAndPruneDeadPanelChannel(gid,VERIFY_TICKET_TARGETS[gid].verifyChannelId,cache);
