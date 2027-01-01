@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-smm-failure-notice-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-maintenance-counts-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -13,6 +13,15 @@ const { startExternalBackup, parseEncryptionKey, createBackupEnvelope, decryptBa
 const { createHealthLog, sanitizeHealthText } = require("./health-log");
 const healthLog = createHealthLog({ dataDir: process.env.DATA_DIR || __dirname, selfTest: process.argv.includes("--self-test") });
 if (!process.argv.includes("--self-test")) healthLog.install();
+// 起動時処理・未入金24時間キャンセルの件数をhealthで読み取れる形で残す（件数と時刻だけ）。
+const maintenanceStats={startupExpireOrders:null,lastExpireOrders:null,totalExpireOrders:0};
+function recordExpireOrdersRun(count,cancelled,reverted){
+  const run={at:new Date().toISOString(),count,cancelled,reverted};
+  if(!maintenanceStats.startupExpireOrders) maintenanceStats.startupExpireOrders=run;
+  maintenanceStats.lastExpireOrders=run;
+  maintenanceStats.totalExpireOrders+=count;
+  return run;
+}
 // ntfy通知（補助経路）の設定。MUSE_NOTIFY_TOPIC をRailwayに設定すると有効になる。
 function museNotifyTopic() { return String(process.env.MUSE_NOTIFY_TOPIC || "").trim(); }
 let museNotifyDisabledLogged = false;
@@ -1989,7 +1998,7 @@ function startPublicProductsServer() {
           let overrides=[],deadCount=0;
           try{ overrides=panelTextOverrideKeys(); deadCount=Object.keys(deadPanelChannelStoreFrom(vending)).length; }catch(e){}
           healthCache={at:nowMs,body:JSON.stringify({...healthLog.payload(),build:BOT_BUILD,queues:workQueueStats(),
-            panelTextOverrides:overrides,deadPanelChannels:deadCount})};
+            panelTextOverrides:overrides,deadPanelChannels:deadCount,maintenance:maintenanceStats})};
         }
         res.writeHead(200,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store",
           "X-Content-Type-Options":"nosniff","Content-Length":Buffer.byteLength(healthCache.body)});
@@ -2104,7 +2113,7 @@ function startPublicProductsServer() {
       }
       if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
       if (pathname === "/status.json" || pathname === "/api/status") { send(200, { jisseki: publicJissekiCount(vending) }); return; }
-      if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, {...healthLog.payload(), build: BOT_BUILD, queues: workQueueStats()}); return; }
+      if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, {...healthLog.payload(), build: BOT_BUILD, queues: workQueueStats(), maintenance: maintenanceStats}); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
     } catch (e) {
@@ -2208,6 +2217,8 @@ if (process.argv.includes("--self-test")) {
   if (sanitizeHealthText("err https://paypay.ne.jp/x a@b.com 123456789012345678 token=abc").includes("paypay")) throw new Error("health伏せ処理が不正");
   const hp = healthLog.payload();
   if (!hp.ok || typeof hp.restartCount !== "number" || !Array.isArray(hp.recentErrors)) throw new Error("health payloadが不正");
+  const maintRun=recordExpireOrdersRun(2,1,1);
+  if(maintenanceStats.startupExpireOrders!==maintRun||maintenanceStats.lastExpireOrders!==maintRun||maintenanceStats.totalExpireOrders!==2||maintRun.count!==2) throw new Error("maintenance件数記録が不正");
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(buttons.filter(b=>b.custom_id==="vending-permex-list"&&b.label==="永久更新対象外一覧").length!==1) throw new Error("運営パネルに永久更新対象外一覧ボタンが1つない");
@@ -7865,17 +7876,18 @@ function revertPendingOrder(o){
   o.status = "paid";
 }
 async function expireWaitingOrders(){
-  normalizeVending(); let changed=false;
+  normalizeVending(); let changed=false; let cancelledCount=0; let revertedCount=0;
   for(const o of Object.values(vending.orders)){
     if(!isShopGuild(o.guildId||MAIN_GUILD_ID)) continue;
     if(o.status!=="waiting"&&o.status!=="confirming") continue;
     const since=o.pendingSince||o.createdAt||0;
     if(!since || Date.now()-since < ORDER_RESERVATION_MS) continue;
-    if(o.everPaid) revertPendingOrder(o); else { releaseCouponReservation(o); o.status="cancelled"; o.pendingAmount=0; }
+    if(o.everPaid){ revertPendingOrder(o); revertedCount+=1; } else { releaseCouponReservation(o); o.status="cancelled"; o.pendingAmount=0; cancelledCount+=1; }
     changed=true;
     if(o.channelId) api("POST","/channels/"+o.channelId+"/messages",ticketPanelBody(o.everPaid?"追加注文は期限切れのため取り消されました。":"この注文は期限切れのためキャンセルされました。")).catch(()=>{});
   }
   if(changed) saveVending();
+  recordExpireOrdersRun(cancelledCount+revertedCount,cancelledCount,revertedCount);
 }
 const VENDING_CAT_ORDER = ["課金・サブスク代行-sns・サブスク", "課金・サブスク代行-ゲーム", "Discord系", "sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス", "SNS", "その他"];
 const VENDING_CATEGORIES = ["課金・サブスク代行-sns・サブスク", "課金・サブスク代行-ゲーム", "Discord系", "sns・サブスク", "アプリ", "ゲーム", "エミュレータ", "サービス"];
