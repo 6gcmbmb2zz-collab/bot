@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-01-verify-guide-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-01-verify-merged-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1102,7 +1102,21 @@ const VERIFY_TICKET_TARGETS={
 };
 const SUPPORT_TICKET_IDLE_MS=3*24*60*60*1000;
 const VERIFY_PANEL_MARKER="認証パネル";
-// 認証チャンネルの案内文。内容・文字装飾は元の投稿そのままで、枠入りパネルで出す。
+// 認証チャンネルは案内文と認証手順を1枚の枠入りパネルにまとめ、文字装飾を付けて出す。
+// 認証手順側の文面（内容は従来の認証パネルと同じで、装飾だけ付けたもの）。
+const VERIFY_PANEL_TEXT=[
+"## ✅ 認証パネル",
+"",
+"> **下のボタンを押すと認証が完了し、サーバーのチャンネルが見えるようになります。**",
+"",
+"**手順**",
+"1. 利用規約をご確認ください",
+"2. **「認証する」**を押してください",
+"3. チャンネルが表示されたら完了です",
+"",
+"> 認証は**1回だけ**です。押しても変わらない場合は、少し待ってからもう一度お試しください。"
+].join("\n");
+// 認証チャンネルの案内文。内容・文字装飾は元の投稿そのまま。
 const VERIFY_GUIDE_MARKER="# 🔐 認証について";
 const VERIFY_GUIDE_TEXT=[
 "# 🔐 認証について",
@@ -1916,12 +1930,15 @@ if (process.argv.includes("--self-test")) {
   if(!COMMANDS.some(c=>c.name==="verify-panel"&&c.default_member_permissions==="8")||!COMMANDS.some(c=>c.name==="ticket-panel"&&c.default_member_permissions==="8")) throw new Error("認証・チケットパネルコマンドがない");
   if(Object.keys(VERIFY_TICKET_TARGETS).length!==2||Object.values(VERIFY_TICKET_TARGETS).some(t=>!t.verifyChannelId||!t.inquiryChannelId||!t.aiChannelId)) throw new Error("認証・チケット設置先が不正");
   if(panelBodyCustomIds(verifyPanelBody())[0]!=="verify") throw new Error("認証パネルのボタンが不正");
-  const verifyGuideBodyTest=verifyGuidePanelBody();
-  if(verifyGuideBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in verifyGuideBodyTest||"embeds" in verifyGuideBodyTest) throw new Error("認証案内がV2パネルになっていない");
-  if(!Array.isArray(verifyGuideBodyTest.components)||verifyGuideBodyTest.components.length!==1||verifyGuideBodyTest.components[0].type!==17||verifyGuideBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("認証案内パネルに枠がない");
-  if(panelBodyText(verifyGuideBodyTest)!==VERIFY_GUIDE_TEXT) throw new Error("認証案内パネルの文面が元の投稿と違う");
+  // 認証案内と認証手順・ボタンは1枚のパネル。案内文は元の投稿そのまま、手順側も装飾あり。
+  const verifyMergedBodyTest=verifyPanelBody();
+  if(verifyMergedBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in verifyMergedBodyTest||"embeds" in verifyMergedBodyTest) throw new Error("認証1枚パネルがV2形式になっていない");
+  if(!Array.isArray(verifyMergedBodyTest.components)||verifyMergedBodyTest.components.length!==1||verifyMergedBodyTest.components[0].type!==17||verifyMergedBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("認証1枚パネルに枠がない");
+  if(verifyMergedBodyTest.components[0].components.map(c=>c.type).join(",")!=="10,14,10,14,1") throw new Error("認証1枚パネルの構造（案内・区切り線・手順・区切り線・ボタン）が不正");
+  if(panelBodyText(verifyMergedBodyTest)!==VERIFY_GUIDE_TEXT+"\n"+VERIFY_PANEL_TEXT) throw new Error("認証1枚パネルの文面が案内＋手順になっていない");
   if(!VERIFY_GUIDE_TEXT.startsWith("# 🔐 認証について\n\n> **認証を完了すると")||!VERIFY_GUIDE_TEXT.includes("## 🛠 完全サポートについて")||!VERIFY_GUIDE_TEXT.includes("## 🎁 配布について")||!VERIFY_GUIDE_TEXT.endsWith("今後このサーバーに入れなくなります。**")) throw new Error("認証案内文の装飾・内容が変わっている");
-  if(panelBodyCustomIds(verifyGuideBodyTest).length!==0) throw new Error("認証案内パネルにボタンが付いている");
+  if(!VERIFY_PANEL_TEXT.startsWith("## ✅ 認証パネル\n\n> **下のボタンを押すと")||!VERIFY_PANEL_TEXT.includes("**手順**\n1. 利用規約をご確認ください\n2. **「認証する」**を押してください")||!VERIFY_PANEL_TEXT.endsWith("もう一度お試しください。")) throw new Error("認証手順文の装飾・内容が変わっている");
+  if(panelBodyCustomIds(verifyMergedBodyTest).join(",")!=="verify") throw new Error("認証1枚パネルのボタンが枠の中に1つだけになっていない");
   if(panelBodyCustomIds(supportTicketPanelBody())[0]!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
   const templateBtns=ticketTemplateButtons();
@@ -1984,7 +2001,8 @@ if (process.argv.includes("--self-test")) {
   const replyShot=ticketReplyText([{author:{id:"111"},content:"Featherが開かないです",attachments:[{id:"1"}]}],"111",null,[]);
   if(!replyShot.includes("送っていただいた画面")||replyShot.includes("スクリーンショットを送ってください")) throw new Error("返信文のスクショ済み判定が不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
-  // 常設パネルはComponents V2 Container形式。ボタンは枠の中、content/embedsなし、本文は装飾なし。
+  // 常設パネルはComponents V2 Container形式。ボタンは枠の中、content/embedsなし。
+  // 本文は装飾なしが原則で、認証1枚パネルだけ案内文そのまま＋手順装飾を残す。
   const v2Panels=[["認証",verifyPanelBody(),"verify"],["チケット作成",supportTicketPanelBody(),"support-ticket-open"],["運営",adminPanelBody(),"admin-support-status:available"],["クーポン・抽選",couponPanelBody(),"coupon-lottery-create"],["実績報告",jissekiPanelBody(),"jisseki-open"],["SNS拡散説明",smmDescriptionBody([]),null]];
   for(const [panelName,panelBody,firstId] of v2Panels){
     if(panelBody.flags!==COMPONENTS_V2_FLAG||"content" in panelBody||"embeds" in panelBody) throw new Error(panelName+"パネルがV2形式になっていない");
@@ -1994,7 +2012,7 @@ if (process.argv.includes("--self-test")) {
     if(innerTypes[0]!==10) throw new Error(panelName+"パネルの本文が枠の中にない");
     if(firstId&&panelBodyCustomIds(panelBody)[0]!==firstId) throw new Error(panelName+"パネルのボタンcustom_idが変わっている");
     const panelText=panelBodyText(panelBody);
-    if(!panelText||panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)) throw new Error(panelName+"パネル本文に装飾記号が残っている");
+    if(!panelText||(panelName!=="認証"&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
     if(panelText.length>4000) throw new Error(panelName+"パネル本文が4000字を超えている");
   }
   if(!panelBodyText(smmDescriptionBody([])).includes("準備中")||panelBodyText(smmDescriptionBody([])).includes("手数料込み")) throw new Error("SNS拡散説明に手数料込み表記がある");
@@ -3230,40 +3248,42 @@ async function handleSetupVerify(d) {
   await editDeferred(d, "認証を設定したよ。ロール「" + role.name + "」を使って、未認証は #認証 だけ見えるようにしたよ（" + changed + "個を設定、運営・チケットなど非公開" + keptPrivate + "個は客ロールからも見えないまま、触らないカテゴリ配下" + skipped + "個はそのまま）。\n次は #認証 で Unify の /verify を打ってね。");
 }
 
-function verifyGuidePanelBody(){
-  return panelContainerBody(VERIFY_GUIDE_TEXT,[]);
+// 認証案内と認証手順・認証ボタンを1枚の枠入りパネルで出す。
+// 案内文の装飾は元の投稿そのまま、手順側も見出し・引用・太字で装飾する。
+// 文面の再デプロイなし差し替え（panelTextOverride "verify"）は手順側だけに効く。
+function verifyPanelBody(){
+  return panelContainerBody(
+    [VERIFY_GUIDE_TEXT,{separator:true},panelTextOverride("verify")||VERIFY_PANEL_TEXT],
+    [{type:1,components:[{type:2,style:1,label:"認証する",custom_id:"verify"}]}]);
 }
-// 認証案内文を枠入りパネルにする。元の通常投稿が残っていれば、
-// パネルを投稿してから元の投稿を消す（案内が無い時間を作らない）。
-// 戻り値 created=true の時は案内が認証パネルより下に来るため、
-// 呼び出し側で認証パネルを出し直して「案内→認証」の並びに戻す。
-async function ensureVerifyGuidePanel(target,saved){
+// 認証チャンネルに1枚パネルだけを残す。別々だった案内パネル・認証パネルや
+// 元の通常投稿が残っていれば、新パネルを投稿してから古い分を消す
+// （認証ボタンが無い時間を作らない）。既に1枚化済みなら重複投稿しない。
+async function ensureVerifyMergedPanel(target,saved){
   const channelId=target.verifyChannelId;
-  const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
-  const guides=(Array.isArray(msgs)?msgs:[]).filter(m=>m&&m.author&&m.author.bot
-    &&(String(m.content||"").includes(VERIFY_GUIDE_MARKER)||panelBodyText(m).includes(VERIFY_GUIDE_MARKER)));
-  const body=verifyGuidePanelBody();
-  const existing=guides.find(m=>((Number(m.flags)||0)&COMPONENTS_V2_FLAG)&&panelBodyText(m)===VERIFY_GUIDE_TEXT);
+  const msgs=await api("GET","/channels/"+channelId+"/messages?limit=100");
+  const candidates=(Array.isArray(msgs)?msgs:[]).filter(m=>
+    isPanelMessage(m,PANEL_SPECS.verify)||isPanelMessage(m,PANEL_SPECS.verifyGuide));
+  const body=verifyPanelBody();
+  const expectedText=panelBodyText(body);
+  const existing=candidates.find(m=>((Number(m.flags)||0)&COMPONENTS_V2_FLAG)
+    &&panelBodyText(m)===expectedText&&panelBodyCustomIds(m).join(",")==="verify");
   if(existing){
-    for(const m of guides) if(String(m.id)!==String(existing.id))
+    for(const m of candidates) if(String(m.id)!==String(existing.id))
       await api("DELETE","/channels/"+channelId+"/messages/"+m.id).catch(()=>{});
     rememberPanelHash(existing.id,body);
     return {msg:existing,created:false};
   }
   const posted=await api("POST","/channels/"+channelId+"/messages",body);
   rememberPanelHash(posted.id,body);
-  const oldIds=new Set(guides.map(m=>String(m.id)));
+  const oldIds=new Set(candidates.map(m=>String(m.id)));
   if(target.verifyTextMessageId) oldIds.add(String(target.verifyTextMessageId));
   if(saved&&saved.verifyGuideMessageId) oldIds.add(String(saved.verifyGuideMessageId));
+  if(saved&&saved.verifyMessageId) oldIds.add(String(saved.verifyMessageId));
   oldIds.delete(String(posted.id));
   for(const id of oldIds)
     await api("DELETE","/channels/"+channelId+"/messages/"+id).catch(()=>{});
   return {msg:posted,created:true};
-}
-function verifyPanelBody(){
-  return panelContainerBody(
-    panelTextOverride("verify")||VERIFY_PANEL_MARKER+"\n\n下のボタンを押すと認証が完了し、サーバーのチャンネルが見えるようになります。\n\n手順\n1. 利用規約をご確認ください\n2. 「認証する」を押してください\n3. チャンネルが表示されたら完了です\n\n認証は1回だけです。押しても変わらない場合は、少し待ってからもう一度お試しください。",
-    [{type:1,components:[{type:2,style:1,label:"認証する",custom_id:"verify"}]}]);
 }
 function supportTicketPanelBody(){
   return panelContainerBody(
@@ -3310,23 +3330,19 @@ async function ensureVerifyTicketPanels(){
       if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
       const saved=vending.config.verifyTicketPanels[gid]||{};
       const vHash=panelHashStore();
-      if(saved.verifyGuideMessageId&&saved.verifyMessageId&&saved.ticketMessageId&&vHash
-        &&vHash[String(saved.verifyGuideMessageId)]===panelBodyHash(verifyGuidePanelBody())
+      // 1枚化済みで本文も変わっていない時だけ、確認を省略する。
+      // 別々の案内パネルが残っている旧状態は verifyGuideMessageId が別IDなのでここで止まらない。
+      if(saved.verifyMessageId&&saved.ticketMessageId&&vHash
+        &&(!saved.verifyGuideMessageId||String(saved.verifyGuideMessageId)===String(saved.verifyMessageId))
         &&vHash[String(saved.verifyMessageId)]===panelBodyHash(verifyPanelBody())
         &&vHash[String(saved.ticketMessageId)]===panelBodyHash(supportTicketPanelBody())) return;
-      const guide=await ensureVerifyGuidePanel(target,saved);
-      // 案内を新規投稿した時（元の通常投稿をパネル化した時）は案内が下に来るため、
-      // 認証パネルを出し直して「案内→認証」の並びを保つ。
-      const guideBelowVerify=guide.created||(saved.verifyMessageId&&BigInt(guide.msg.id)>BigInt(saved.verifyMessageId));
-      const verifyMsg=guideBelowVerify
-        ? await postPanelReplacing(target.verifyChannelId,verifyPanelBody(),PANEL_SPECS.verify,
-            [{channelId:target.verifyChannelId,messageId:saved.verifyMessageId}])
-        : await ensurePanelMessage(target.verifyChannelId,saved.verifyMessageId,VERIFY_PANEL_MARKER,verifyPanelBody(),["認証パネル（公式bot）"]);
+      const verify=await ensureVerifyMergedPanel(target,saved);
+      const verifyMsg=verify.msg;
       const ticketMsg=await ensurePanelMessage(target.inquiryChannelId,saved.ticketMessageId,SUPPORT_TICKET_PANEL_MARKER,supportTicketPanelBody(),["チケット作成パネル（公式bot）"]);
-      vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyGuideMessageId:guide.msg.id,verifyMessageId:verifyMsg.id,
+      vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyMessageId:verifyMsg.id,
         inquiryChannelId:target.inquiryChannelId,ticketMessageId:ticketMsg.id};
       saveVending();
-      console.log("認証・チケットパネル設置: "+gid+" guide="+guide.msg.id+" verify="+verifyMsg.id+" ticket="+ticketMsg.id);
+      console.log("認証・チケットパネル設置: "+gid+" verify="+verifyMsg.id+" ticket="+ticketMsg.id);
     }catch(e){ if(e.deadPanel){ pruneDeadPanelRefs(vending,new Set([VERIFY_TICKET_TARGETS[gid].verifyChannelId,VERIFY_TICKET_TARGETS[gid].inquiryChannelId].filter(id=>isDeadPanelChannel(id)))); saveVending(); }
       else if(isApiNotFound(e)){ const cache=new Map();
         const deadV=await verifyAndPruneDeadPanelChannel(gid,VERIFY_TICKET_TARGETS[gid].verifyChannelId,cache);
@@ -3344,7 +3360,11 @@ async function handleVerifyPanel(d) {
   const saved=vending.config.verifyTicketPanels[d.guild_id]||{};
   const msg=await postPanelReplacing(d.channel_id, verifyPanelBody(), PANEL_SPECS.verify,
     [{channelId:saved.verifyChannelId,messageId:saved.verifyMessageId}]);
-  vending.config.verifyTicketPanels[d.guild_id]={...saved,verifyChannelId:d.channel_id,verifyMessageId:msg.id};
+  // 1枚パネルに案内も入っているので、別に残った案内パネルは消す（新しい1枚は残す）。
+  await deleteOldPanels(d.channel_id,[msg.id],PANEL_SPECS.verifyGuide,[]);
+  const nextSaved={...saved,verifyChannelId:d.channel_id,verifyMessageId:msg.id};
+  delete nextSaved.verifyGuideMessageId;
+  vending.config.verifyTicketPanels[d.guild_id]=nextSaved;
   saveVending();
   await replyInteraction(d, { content: "認証パネルを投稿したよ。" });
 }
