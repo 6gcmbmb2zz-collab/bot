@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-order-ticket-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-no-product-delivery-text-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1053,10 +1053,14 @@ function ticketTemplateText(kind,order,_introPrice,guildId){
   return null;
 }
 // 緑の「入金確認（運営のみ）」ボタンを押した時に最初に送る文。
-// 旧・定型文・入金確認の文をそのまま使い、続けて商品のお渡し文を送る。
+// 商品ごとのお渡し文は出さない（2027-01-02）。入金確認文と質問・サポート案内だけ送る。
 function paymentConfirmMessage(order){
   const text=ticketTemplateText("payment",order,null,order&&order.guildId);
-  return "<@"+order.userId+"> "+text+"\n\n## 商品のお渡し";
+  return "<@"+order.userId+"> "+text;
+}
+const PAYMENT_CONFIRM_SUPPORT_TEXT="# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。";
+function paymentConfirmMessages(order){
+  return [paymentConfirmMessage(order),PAYMENT_CONFIRM_SUPPORT_TEXT];
 }
 // チケットの会話を読み取り、客向けの返信文を作る。
 // 直近の未返信メッセージをまとめて読み、話題・意図に合わせて返す。
@@ -2280,8 +2284,12 @@ if (process.argv.includes("--self-test")) {
   const templateNight=ticketTemplateText("night",templateOrder,500);
   if(!templatePayment.includes("注文番号99")||!templatePayment.includes("合計300円")||!templatePayment.includes("Spotify改造版")||!templatePayment.includes("入金を確認いたしました")) throw new Error("入金確認文の変数差し込みが不正");
   const confirmMsg=paymentConfirmMessage({...templateOrder,userId:"111",guildId:"1543966492549320707"});
-  if(!confirmMsg.startsWith("<@111> ")||!confirmMsg.includes("入金を確認いたしました")||!confirmMsg.endsWith("## 商品のお渡し")) throw new Error("緑の入金確認ボタンの文が不正");
-  // 注文チケット・入金確認後・商品ごとのお渡し文は、内容・装飾そのままで枠入りパネル。ボタンは枠の中。
+  if(!confirmMsg.startsWith("<@111> ")||!confirmMsg.includes("入金を確認いたしました")||confirmMsg.includes("## 商品のお渡し")) throw new Error("緑の入金確認ボタンの文が不正");
+  // 入金確認後は入金確認文と質問・サポート案内だけ。商品ごとのお渡し文は出さない（2027-01-02）。
+  const confirmMessages=paymentConfirmMessages({...templateOrder,userId:"111",guildId:"1543966492549320707"});
+  if(confirmMessages.length!==2||confirmMessages[0]!==confirmMsg||!confirmMessages[1].startsWith("# ❓ 質問・サポートについて")) throw new Error("入金確認後の投稿が入金確認文＋質問・サポート案内だけになっていない");
+  if(confirmMessages.some(t=>t.includes("ご購入ありがとうございます！")||t.includes("### "))) throw new Error("入金確認後に商品ごとのお渡し文が残っている");
+  // 注文チケット・入金確認後は、内容・装飾そのままで枠入りパネル。ボタンは枠の中。
   const orderPanelSample="<@111> <@222> ご注文ありがとうございます。\n\n- **アプリ複製（1種類）** ×1：100円（単価100円）\n\n**合計**：600円（PayPayマネー）\n**注文番号**：109\n\n運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。";
   const orderPanelTest=ticketPanelBody(orderPanelSample,ticketPanelComponents(orderTicketPanelFirstRow({id:109,pendingAmount:600})),{users:["111","222"],parse:[]});
   if(orderPanelTest.flags!==COMPONENTS_V2_FLAG||"content" in orderPanelTest||"embeds" in orderPanelTest) throw new Error("注文チケットパネルがV2形式になっていない");
@@ -2290,8 +2298,6 @@ if (process.argv.includes("--self-test")) {
   if(JSON.stringify(orderPanelTest.allowed_mentions)!==JSON.stringify({users:["111","222"],parse:[]})) throw new Error("注文チケットパネルのメンションが不正");
   if(panelBodyCustomIds(orderPanelTest).join(",")!=="vending-confirm:109:600,vending-cancel:109,ticket-delete-ask,vending-open,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("注文チケットパネルのボタンが枠の中に全部入っていない");
   if(orderPanelTest.components[0].components.map(c=>c.type).join(",")!=="10,14,1,1,1") throw new Error("注文チケットパネルの構造（本文・区切り線・ボタン行）が不正");
-  const deliveryPanelTest=ticketPanelBody("### アプリ複製（1種類）\n"+"# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。");
-  if(panelBodyText(deliveryPanelTest)!=="### アプリ複製（1種類）\n"+"# 🎉 ご購入ありがとうございます！\n\n> **運営が商品をお渡しします。**\n> **このチャンネルでお待ちください。**\n\n-# 分からないことがあれば、なんでも聞いてください。"||panelBodyCustomIds(deliveryPanelTest).length!==0) throw new Error("商品ごとのお渡し文パネルの文面・ボタンが不正");
   const confirmPanelTest=ticketPanelBody(confirmMsg,[],{users:["111"],parse:[]});
   if(panelBodyText(confirmPanelTest)!==confirmMsg||confirmPanelTest.flags!==COMPONENTS_V2_FLAG) throw new Error("入金確認後パネルの文面が元の文と一致していない");
   const ticketLong=Array.from({length:200},(_,i)=>"行"+i+" "+"あ".repeat(30)).join("\n");
@@ -4201,11 +4207,10 @@ async function handlePanelPaymentConfirm(d,fromPanelCommand){
     return;
   }
   try{
-    // /panel で出した分だけ商品のお渡し案内を入れない。
-    // チケット開設時・/kousin の分は従来どおりお渡し案内まで送る。
+    // /panel で出した分だけ短文にする。商品ごとのお渡し文・見出しは出さない（2027-01-02）。
     const text=fromPanelCommand?panelCommandPaymentConfirmText():ticketTemplateText("payment",null,null,d.guild_id);
     if(!text) throw new Error("入金確認文を作れなかった");
-    const content=fromPanelCommand?("<@"+customerId+"> "+text):("<@"+customerId+"> "+text+"\n\n## 商品のお渡し");
+    const content="<@"+customerId+"> "+text;
     await api("POST","/channels/"+d.channel_id+"/messages",ticketPanelBody(content,[],{users:[String(customerId)],parse:[]}));
   }catch(e){
     if(prev){ record.paymentConfirmedAt=prevConfirmed; } else { delete store[d.channel_id]; }
@@ -9249,14 +9254,9 @@ async function handleVendingConfirm(d) {
   }
   await deferInteraction(d);
   const items=o.itemSnapshots&&o.itemSnapshots.length?o.itemSnapshots:(o.productIds||[o.productId]).map(id=>vending.products[id]).filter(Boolean);
-  // 投稿文を決定的に組み立て、進捗を保存して途中失敗時は続きから再開する
-  const messages=[paymentConfirmMessage(o)];
-  if(!items.length) messages.push("（商品文面が見つかりません。運営に連絡してください）");
-  for(const it of items){
-    const text="### "+it.name+"\n"+String(it.deliveryText||"").replace("ご購入ありがとうございます。運営が購入者チャンネルへ案内します。このチャンネルでお待ちください。","運営が入金を確認でき次第、商品をお渡しします。少しお待ちください。");
-    for(let i=0;i<text.length;i+=1900) messages.push(text.slice(i,i+1900));
-  }
-  messages.push("# ❓ 質問・サポートについて\n\n> 何か分からないことがあれば、**なんでも聞いてください**。\n> **スクショ付き**だと、対応がスムーズです。\n\n-# 大体の不具合の対処方法は、説明書に書いてあります。まず説明書を確認してみてください。");
+  // 投稿文を決定的に組み立て、進捗を保存して途中失敗時は続きから再開する。
+  // 商品ごとのお渡し文は出さない（2027-01-02）。
+  const messages=paymentConfirmMessages(o);
   const preShort=[];
   if(!o.isTest) for(const it of items.slice(o.stockCountedCount||0)){ const p=vending.products[it.id]; if(p&&p.stock>=0&&p.stock<(it.qty||1)) preShort.push(it.name); }
   if(preShort.length){ await editDeferred(d,"在庫が足りないため配送を止めたよ："+preShort.join("、")+"。在庫を確認してからもう一度押してね。"); return; }
@@ -9271,7 +9271,7 @@ async function handleVendingConfirm(d) {
     }
   }catch(e){
     saveVending();
-    await editDeferred(d,"お渡し文の投稿が途中で失敗したよ（"+e.message+"）。もう一度入金確認を押すと続きから投稿するよ。");
+    await editDeferred(d,"入金確認文の投稿が途中で失敗したよ（"+e.message+"）。もう一度入金確認を押すと続きから投稿するよ。");
     return;
   }
   const pendingAmount=o.pendingAmount!=null?o.pendingAmount:Math.max(0,(o.price||0)-(o.paidAmount||0));
