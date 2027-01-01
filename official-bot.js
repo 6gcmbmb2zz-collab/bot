@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-01-terms-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-01-inquiry-jisseki-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -602,6 +602,10 @@ function pruneDeadPanelRefs(data,deadIds){
     if(saved.verifyChannelId&&dead.has(String(saved.verifyChannelId))){ saved.verifyChannelId=null; saved.verifyMessageId=null; pruned++; }
     if(saved.inquiryChannelId&&dead.has(String(saved.inquiryChannelId))){ saved.inquiryChannelId=null; saved.ticketMessageId=null; pruned++; }
   }
+  for(const [gid,saved] of Object.entries(config.jissekiPanels||{})){
+    if(!saved||typeof saved!=="object") continue;
+    if(saved.jissekiChannelId&&dead.has(String(saved.jissekiChannelId))){ saved.jissekiChannelId=null; saved.jissekiMessageId=null; pruned++; }
+  }
   return pruned;
 }
 // 404が出たチャンネルが本当に消えているか、鯖のチャンネル一覧で確認してから掃除する。
@@ -1097,8 +1101,8 @@ function ticketReplyText(messages,customerId,order,products){
   return "ご連絡ありがとうございます。「"+quote+"」ですね。\n\n正確にご案内するため、購入希望・価格や機能のご質問・導入でお困りの点・お支払いやお渡しの件のうち、どれに近いかと、対象の商品名を教えていただけますか。内容に合わせて、こちらのチケットでご案内いたします。";
 }
 const VERIFY_TICKET_TARGETS={
-  "1543966492549320707":{verifyChannelId:"1581253433296425102",verifyTextMessageId:"1587433835392405589",inquiryChannelId:"1581248530805297162",aiChannelId:"1587473169239773286"},
-  "1582929983246967015":{verifyChannelId:"1582970783137792020",verifyTextMessageId:"1587433890006704182",inquiryChannelId:"1582970789320327169",aiChannelId:"1587473181378355370"},
+  "1543966492549320707":{verifyChannelId:"1581253433296425102",verifyTextMessageId:"1587433835392405589",inquiryChannelId:"1581248530805297162",inquiryTextMessageId:"1585665806916657194",aiChannelId:"1587473169239773286"},
+  "1582929983246967015":{verifyChannelId:"1582970783137792020",verifyTextMessageId:"1587433890006704182",inquiryChannelId:"1582970789320327169",inquiryTextMessageId:"1585665812604387380",aiChannelId:"1587473181378355370"},
 };
 const SUPPORT_TICKET_IDLE_MS=3*24*60*60*1000;
 const VERIFY_PANEL_MARKER="認証パネル";
@@ -1182,6 +1186,80 @@ const TERMS_TEXT=[
 "### ✅ 同意できる方は、認証チャンネルで認証を完了してください",
 ].join("\n");
 const SUPPORT_TICKET_PANEL_MARKER="チケット作成パネル";
+// 購入お問い合わせチャンネルは案内文とチケット作成パネルを1枚の枠入りパネルにまとめ、
+// 文字装飾を付けて出す。案内文の内容・装飾は元の投稿そのまま（AI質問チャンネルだけ店ごとに違う）。
+const INQUIRY_GUIDE_MARKER="## ❓ 購入・お問い合わせ";
+function inquiryGuideText(aiChannelId){
+  return [
+  "## ❓ 購入・お問い合わせ",
+  "> わからないことがあれば、**チケットを作成**して気軽に聞いてください。",
+  "> 購入希望の方も、こちらからチケットを作成してください。",
+  "",
+  "## 🛒 商品について",
+  "> 各商品の説明は、**それぞれの商品チャンネル**に書いてあります。",
+  "> 気になる商品のチャンネルをご覧ください。",
+  "",
+  "> **チケットを開けなかったら、雑談チャンネルで声をかけてください。**",
+  "> チケ開いたらメンションお願いします",
+  "",
+  "## 💰 お支払いについて",
+  "> PayPayマネーライトでお支払いの場合は、**手数料として合計金額に＋20%**いただきます。",
+  "",
+  "# 自販機の方がスムーズです",
+  "",
+  "## 🤖 AI質問について",
+  "> 鯖主が対応できない時は、<#"+aiChannelId+"> をご利用ください。",
+  "> 商品の説明・価格・導入方法について、鯖主のAIがお答えいたします。"
+  ].join("\n");
+}
+// チケット作成パネル側の文面（内容は従来のパネルと同じで、装飾だけ付けたもの）。
+// 文面の再デプロイなし差し替え（panelTextOverride "support-ticket"）はパネル側だけに効く。
+const SUPPORT_TICKET_PANEL_TEXT=[
+"## 🎫 "+SUPPORT_TICKET_PANEL_MARKER,
+"",
+"> **購入・お問い合わせ用のチケットを作成します。**",
+"> 運営とあなただけが見える専用チャンネルが開きます。",
+"",
+"**ご相談できること**",
+"- 商品の購入・機能のご質問",
+"- 導入や支払いに関するご相談",
+"",
+"**ご注意**",
+"- **1人1件まで**作成できます",
+"- **3日間返信がない場合**は自動で閉じます",
+"",
+"> 商品の説明や機能についてのご質問も、こちらからお気軽にどうぞ。"
+].join("\n");
+// 実績-記入チャンネルも、案内文と実績報告パネルを1枚の枠入りパネルにまとめて装飾する。
+const JISSEKI_TARGETS={
+  "1543966492549320707":{jissekiChannelId:"1581256624901853256",jissekiTextMessageId:"1585611728769650870"},
+  "1582929983246967015":{jissekiChannelId:"1582970839094272131",jissekiTextMessageId:"1585611745500856491"},
+};
+const JISSEKI_GUIDE_MARKER="## 📝 実績報告のお願い";
+// 案内文の内容・文字装飾は元の投稿そのまま。
+const JISSEKI_GUIDE_TEXT=[
+"## 📝 実績報告のお願い",
+"> 取引が完了しましたら、**実績報告チャンネルへのご記入**をお願いいたします。",
+"> ご記入いただけない場合、今後のサポートをお受けできかねる場合がございます。",
+"> ご理解とご協力のほど、よろしくお願いいたします。"
+].join("\n");
+// 実績報告パネル側の文面（内容は従来のパネルと同じで、装飾だけ付けたもの）。
+const JISSEKI_PANEL_TEXT=[
+"## ✍️ 実績報告フォーム",
+"",
+"> **購入した商品の実績を報告してください。**",
+"",
+"**入力内容**",
+"- 商品名",
+"- 個数",
+"- 感想",
+"- 評価（1〜5）",
+"",
+"**ご注意**",
+"- 報告は**10分に1回まで**です",
+"",
+"> **ご報告ありがとうございます。**"
+].join("\n");
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
 // 禁止ワード自動モデレーション＋招待トラッカー＋入退室ログ（R.BOT / Invite Tracker / Unify の置き換え）
@@ -1847,6 +1925,8 @@ const PANEL_SPECS={
   verifyGuide:{markers:[VERIFY_GUIDE_MARKER]},
   terms:{markers:[TERMS_MARKER]},
   ticket:{customIds:["support-ticket-open"]},
+  inquiryGuide:{markers:[INQUIRY_GUIDE_MARKER]},
+  jissekiGuide:{markers:[JISSEKI_GUIDE_MARKER]},
   smm:{customIds:["smm-open"]},
   admin:{customIds:["admin-announcement","admin-panel-update"]},
   guide:{customIdPrefixes:["guide-file:"],exactContents:["ガイドパネル","チケットパネル"]},
@@ -1992,6 +2072,28 @@ if (process.argv.includes("--self-test")) {
   if(panelBodyCustomIds(termsBodyTest).length!==0) throw new Error("利用規約パネルにボタンが付いている");
   if(Object.keys(TERMS_TARGETS).length!==2||Object.values(TERMS_TARGETS).some(t=>!t.termsChannelId)) throw new Error("利用規約の設置先が不正");
   if(panelBodyCustomIds(supportTicketPanelBody())[0]!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
+  // 購入お問い合わせは案内文とチケット作成パネル・ボタンが1枚のパネル。
+  // 案内文は元の投稿そのまま（AI質問チャンネルだけ店ごと）、パネル側も装飾あり。
+  for(const [gid,target] of Object.entries(VERIFY_TICKET_TARGETS)){
+    const inquiryBodyTest=supportTicketPanelBody(gid);
+    if(inquiryBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in inquiryBodyTest||"embeds" in inquiryBodyTest) throw new Error("購入お問い合わせ1枚パネルがV2形式になっていない");
+    if(!Array.isArray(inquiryBodyTest.components)||inquiryBodyTest.components.length!==1||inquiryBodyTest.components[0].type!==17||inquiryBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("購入お問い合わせ1枚パネルに枠がない");
+    if(inquiryBodyTest.components[0].components.map(c=>c.type).join(",")!=="10,14,10,14,1") throw new Error("購入お問い合わせ1枚パネルの構造（案内・区切り線・パネル・区切り線・ボタン）が不正");
+    if(panelBodyText(inquiryBodyTest)!==inquiryGuideText(target.aiChannelId)+"\n"+SUPPORT_TICKET_PANEL_TEXT) throw new Error("購入お問い合わせ1枚パネルの文面が案内＋パネルになっていない");
+    if(panelBodyCustomIds(inquiryBodyTest).join(",")!=="support-ticket-open") throw new Error("購入お問い合わせ1枚パネルのボタンが枠の中に1つだけになっていない");
+  }
+  if(!inquiryGuideText("1587473169239773286").startsWith("## ❓ 購入・お問い合わせ\n> わからないことがあれば、**チケットを作成**")||!inquiryGuideText("1587473169239773286").includes("# 自販機の方がスムーズです")||!inquiryGuideText("1587473169239773286").includes("<#1587473169239773286>")||!inquiryGuideText("1587473181378355370").endsWith("鯖主のAIがお答えいたします。")) throw new Error("購入お問い合わせ案内文の装飾・内容が変わっている");
+  if(!SUPPORT_TICKET_PANEL_TEXT.startsWith("## 🎫 チケット作成パネル\n\n> **購入・お問い合わせ用のチケットを作成します。**")||!SUPPORT_TICKET_PANEL_TEXT.includes("**ご注意**\n- **1人1件まで**作成できます\n- **3日間返信がない場合**は自動で閉じます")||!SUPPORT_TICKET_PANEL_TEXT.endsWith("こちらからお気軽にどうぞ。")) throw new Error("チケット作成パネル文の装飾・内容が変わっている");
+  // 実績報告も案内文と実績報告パネル・ボタンが1枚のパネル。
+  const jissekiBodyTest=jissekiPanelBody();
+  if(jissekiBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in jissekiBodyTest||"embeds" in jissekiBodyTest) throw new Error("実績報告1枚パネルがV2形式になっていない");
+  if(!Array.isArray(jissekiBodyTest.components)||jissekiBodyTest.components.length!==1||jissekiBodyTest.components[0].type!==17||jissekiBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("実績報告1枚パネルに枠がない");
+  if(jissekiBodyTest.components[0].components.map(c=>c.type).join(",")!=="10,14,10,14,1") throw new Error("実績報告1枚パネルの構造（案内・区切り線・パネル・区切り線・ボタン）が不正");
+  if(panelBodyText(jissekiBodyTest)!==JISSEKI_GUIDE_TEXT+"\n"+JISSEKI_PANEL_TEXT) throw new Error("実績報告1枚パネルの文面が案内＋パネルになっていない");
+  if(!JISSEKI_GUIDE_TEXT.startsWith("## 📝 実績報告のお願い\n> 取引が完了しましたら、**実績報告チャンネルへのご記入**")||!JISSEKI_GUIDE_TEXT.endsWith("よろしくお願いいたします。")) throw new Error("実績報告案内文の装飾・内容が変わっている");
+  if(!JISSEKI_PANEL_TEXT.startsWith("## ✍️ 実績報告フォーム\n\n> **購入した商品の実績を報告してください。**")||!JISSEKI_PANEL_TEXT.includes("**入力内容**\n- 商品名\n- 個数\n- 感想\n- 評価（1〜5）")||!JISSEKI_PANEL_TEXT.includes("- 報告は**10分に1回まで**です")) throw new Error("実績報告パネル文の装飾・内容が変わっている");
+  if(panelBodyCustomIds(jissekiBodyTest).join(",")!=="jisseki-open") throw new Error("実績報告1枚パネルのボタンが枠の中に1つだけになっていない");
+  if(Object.keys(JISSEKI_TARGETS).length!==2||Object.values(JISSEKI_TARGETS).some(t=>!t.jissekiChannelId)) throw new Error("実績報告の設置先が不正");
   if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
   const templateBtns=ticketTemplateButtons();
   if(templateBtns.length!==2||templateBtns.map(b=>b.custom_id).join(",")!=="ticket-template:delivery,ticket-template:night") throw new Error("定型文ボタンが不正");
@@ -2054,7 +2156,7 @@ if (process.argv.includes("--self-test")) {
   if(!replyShot.includes("送っていただいた画面")||replyShot.includes("スクリーンショットを送ってください")) throw new Error("返信文のスクショ済み判定が不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
   // 常設パネルはComponents V2 Container形式。ボタンは枠の中、content/embedsなし。
-  // 本文は装飾なしが原則で、認証1枚パネルだけ案内文そのまま＋手順装飾を残す。
+  // 本文は装飾なしが原則で、案内文と統合した1枚パネル（認証・購入お問い合わせ・実績報告）だけ装飾を残す。
   const v2Panels=[["認証",verifyPanelBody(),"verify"],["チケット作成",supportTicketPanelBody(),"support-ticket-open"],["運営",adminPanelBody(),"admin-support-status:available"],["クーポン・抽選",couponPanelBody(),"coupon-lottery-create"],["実績報告",jissekiPanelBody(),"jisseki-open"],["SNS拡散説明",smmDescriptionBody([]),null]];
   for(const [panelName,panelBody,firstId] of v2Panels){
     if(panelBody.flags!==COMPONENTS_V2_FLAG||"content" in panelBody||"embeds" in panelBody) throw new Error(panelName+"パネルがV2形式になっていない");
@@ -2064,7 +2166,7 @@ if (process.argv.includes("--self-test")) {
     if(innerTypes[0]!==10) throw new Error(panelName+"パネルの本文が枠の中にない");
     if(firstId&&panelBodyCustomIds(panelBody)[0]!==firstId) throw new Error(panelName+"パネルのボタンcustom_idが変わっている");
     const panelText=panelBodyText(panelBody);
-    if(!panelText||(panelName!=="認証"&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
+    if(!panelText||(!["認証","チケット作成","実績報告"].includes(panelName)&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
     if(panelText.length>4000) throw new Error(panelName+"パネル本文が4000字を超えている");
   }
   if(!panelBodyText(smmDescriptionBody([])).includes("準備中")||panelBodyText(smmDescriptionBody([])).includes("手数料込み")) throw new Error("SNS拡散説明に手数料込み表記がある");
@@ -3389,10 +3491,38 @@ async function ensureTermsPanels(){
   })));
   if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
 }
-function supportTicketPanelBody(){
+// 購入お問い合わせの案内文とチケット作成・ボタンを1枚の枠入りパネルで出す。
+// 案内文の装飾は元の投稿そのまま、パネル側も見出し・引用・太字で装飾する。
+function supportTicketPanelBody(guildId){
+  const target=VERIFY_TICKET_TARGETS[String(guildId||MAIN_GUILD_ID)]||VERIFY_TICKET_TARGETS[MAIN_GUILD_ID];
   return panelContainerBody(
-    panelTextOverride("support-ticket")||SUPPORT_TICKET_PANEL_MARKER+"\n\n購入・お問い合わせ用のチケットを作成します。運営とあなただけが見える専用チャンネルが開きます。\n\nご相談できること\n商品の購入・機能のご質問\n導入や支払いに関するご相談\n\nご注意\n1人1件まで作成できます\n3日間返信がない場合は自動で閉じます\n\n商品の説明や機能についてのご質問も、こちらからお気軽にどうぞ。",
+    [inquiryGuideText(target.aiChannelId),{separator:true},panelTextOverride("support-ticket")||SUPPORT_TICKET_PANEL_TEXT],
     [{type:1,components:[{type:2,style:1,label:"チケットを作成",custom_id:"support-ticket-open"}]}]);
+}
+// 案内文とパネルを1枚にまとめた投稿だけをチャンネルに残す。別々だった案内文・パネルが
+// 残っていれば、新パネルを投稿してから古い分を消す（ボタンが無い時間を作らない）。
+// 既に1枚化済みで文面も同じなら重複投稿しない。
+async function ensureMergedGuidePanel(channelId,body,specs,expectedCustomIds,oldMessageIds){
+  if(isDeadPanelChannel(channelId)){ const e=new Error("dead panel channel skipped: "+channelId); e.deadPanel=true; throw e; }
+  const msgs=await api("GET","/channels/"+channelId+"/messages?limit=100");
+  const candidates=(Array.isArray(msgs)?msgs:[]).filter(m=>specs.some(spec=>isPanelMessage(m,spec)));
+  const expectedText=panelBodyText(body);
+  const existing=candidates.find(m=>((Number(m.flags)||0)&COMPONENTS_V2_FLAG)
+    &&panelBodyText(m)===expectedText&&panelBodyCustomIds(m).join(",")===expectedCustomIds.join(","));
+  if(existing){
+    for(const m of candidates) if(String(m.id)!==String(existing.id))
+      await api("DELETE","/channels/"+channelId+"/messages/"+m.id).catch(()=>{});
+    rememberPanelHash(existing.id,body);
+    return {msg:existing,created:false};
+  }
+  const posted=await api("POST","/channels/"+channelId+"/messages",body);
+  rememberPanelHash(posted.id,body);
+  const oldIds=new Set(candidates.map(m=>String(m.id)));
+  for(const id of oldMessageIds||[]) if(id) oldIds.add(String(id));
+  oldIds.delete(String(posted.id));
+  for(const id of oldIds)
+    await api("DELETE","/channels/"+channelId+"/messages/"+id).catch(()=>{});
+  return {msg:posted,created:true};
 }
 function supportTicketStore(){
   if(!vending.config) vending.config={};
@@ -3438,13 +3568,17 @@ async function ensureVerifyTicketPanels(){
       // 別々の案内パネルが残っている旧状態は verifyGuideMessageId が別IDなのでここで止まらない。
       if(saved.verifyMessageId&&saved.ticketMessageId&&vHash
         &&(!saved.verifyGuideMessageId||String(saved.verifyGuideMessageId)===String(saved.verifyMessageId))
+        &&String(saved.inquiryGuideMessageId||"")===String(saved.ticketMessageId)
         &&vHash[String(saved.verifyMessageId)]===panelBodyHash(verifyPanelBody())
-        &&vHash[String(saved.ticketMessageId)]===panelBodyHash(supportTicketPanelBody())) return;
+        &&vHash[String(saved.ticketMessageId)]===panelBodyHash(supportTicketPanelBody(gid))) return;
       const verify=await ensureVerifyMergedPanel(target,saved);
       const verifyMsg=verify.msg;
-      const ticketMsg=await ensurePanelMessage(target.inquiryChannelId,saved.ticketMessageId,SUPPORT_TICKET_PANEL_MARKER,supportTicketPanelBody(),["チケット作成パネル（公式bot）"]);
+      const ticket=await ensureMergedGuidePanel(target.inquiryChannelId,supportTicketPanelBody(gid),
+        [PANEL_SPECS.ticket,PANEL_SPECS.inquiryGuide],["support-ticket-open"],
+        [target.inquiryTextMessageId,saved.inquiryGuideMessageId,saved.ticketMessageId]);
+      const ticketMsg=ticket.msg;
       vending.config.verifyTicketPanels[gid]={verifyChannelId:target.verifyChannelId,verifyMessageId:verifyMsg.id,
-        inquiryChannelId:target.inquiryChannelId,ticketMessageId:ticketMsg.id};
+        inquiryChannelId:target.inquiryChannelId,ticketMessageId:ticketMsg.id,inquiryGuideMessageId:ticketMsg.id};
       saveVending();
       console.log("認証・チケットパネル設置: "+gid+" verify="+verifyMsg.id+" ticket="+ticketMsg.id);
     }catch(e){ if(e.deadPanel){ pruneDeadPanelRefs(vending,new Set([VERIFY_TICKET_TARGETS[gid].verifyChannelId,VERIFY_TICKET_TARGETS[gid].inquiryChannelId].filter(id=>isDeadPanelChannel(id)))); saveVending(); }
@@ -3478,9 +3612,11 @@ async function handleTicketPanel(d) {
   if(!vending.config) vending.config={};
   if(!isPlainObject(vending.config.verifyTicketPanels)) vending.config.verifyTicketPanels={};
   const saved=vending.config.verifyTicketPanels[d.guild_id]||{};
-  const msg=await postPanelReplacing(d.channel_id, supportTicketPanelBody(), PANEL_SPECS.ticket,
+  const msg=await postPanelReplacing(d.channel_id, supportTicketPanelBody(d.guild_id), PANEL_SPECS.ticket,
     [{channelId:saved.inquiryChannelId,messageId:saved.ticketMessageId}]);
-  vending.config.verifyTicketPanels[d.guild_id]={...saved,inquiryChannelId:d.channel_id,ticketMessageId:msg.id};
+  // 1枚パネルに案内も入っているので、別に残った案内文は消す（新しい1枚は残す）。
+  await deleteOldPanels(d.channel_id,[msg.id],PANEL_SPECS.inquiryGuide,[]);
+  vending.config.verifyTicketPanels[d.guild_id]={...saved,inquiryChannelId:d.channel_id,ticketMessageId:msg.id,inquiryGuideMessageId:msg.id};
   saveVending();
   await replyInteraction(d, { content: "チケット作成パネルを投稿したよ。" });
 }
@@ -6718,7 +6854,7 @@ function mirrorMainGuildConfig() {
   if (!main) return;
   if (!vending.config) vending.config = {};
   const shared = {};
-  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","panelBodyHashes","serverStats","panelTextOverrides","deadPanelChannels","adminPanels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
+  for (const k of ["syncGuildIds","permanentExcludedIds","jissekiLast","jissekiCount","guideProgress","supportStatus","coupons","couponPanels","smm","verifyTicketPanels","jissekiPanels","supportTickets","ticketReplyRequests","inviteTracker","modLogChannels","panelBodyHashes","serverStats","panelTextOverrides","deadPanelChannels","adminPanels"]) if (vending.config[k]!==undefined) shared[k]=vending.config[k];
   Object.assign(vending.config, shared, { guildId: MAIN_GUILD_ID }, main, shared);
 }
 function guildVendingConfig(guildId) {
@@ -8393,14 +8529,53 @@ async function handleVendingPayModal(d) {
   await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
 
+// 実績報告の案内文と実績報告フォーム・ボタンを1枚の枠入りパネルで出す。
+// 案内文の装飾は元の投稿そのまま、パネル側も見出し・引用・太字で装飾する。
 function jissekiPanelBody(){
   return panelContainerBody(
-    "実績報告フォーム\n\n購入した商品の実績を報告してください。\n\n入力内容\n商品名・個数・感想・評価（1〜5）\n\nご注意\n報告は10分に1回までです。\n\nご報告ありがとうございます。",
+    [JISSEKI_GUIDE_TEXT,{separator:true},JISSEKI_PANEL_TEXT],
     [{type:1,components:[{type:2,style:1,label:"実績を報告する",custom_id:"jisseki-open"}]}]);
+}
+async function ensureJissekiPanels(){
+  await Promise.all(SHOP_GUILD_IDS.map((gid)=>withPanelWork("jisseki-panel:"+gid,async()=>{
+    try{
+      const target=JISSEKI_TARGETS[gid]; if(!target) return;
+      if(isDeadPanelChannel(target.jissekiChannelId)) return;
+      if(!vending.config) vending.config={};
+      if(!isPlainObject(vending.config.jissekiPanels)) vending.config.jissekiPanels={};
+      const saved=vending.config.jissekiPanels[gid]||{};
+      const jHash=panelHashStore();
+      // 1枚化済みで本文も変わっていない時だけ、確認を省略する。
+      if(saved.jissekiMessageId&&jHash
+        &&String(saved.jissekiGuideMessageId||"")===String(saved.jissekiMessageId)
+        &&jHash[String(saved.jissekiMessageId)]===panelBodyHash(jissekiPanelBody())) return;
+      const jisseki=await ensureMergedGuidePanel(target.jissekiChannelId,jissekiPanelBody(),
+        [PANEL_SPECS.jisseki,PANEL_SPECS.jissekiGuide],["jisseki-open"],
+        [target.jissekiTextMessageId,saved.jissekiGuideMessageId,saved.jissekiMessageId]);
+      vending.config.jissekiPanels[gid]={jissekiChannelId:target.jissekiChannelId,
+        jissekiMessageId:jisseki.msg.id,jissekiGuideMessageId:jisseki.msg.id};
+      saveVending();
+      console.log("実績報告パネル設置: "+gid+" jisseki="+jisseki.msg.id);
+    }catch(e){ if(e.deadPanel){ pruneDeadPanelRefs(vending,new Set([JISSEKI_TARGETS[gid].jissekiChannelId].filter(id=>isDeadPanelChannel(id)))); saveVending(); }
+      else if(isApiNotFound(e)){ const cache=new Map();
+        const dead=await verifyAndPruneDeadPanelChannel(gid,JISSEKI_TARGETS[gid].jissekiChannelId,cache);
+        if(dead) saveVending(); else console.error("実績報告パネル設置失敗 "+gid+":",e.message); }
+      else console.error("実績報告パネル設置失敗 "+gid+":",e.message); }
+  })));
+  if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
 }
 async function handleJissekiPanel(d){
   if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
-  await postPanelReplacing(d.channel_id,jissekiPanelBody(),PANEL_SPECS.jisseki);
+  const msg=await postPanelReplacing(d.channel_id,jissekiPanelBody(),PANEL_SPECS.jisseki);
+  // 1枚パネルに案内も入っているので、別に残った案内文は消す（新しい1枚は残す）。
+  await deleteOldPanels(d.channel_id,[msg.id],PANEL_SPECS.jissekiGuide,[]);
+  if(isShopGuild(d.guild_id)){
+    if(!vending.config) vending.config={};
+    if(!isPlainObject(vending.config.jissekiPanels)) vending.config.jissekiPanels={};
+    vending.config.jissekiPanels[d.guild_id]={jissekiChannelId:d.channel_id,
+      jissekiMessageId:msg.id,jissekiGuideMessageId:msg.id};
+    saveVending();
+  }
   await replyInteraction(d,{content:"実績報告パネルを投稿したよ（古い実績報告パネルがあれば消したよ）。"});
 }
 async function handleJissekiOpen(d){
@@ -9091,7 +9266,7 @@ function connect() {
               result="panel-text overrides="+(panelTextOverrideKeys().join(",")||"none")
                 +" deadPanelChannels="+Object.keys(deadPanelChannelStoreFrom(vending)).length;
             }else if(cmd.action==="panel-refresh"){
-              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),refreshSmmPanels()]);
+              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),refreshSmmPanels()]);
               result="panels refreshed";
             }else{
               const key=String(cmd.key||"");
@@ -9690,6 +9865,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setTimeout(()=>ensureAdminPanels().catch(()=>{}),7000);
   setTimeout(()=>ensureVerifyTicketPanels().catch(()=>{}),8000);
   setTimeout(()=>ensureTermsPanels().catch(()=>{}),8500);
+  setTimeout(()=>ensureJissekiPanels().catch(()=>{}),8800);
   setTimeout(()=>checkSupportTicketsIdle().catch(()=>{}),30000);
   schedulePeriodic(()=>checkSupportTicketsIdle(),60*60*1000,5*60*1000,{busyCheck:customerBusy,deferMs:60000});
   setTimeout(()=>refreshSmmPanels().catch(()=>{}),9000);
