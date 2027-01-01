@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-invite-ranking-decoration-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-panel-button-groups-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -399,9 +399,15 @@ function panelContainerBody(text,rows,opts){
     const s=String(t==null?"":t);
     if(s.length>0) inner.push({type:10,content:s});
   }
-  const actionRows=(rows||[]).filter(r=>r&&Array.isArray(r.components)&&r.components.length>0);
-  if(inner.length&&actionRows.length) inner.push({type:14,divider:true,spacing:1});
-  for(const r of actionRows) inner.push(r);
+  // rowsの要素に {text:"-# 見出し"} / {separator:true} を混ぜると、
+  // ボタンの種類ごとに小見出しと区切り線で分けて出せる（/panel用）。
+  const rowItems=(rows||[]).filter(r=>r&&((Array.isArray(r.components)&&r.components.length>0)||r.separator||(typeof r.text==="string"&&r.text.length>0)));
+  if(inner.length&&rowItems.length) inner.push({type:14,divider:true,spacing:1});
+  for(const r of rowItems){
+    if(r.separator){ inner.push({type:14,divider:true,spacing:1}); continue; }
+    if(typeof r.text==="string"){ inner.push({type:10,content:r.text}); continue; }
+    inner.push(r);
+  }
   return {flags:COMPONENTS_V2_FLAG|((opts&&opts.flags)||0),
     components:[{type:17,accent_color:PANEL_ACCENT_COLOR,components:inner}],
     allowed_mentions:(opts&&opts.allowed_mentions)||{parse:[]}};
@@ -1000,18 +1006,30 @@ function supportTicketPanelComponents(){
     {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}];
 }
 function panelCommandComponents(order,isSupportTicket){
-  // サポートボタンは /panel 専用。定型文・リンクの行（2行目）の末尾に足し、既存の並びは変えない。
-  const addSupportButton=(rows)=>{ if(rows[1]&&rows[1].components.length<5&&!rows[1].components.some(b=>b.custom_id==="panel-support-expired")) rows[1].components.push(panelSupportButton()); return rows; };
-  if(order){
-    const rows=addSupportButton(ticketPanelComponents(panelCommandOrderFirstRow(order)));
-    if(isSupportTicket) rows.push({type:1,components:[supportTicketPanelFirstRow().find(b=>b.custom_id==="support-ticket-close")]});
-    if((order.status==="paid"||order.everPaid)&&(order.paidPermanentIds||order.permanentIds||[]).length&&rows.length<5)
-      rows.push({type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id}]});
-    return rows;
-  }
-  // /panel の問い合わせ分だけ、入金確認を短い文の専用ボタンにする。
-  // チケット開設時のパネル（閉じる・追加注文だけ）とは分ける。
-  return addSupportButton(ticketPanelComponents([panelCommandPaymentConfirmButton(),{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]));
+  // ボタンは種類ごとに段を分け、小見出しと区切り線で見やすくする（2027-01-02）。
+  // 対応（入金確認・閉じる／削除）／返信・定型文／案内（リンク・サポート）／ガイド。
+  // ボタンの種類・custom_id・ハンドラは従来どおりで、並びも変えない。
+  const firstRow=order?panelCommandOrderFirstRow(order)
+    :[panelCommandPaymentConfirmButton(),{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()];
+  const replyButton=firstRow.find(b=>b.custom_id==="ticket-reply");
+  const actionButtons=firstRow.filter(b=>b!==replyButton);
+  if(order&&isSupportTicket)
+    actionButtons.push(supportTicketPanelFirstRow().find(b=>b.custom_id==="support-ticket-close"));
+  if(order&&(order.status==="paid"||order.everPaid)&&(order.paidPermanentIds||order.permanentIds||[]).length)
+    actionButtons.push({type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id});
+  const groups=[
+    {label:"-# 対応",buttons:actionButtons},
+    {label:"-# 返信・定型文",buttons:[replyButton,...ticketTemplateButtons()]},
+    {label:"-# 案内",buttons:[paypayLinkButton(),panelSupportButton()]},
+    {label:"-# ガイド",buttons:guidePanelComponents()[0].components},
+  ];
+  const rows=[];
+  groups.forEach((g,i)=>{
+    if(i>0) rows.push({separator:true});
+    rows.push({text:g.label});
+    rows.push({type:1,components:g.buttons});
+  });
+  return rows;
 }
 // /panel はチャンネルへ投稿せず、実行した本人にだけ見える ephemeral 返信で出す（2027-01-01）。
 // flags 64 = EPHEMERAL。ボタン押下時のハンドラ・custom_id は従来どおり。
@@ -2166,11 +2184,13 @@ if (process.argv.includes("--self-test")) {
   if(guideButtons.map(b=>b.label).join(",")!=="新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("ガイドパネルのボタンが不正");
   if(guideButtons.some(b=>REMOVED_GUIDE_BUTTON_IDS.has(b.custom_id))) throw new Error("削除済みガイドボタンが残っている");
   const panelOrderRows=panelCommandComponents({id:99,pendingAmount:850,price:850,paidAmount:0,status:"waiting"});
-  const panelCmdButtons=panelOrderRows.flatMap(row=>row.components);
-  if(panelOrderRows.length>5||panelOrderRows.some(r=>r.components.length>5)) throw new Error("/panel注文パネルの行・ボタン数が上限を超えている");
+  const panelCmdButtons=panelOrderRows.filter(r=>r.type===1).flatMap(row=>row.components);
+  if(panelOrderRows.filter(r=>r.type===1).length!==4||panelOrderRows.some(r=>r.type===1&&r.components.length>5)) throw new Error("/panel注文パネルの段・ボタン数が不正");
+  if(panelOrderRows.filter(r=>r.text).map(r=>r.text).join(",")!=="-# 対応,-# 返信・定型文,-# 案内,-# ガイド"||panelOrderRows.filter(r=>r.separator).length!==3) throw new Error("/panel注文パネルの種類分け（小見出し・区切り線）が不正");
+  if(panelOrderRows.filter(r=>r.type===1).map(r=>r.components.map(b=>b.label).join("/")).join("|")!=="入金確認（運営のみ）/チケット削除（運営のみ）|返信（運営のみ）/定型文・受け渡し/定型文・夜対応の断り|リンク（運営のみ）/サポート|新導入/SideStore修正版ガイド/Feather導入ガイド") throw new Error("/panel注文パネルの段ごとのボタンが不正");
   if(panelCmdButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケット削除（運営のみ）,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel注文パネルのボタンが不正");
   if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,ticket-delete-ask,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
-  const panelSupportButtons=panelCommandComponents().flatMap(row=>row.components);
+  const panelSupportButtons=panelCommandComponents().filter(r=>r.type===1).flatMap(row=>row.components);
   if(panelSupportButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケットを閉じる,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel問い合わせパネルのボタンが不正");
   if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="panel-command-payment-confirm,support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
   if(panelSupportButtons.filter(b=>b.custom_id==="panel-command-payment-confirm").length!==1||panelCommandPaymentConfirmButton().style!==3) throw new Error("/panel問い合わせパネルの入金確認ボタンが不正");
@@ -2184,13 +2204,14 @@ if (process.argv.includes("--self-test")) {
   if(panelSupportButton().label!=="サポート"||panelSupportButton().custom_id!=="panel-support-expired") throw new Error("/panelサポートボタンが不正");
   if(!panelSupportExpiredText().includes("月が変わりましたので")||!panelSupportExpiredText().includes("サポート期間は終了")||!panelSupportExpiredText().includes("新しいサポートをご購入ください")||!panelSupportExpiredText().includes("導入サポート：500円")||!panelSupportExpiredText().includes("完全サポート：300円")||panelSupportExpiredText().includes("だよ")) throw new Error("/panelサポート文が不正");
   if(ticketPanelComponents([ticketReplyButton()]).flatMap(r=>r.components).some(b=>b.custom_id==="panel-support-expired")) throw new Error("チケット開設時パネルにサポートボタンが混ざっている");
-  const panelPaidButtons=panelCommandComponents({id:99,pendingAmount:0,price:850,paidAmount:850,status:"paid",everPaid:true,permanentIds:["x"]},true).flatMap(row=>row.components);
+  const panelPaidButtons=panelCommandComponents({id:99,pendingAmount:0,price:850,paidAmount:850,status:"paid",everPaid:true,permanentIds:["x"]},true).filter(r=>r.type===1).flatMap(row=>row.components);
   if(!panelPaidButtons.some(b=>b.custom_id==="support-ticket-close")||!panelPaidButtons.some(b=>b.custom_id==="vending-role-retry:99")) throw new Error("/panel入金済みパネルの追加ボタンが不正");
   if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
   if(!REMOVED_GUIDE_BUTTON_IDS.has("paypay-link-post")||REMOVED_GUIDE_BUTTON_IDS.has("panel-paypay-link-post")) throw new Error("旧リンクボタンの削除対象が不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   const panelReply=panelCommandReplyData({id:99,pendingAmount:850,price:850,paidAmount:0,status:"waiting"});
-  if(panelReply.flags!==(64|COMPONENTS_V2_FLAG)||"content" in panelReply||"embeds" in panelReply||panelBodyText(panelReply)!=="チケットパネル"||panelBodyCustomIds(panelReply).join(",")!==panelCmdButtons.map(b=>b.custom_id).join(",")) throw new Error("/panelが本人だけに見えるV2枠入り形になっていない");
+  if(panelReply.flags!==(64|COMPONENTS_V2_FLAG)||"content" in panelReply||"embeds" in panelReply||panelBodyText(panelReply)!=="チケットパネル\n-# 対応\n-# 返信・定型文\n-# 案内\n-# ガイド"||panelBodyCustomIds(panelReply).join(",")!==panelCmdButtons.map(b=>b.custom_id).join(",")) throw new Error("/panelが本人だけに見えるV2枠入り形になっていない");
+  if(panelReply.components[0].components.map(c=>c.type).join(",")!=="10,14,10,1,14,10,1,14,10,1,14,10,1") throw new Error("/panelの種類分け構造（小見出し・区切り線・段）が不正: "+panelReply.components[0].components.map(c=>c.type).join(","));
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
