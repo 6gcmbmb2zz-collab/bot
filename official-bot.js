@@ -408,11 +408,13 @@ async function patchPanelMessage(channelId,messageId,body){
     return await api("PATCH","/channels/"+channelId+"/messages/"+messageId,{...body,content:"",embeds:[]});
   }
 }
-// 自販機パネルのボタン。永久更新対象外一覧は運営パネルへ移動したため、ここには置かない。
+// 自販機パネルのボタン。dev-botの自販機と同じ「購入する／商品説明／使い方」の並び。
+// 永久更新対象外一覧は運営パネルへ移動したため、ここには置かない。
+// 旧「更新」ボタンのハンドラは古いパネル用に残す。
 function vendingPanelButtonComponents(hasItems){return [{type:1,components:[
   {type:2,style:1,label:"購入する",custom_id:"vending-open",disabled:!hasItems},
-  {type:2,style:2,label:"更新",custom_id:"vending-panel-update"},
   {type:2,style:2,label:"商品説明",custom_id:"vending-desc-open"},
+  {type:2,style:2,label:"使い方",custom_id:"vending-help"},
 ]}];}
 function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
@@ -1347,7 +1349,7 @@ const PANEL_SPECS={
   admin:{customIds:["admin-announcement","admin-panel-update"]},
   guide:{customIdPrefixes:["guide-file:"],exactContents:["ガイドパネル","チケットパネル"]},
   jisseki:{customIds:["jisseki-open"]},
-  vending:{customIds:["vending-panel-update"]},
+  vending:{customIds:["vending-help","vending-panel-update"]},
   coupon:{customIds:["coupon-create","coupon-lottery-create","coupon-lottery-both-create","coupon-winners-check"]},
 };
 // 合計0円の案内。クーポン割引で0円になった時だけ「全額割引」と書く。
@@ -1376,7 +1378,8 @@ if (process.argv.includes("--self-test")) {
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(buttons.filter(b=>b.custom_id==="vending-permex-list"&&b.label==="永久更新対象外一覧").length!==1) throw new Error("運営パネルに永久更新対象外一覧ボタンが1つない");
   const vendingBtns=vendingPanelButtonComponents(true).flatMap(row=>row.components);
-  if(vendingBtns.map(b=>b.custom_id).join(",")!=="vending-open,vending-panel-update,vending-desc-open") throw new Error("自販機パネルのボタンが不正（永久更新対象外一覧が残っている可能性）");
+  if(vendingBtns.map(b=>b.custom_id).join(",")!=="vending-open,vending-desc-open,vending-help") throw new Error("自販機パネルのボタンが不正（永久更新対象外一覧が残っている可能性）");
+  if(vendingBtns.map(b=>b.label).join(",")!=="購入する,商品説明,使い方") throw new Error("自販機パネルのボタン表記がdev-botと違う");
   if(vendingBtns.some(b=>b.custom_id==="vending-permex-list"||b.label==="永久更新対象外一覧")) throw new Error("自販機パネルに永久更新対象外一覧が残っている");
   if(!vendingPanelButtonComponents(false)[0].components[0].disabled) throw new Error("自販機パネルの購入ボタン無効化が不正");
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
@@ -1596,6 +1599,7 @@ if (process.argv.includes("--self-test")) {
   if(!isPanelMessage(panelBotMsg("3b","チケットパネル",["guide-file:05_Zeus.html","vending-confirm:99:850"]),PANEL_SPECS.guide)) throw new Error("チケットパネル判定が不正");
   if(isPanelMessage(panelBotMsg("4","ご注文ありがとうございます",["guide-file:01_SideInstaller.html","vending-confirm:1:100"]),PANEL_SPECS.guide)) throw new Error("注文チケット投稿をガイドパネルと誤判定");
   if(!isPanelMessage(panelBotMsg("5","",["vending-open","vending-panel-update"]),PANEL_SPECS.vending)) throw new Error("自販機パネル判定が不正");
+  if(!isPanelMessage(panelBotMsg("5b","",["vending-open","vending-desc-open","vending-help"]),PANEL_SPECS.vending)) throw new Error("自販機パネル判定（使い方ボタン）が不正");
   if(isPanelMessage(panelBotMsg("6","",["vending-open","vending-confirm:1:100"]),PANEL_SPECS.vending)) throw new Error("注文投稿を自販機パネルと誤判定");
   if(!isPanelMessage(panelBotMsg("7","",["smm-open"]),PANEL_SPECS.smm)||!isPanelMessage(panelBotMsg("8","",["support-ticket-open"]),PANEL_SPECS.ticket)||!isPanelMessage(panelBotMsg("9","",["admin-announcement"]),PANEL_SPECS.admin)||!isPanelMessage(panelBotMsg("10","",["jisseki-open"]),PANEL_SPECS.jisseki)||!isPanelMessage(panelBotMsg("11","# 📋 掲示板",["board_write:anon:123"]),{customIds:["board_write:anon:123"]})) throw new Error("手動パネル判定が不正");
   const checkText=lotteryCouponCheckText({"m1":{ended:true,prize:"テスト賞品",wonAt:2000,winnerIds:["111","222"],coupon:{type:"yen",value:100},couponCodes:["DEV-AAA","DEV-BBB"],couponDmSent:[true,false],couponDmFailed:[false,true]}},{"DEV-AAA":{},"DEV-BBB":{}});
@@ -5326,12 +5330,12 @@ function smmPanelBody(){
     ? "1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）"
     : "準備が整い次第、こちらでご案内いたします。";
   return panelContainerBody(
-    "SNS拡散・フォロ爆（フォロワー・いいね等）\n\nInstagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
+    "## SNS拡散・フォロ爆自販機\n\nInstagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
       +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
-      +"\n\nご購入の流れ\n1. 「購入する」を押す\n2. 保証あり／なし → カテゴリ → 商品を選ぶ\n3. 数量と対象URLを入力する\n4. 合計を確認して入金し、「支払い完了」を押す"
-      +"\n\nご注意\nマネーライトは＋20%です。入金確認後に発注いたします。\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
-      +"\n\n価格\n"+priceLine
-      +"\n\n登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+      +"\n\n**購入方法**\n1. 下の **「購入する」** を押す\n2. 保証あり／なし → カテゴリ → 商品を選ぶ\n3. 数量と対象URLを入力する\n4. 合計を確認して入金し、「支払い完了」を押す"
+      +"\n\n**ご注意**\nマネーライトは＋20%です。入金確認後に発注いたします。\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
+      +"\n\n**価格："+priceLine+"**"
+      +"\n-# 登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
     [{type:1,components:[
       {type:2,style:1,label:"購入する",custom_id:"smm-open",disabled:!services.length},
       {type:2,style:2,label:"状況確認",custom_id:"smm-status-open"},
@@ -6308,11 +6312,12 @@ const VENDING_DESCRIPTIONS = {
 function vendingPanelMessages(catFilter, guildId) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
-  const title = catFilter ? catFilter+"自販機" : "自販機";
-  const footer = "全"+items.length+"商品 ・ 価格は税込";
+  // 表記はdev-botの自販機パネルに合わせる（## 見出し・**購入方法**・> 説明・**価格：¥**・-# オプション）。
+  const title = "## "+(catFilter ? catFilter+"自販機" : "自販機");
+  const footer = "-# 全"+items.length+"商品 ・ 価格は税込";
   const desc = (items.length
-      ? ((catFilter&&!["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(catFilter))?"":"IPAを入れたことがない方は、導入サポートを必ずご購入ください。\n")+"買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\nマネーライトは＋20%。入金確認後に商品をお渡しします。"
-      : "商品はまだ登録されていません。");
+      ? ((catFilter&&!["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(catFilter))?"":"IPAを入れたことがない方は、導入サポートを必ずご購入ください。\n")+"**購入方法**\n1. 下の **「購入する」** を押す\n2. 商品・オプションを選ぶ\n3. 合計を確認してお支払い\nマネーライトは＋20%。入金確認後に商品をお渡しします。"
+      : "現在、商品は登録されていません。");
   // Components V2はTextDisplay合計4000字まで。余裕を持って1投稿3600字以内に分け、
   // 分けた投稿にも同じボタン行を枠の中に入れる（自動更新でボタンが消えない）。
   const LIMIT = 3600;
@@ -6326,17 +6331,21 @@ function vendingPanelMessages(catFilter, guildId) {
       const opts = vendingOptionLabels(x);
       const isKakin = String(x.category || "").startsWith("課金・サブスク代行");
       const descText = (x.name in VENDING_DESCRIPTIONS) ? VENDING_DESCRIPTIONS[x.name] : (isKakin ? "課金・サブスク代行です。IPAではありません。手数料込みの価格です。" : "iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
-      return x.name + "　[商品]\n" + (descText ? descText + "\n" : "") + "価格:" + x.price + "円 | 在庫:" + (x.stock < 0 ? "無限" : x.stock + "個") + " | オプション:" + (opts.length ? opts.join("・") : "なし");
+      let line = "**" + x.name + "**" + (x.stock === 0 ? "（売り切れ）" : "");
+      if (descText) line += "\n> " + descText;
+      line += "\n**価格：¥" + Number(x.price).toLocaleString("ja-JP") + "**" + (x.stock > 0 ? "｜在庫 " + x.stock : "");
+      if (opts.length) line += "\n-# オプション：" + opts.join("・");
+      return line;
     });
     let part = 1;
-    let heading = c + "（" + lines.length + "個）";
+    let heading = "**" + c + "（" + lines.length + "個）**";
     let block = heading;
     const pushBlock = () => { if (block !== heading) { parts.push(block); chars += block.length + 2; } };
     for (const line of lines) {
       const add = (block === heading ? "\n" : "\n\n") + line;
       if (block !== heading && chars + block.length + 2 + add.length > LIMIT) {
         pushBlock(); flush();
-        part++; heading = c + "（続き）（" + lines.length + "個）"; block = heading + "\n" + line;
+        part++; heading = "**" + c + "（続き）（" + lines.length + "個）**"; block = heading + "\n" + line;
       } else block += add;
     }
     if (block !== heading) {
@@ -6351,12 +6360,15 @@ function vendingPanelComponents(guildId) {
   const items = vendingSortedProducts(Object.values(vending.products));
   return vendingPanelButtonComponents(items.length>0);
 }
+async function handleVendingHelp(d){
+  await replyInteraction(d,{content:"**使い方**\n1. パネルの **「購入する」** を押す\n2. 商品・オプションを選ぶ\n3. 合計を確認してお支払い\n4. 入金したら「支払い完了」を押す\n\nマネーライトは＋20%です。入金確認後に注文チケットで商品をお渡しします。\n商品の詳しい説明は、パネルの「商品説明」ボタンから見られます。"});
+}
 async function handleVendingDescOpen(d){
   const cfg=guildVendingConfig(d.guild_id);
   const lockedCat=cfg&&cfg.panelChannels?(Object.entries(cfg.panelChannels).find(([,pc])=>pc&&pc.channelId===d.channel_id)||[])[0]:null;
   const items=vendingSortedProducts(Object.values(vending.products)).filter(p=>(!lockedCat||p.category===lockedCat)&&!VENDING_OPTION_ONLY_NAMES.has(p.name));
   if(!items.length){await replyInteraction(d,{content:"商品がありません。"});return;}
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"説明を見たい商品を選んでください。",components:selectRows("vending-desc-select",items.map(p=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円").slice(0,100)})),"商品を選択",1,true)}});
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"説明を見たい商品を選んでください。",components:selectRows("vending-desc-select",items.map(p=>({label:p.name.slice(0,100),value:p.id,description:("¥"+Number(p.price).toLocaleString("ja-JP")).slice(0,100)})),"説明を見たい商品を選んでください",1,true)}});
 }
 async function handleVendingDescSelect(d){
   const pid=(d.data.values||[])[0]; const product=vending.products[pid];
@@ -6374,7 +6386,7 @@ async function handleVendingDescSelect(d){
       if(m) text=m.content;
     }
   }catch(e){console.error("商品説明取得失敗:",e.message);}
-  await replyInteraction(d,{content:text?text.slice(0,1900):"**"+product.name+"**\n価格："+product.price+"円\n詳しい説明はチケットでお問い合わせください。"});
+  await replyInteraction(d,{content:text?text.slice(0,1900):"**商品説明："+product.name+"**\n詳しい説明はチケットでお問い合わせください。\n**価格：¥"+Number(product.price).toLocaleString("ja-JP")+"**"});
 }
 async function vendingRefreshPanel() {
   normalizeVending();
@@ -8398,6 +8410,8 @@ function connect() {
         const uid = d.member && d.member.user ? d.member.user.id : null;
         if (uid) vendingSelections.set(uid, { productIds: [], payType: d.data.custom_id.split(":")[1], guildId: d.guild_id, fromChannelId: d.channel_id, generation:1, checkoutId:Math.random().toString(36).slice(2,12), expires: Date.now() + 10 * 60 * 1000 });
         try { await handleVendingOpen(d); } catch (e) { console.error("支払い方法選択に失敗:", e.message); }
+      } else if (d.type === 3 && d.data && d.data.custom_id === "vending-help") {
+        try { await handleVendingHelp(d); } catch (e) { console.error("自販機の使い方に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-desc-open") {
         try { await handleVendingDescOpen(d); } catch (e) { console.error("商品説明オープンに失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "vending-desc-select") {
