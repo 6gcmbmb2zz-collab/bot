@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-announcement-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-smm-failure-notice-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1042,6 +1042,8 @@ function panelCommandComponents(order,isSupportTicket){
     actionButtons.push(supportTicketPanelFirstRow().find(b=>b.custom_id==="support-ticket-close"));
   if(order&&(order.status==="paid"||order.everPaid)&&(order.paidPermanentIds||order.permanentIds||[]).length)
     actionButtons.push({type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+order.id});
+  // SNS拡散の未発注分は、客に見えるチケット内ではなく /panel（本人だけ表示）から再発注・手動発注済みにできる（2027-01-02）。
+  if(order) actionButtons.push(...smmPanelButtons(order));
   const groups=[
     {label:"-# 対応",buttons:actionButtons},
     {label:"-# 返信・定型文",buttons:[replyButton,...ticketTemplateButtons()]},
@@ -2789,6 +2791,26 @@ if (process.argv.includes("--self-test")) {
   const notifyPending=[{content:"対象URL：https://instagram.com/secretname です",attachments:[]}];
   if(ticketReplyNotifyText({channelId:"1",guildId:"2",customerId:"3",orderId:"4"},notifyPending).includes("secretname")) throw new Error("返信通知（ntfy）に対象URLが漏れている");
   if(ticketReplyRequestContent({channelId:"1",guildId:"2",customerId:"3",orderId:"4",requestedAt:1},notifyPending).includes("secretname")) throw new Error("返信通知（制御チャンネル）に対象URLが漏れている");
+  // SNS拡散の発注失敗・手動発注: 客向け待ち案内と運営通知に対象URL・運営向け文を出さない
+  const smmFailOrder={id:"77",guildId:MAIN_GUILD_ID,channelId:"1587000000000000001",status:"paid",everPaid:true,
+    smm:{serviceId:"12",name:"Instagramフォロワー",qty:1000,link:"https://instagram.com/secretname",manual:false,dispatchedAt:null,dispatchError:"残高不足 https://instagram.com/secretname"}};
+  if(smmCustomerWaitingText().includes("secretname")||smmCustomerWaitingText().includes("運営用")||smmCustomerWaitingText().includes("失敗"))
+    throw new Error("SNS拡散の客向け待ち案内に運営向け文が漏れている");
+  const smmNotice=smmOperatorNoticeText(smmFailOrder,{...smmFailOrder.smm,dispatchError:"残高不足 [対象URL]"},"error");
+  if(smmNotice.includes("secretname")||!smmNotice.includes("残高不足")||!smmNotice.includes("/panel"))
+    throw new Error("SNS拡散の運営通知が不正");
+  if(!smmIsBalanceError("Insufficient balance")||smmIsBalanceError("invalid link")) throw new Error("SNS拡散の残高不足判定が不正");
+  const smmBtns=smmPanelButtons(smmFailOrder);
+  if(smmBtns.length!==1||smmBtns[0].custom_id!=="smm-redispatch:77"||JSON.stringify(smmBtns).includes("secretname"))
+    throw new Error("SNS拡散の/panel再発注ボタンが不正");
+  const smmManualBtns=smmPanelButtons({...smmFailOrder,smm:{...smmFailOrder.smm,manual:true}});
+  if(smmManualBtns.map(b=>b.custom_id).join(",")!=="smm-redispatch:77,smm-manual-done:77")
+    throw new Error("SNS拡散の/panel手動発注ボタンが不正");
+  if(smmPanelButtons({...smmFailOrder,smm:{...smmFailOrder.smm,dispatchedAt:1}}).length)
+    throw new Error("発注済みSNS拡散に/panelボタンが残っている");
+  const smmPanelRows=panelCommandComponents(smmFailOrder,false);
+  if(!JSON.stringify(smmPanelRows).includes("smm-redispatch:77")||JSON.stringify(smmPanelRows).includes("secretname"))
+    throw new Error("/panelにSNS拡散再発注ボタンが出ていない／対象URLが漏れている");
   if(WEB_ORDER_STORES.main.guildId!=="1543966492549320707"||WEB_ORDER_STORES.main.inviteUrl!=="https://discord.gg/ACbM5s4Ags"||WEB_ORDER_STORES.second.guildId!=="1582929983246967015"||WEB_ORDER_STORES.second.inviteUrl!=="https://discord.gg/rqDAhK6TSB"||webOrderStore("main")!==WEB_ORDER_STORES.main||webOrderStore("second")!==WEB_ORDER_STORES.second||webOrderStore()!==WEB_ORDER_STORES.main||webOrderStore("dev")!==null||webOrderStoreForSession({store:"second"})!==WEB_ORDER_STORES.second||webOrderStoreForSession({})!==WEB_ORDER_STORES.main||!webOrderConfig().redirectUri.endsWith("/oauth/callback")) throw new Error("Web注文の本店・2号店・コールバック設定が不正");
   // 高速化: パネルハッシュ・defer後の編集本文
   const hashBodyA=panelContainerBody("テスト",vendingPanelButtonComponents(true));
@@ -7254,6 +7276,55 @@ async function handleSmmPayModal(d){
     {name:"商品",value:logLines.join("\n").slice(0,1024)},{name:"合計",value:t.total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
   await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
+
+// SNS拡散の発注失敗・手動発注は、客に見えるチケット内に運営向け文や対象URLを出さない（2027-01-02）。
+// 客には待ち案内だけ出し、失敗詳細は制御チャンネル経由で本人へ通知し、再発注は /panel から行う。
+function smmCustomerWaitingText(){
+  return "ご入金ありがとうございます。発注手続きを進めておりますので、反映までしばらくお待ちください。\n運営が確認して手続きいたします。状況はSNS拡散パネルの「状況確認」からもご確認いただけます。";
+}
+function smmIsBalanceError(text){
+  return /balance|insufficient|not enough|funds|残高/i.test(String(text||""));
+}
+function smmUndispatchedList(order){
+  const list=order&&Array.isArray(order.smmOrders)&&order.smmOrders.length?order.smmOrders:(order&&order.smm?[order.smm]:[]);
+  return list.filter(x=>x&&!x.dispatchedAt);
+}
+// /panel（本人だけ表示）に出すSNS拡散の運営ボタン。対象URLはボタンURLにもcustom_idにも入れない。
+function smmPanelButtons(order){
+  if(!order||!(order.status==="paid"||order.everPaid)) return [];
+  const pending=smmUndispatchedList(order);
+  if(!pending.length) return [];
+  const buttons=[{type:2,style:1,label:"再発注する（運営のみ）",custom_id:"smm-redispatch:"+order.id}];
+  if(pending.some(x=>x.manual))
+    buttons.push({type:2,style:3,label:"手動発注済みにする（運営のみ）",custom_id:"smm-manual-done:"+order.id});
+  return buttons;
+}
+// 本人への運営通知。対象URLは出さず、チケットへのリンクだけ付ける（対象URLはチケット内だけ）。
+function smmOperatorNoticeText(order,s,kind){
+  const balance=smmIsBalanceError(s&&s.dispatchError);
+  const head=kind==="manual"
+    ? "⚠️ SNS拡散の手動発注が必要です（注文"+order.id+"）"
+    : "⚠️ SNS拡散の自動発注に失敗しました（注文"+order.id+"）";
+  const lines=[head,
+    "- 店："+(String(order.guildId)===MAIN_GUILD_ID?"本店":String(order.guildId)===SECOND_GUILD_ID_EARLY?"2号店":String(order.guildId)),
+    "- 商品："+(s.name||"SNS拡散")+" ×"+Number(s.qty||0).toLocaleString()+"件",
+    "- 商品ID："+(s.serviceId||"未対応付け")];
+  if(kind==="manual") lines.push("- 理由："+(!s.serviceId?"業者商品と対応付けできなかったため":"APIキー未設定のため")+"自動発注していません。業者サイトで手動発注してください（対象URLはチケット内を確認してください）。");
+  else lines.push("- エラー："+(s.dispatchError||"不明"));
+  if(balance) lines.push("- ⚠️ 残高不足の可能性があります。業者残高をチャージしてから再発注してください。");
+  lines.push("- チケット：https://discord.com/channels/"+order.guildId+"/"+order.channelId);
+  lines.push("再発注・手動発注済みは、チケット内で /panel を開いて押してください。客には待ち案内だけ出しています。");
+  return lines.join("\n");
+}
+async function smmNotifyOperator(order,s,kind){
+  const owners=[...OWNER_USER_IDS];
+  const content=owners.map(id=>"<@"+id+">").join(" ")+" "+smmOperatorNoticeText(order,s,kind);
+  await api("POST","/channels/"+DEV_SUPPORT_STATUS.controlChannelId+"/messages",
+    {content,allowed_mentions:{users:owners,parse:[]}}).catch(e=>console.error("SNS拡散の運営通知に失敗:",e.message));
+}
+async function smmPostCustomerWaiting(order){
+  await api("POST","/channels/"+order.channelId+"/messages",ticketPanelBody(smmCustomerWaitingText())).catch(()=>{});
+}
 // 入金確認後に呼ぶ。発注済みなら何もしない（二重発注防止）。
 async function smmDispatch(order){
   const list=order&&Array.isArray(order.smmOrders)&&order.smmOrders.length?order.smmOrders:(order&&order.smm?[order.smm]:[]);
@@ -7272,12 +7343,23 @@ async function smmDispatchOne(order,s){
   if(!order||!s||s.dispatchedAt||s.dispatching) return null;
   if(!smmApiKey()||!s.serviceId){
     s.manual=true; s.dispatchError=null; saveVending();
-    await api("POST","/channels/"+order.channelId+"/messages",ticketPanelBody("【運営用・手動発注】"+(!s.serviceId?"業者商品と対応付けできなかったため":"APIキー未設定のため")+"自動発注していません。業者サイトで以下を発注してください。\n- 商品ID："+(s.serviceId||"未対応付け")+"\n- 商品名："+s.name+"\n- 数量："+s.qty+"\n- 対象URL："+s.link+"\n\n発注できたら下のボタンを押してください。",
-      [{type:1,components:[{type:2,style:3,label:"手動発注済みにする（運営のみ）",custom_id:"smm-manual-done:"+order.id}]}])).catch(()=>{});
+    await smmPostCustomerWaiting(order);
+    await smmNotifyOperator(order,s,"manual");
     return "manual";
   }
   s.dispatching=true; saveVending();
   try{
+    // 残高不足が分かる場合は、発注を試す前に本人へ分かる形で止める（販売自体は止めない）。
+    try{
+      const bal=await smmApi({action:"balance"});
+      const balance=Number(bal&&bal.balance);
+      const costEstimate=(Number(s.costRate)||0)*(Number(s.qty)||0)/1000;
+      if(Number.isFinite(balance)&&costEstimate>0&&balance<costEstimate)
+        throw new Error("残高不足（業者残高 "+balance+" が仕入れ目安 "+Math.ceil(costEstimate)+"円に足りません）");
+    }catch(e){
+      if(smmIsBalanceError(e.message)) throw e;
+      // 残高確認自体の失敗では止めず、通常の発注を試す。
+    }
     const res=await smmApi({action:"add",service:s.serviceId,link:s.link,quantity:String(s.qty)});
     if(!res||res.order==null) throw new Error("業者から注文番号が返らなかった");
     s.smmOrderId=String(res.order); s.dispatchedAt=Date.now(); s.manual=false; s.dispatchError=null; s.dispatching=false;
@@ -7287,8 +7369,8 @@ async function smmDispatchOne(order,s){
   }catch(e){
     // 業者エラーが対象URLをそのまま返しても、保存・表示に残さない
     s.dispatching=false; s.dispatchError=sanitizeVendingLogText(String(e.message||e).split(s.link||"\0").join("[対象URL]")).slice(0,300); saveVending();
-    await api("POST","/channels/"+order.channelId+"/messages",ticketPanelBody("【運営用】自動発注に失敗しました："+s.dispatchError+"\n残高不足や対象URLの問題がないか確認して、下のボタンで再発注してください。",
-      [{type:1,components:[{type:2,style:1,label:"再発注する（運営のみ）",custom_id:"smm-redispatch:"+order.id}]}])).catch(()=>{});
+    await smmPostCustomerWaiting(order);
+    await smmNotifyOperator(order,s,"error");
     return "error";
   }
 }
@@ -7315,7 +7397,7 @@ async function handleSmmRedispatch(d){
   await deferInteraction(d);
   for(const x of smmList2) x.dispatching=false; // 運営が再発注を押した時だけ、発注中フラグの残りを外す
   const r=await smmDispatch(o);
-  await editDeferred(d,r==="dispatched"?"再発注できたよ（注文"+orderId+"）。":r==="manual"?"APIキー未設定のため手動発注の案内を出したよ。":"再発注に失敗したよ。チケットのエラーを見てね。");
+  await editDeferred(d,r==="dispatched"?"再発注できたよ（注文"+orderId+"）。":r==="manual"?"APIキー未設定のため手動発注の案内を運営通知に出したよ。":"再発注に失敗したよ。運営通知を見てね。客には待ち案内だけ出してるよ。");
 }
 function smmFindOwnOrder(d,orderId){
   const o=vending.orders[String(orderId||"").trim()];
@@ -9720,7 +9802,7 @@ async function handleVendingConfirm(d) {
       [{type:1,components:[{type:2,style:1,label:"ロール付与を再試行（運営のみ）",custom_id:"vending-role-retry:"+o.id}]}])).catch(()=>{});
   }
   let smmNote="";
-  if(o.smm&&!o.isTest){ try{ const r=await smmDispatch(o); smmNote=r==="dispatched"?"\nSNS拡散は自動発注したよ。":r==="manual"?"\nSNS拡散は手動発注の案内をチケットに出したよ。":r==="error"?"\n⚠️ SNS拡散の自動発注に失敗したよ。チケットのエラーを見てね。":""; }catch(e){ console.error("SNS拡散発注に失敗:",e.message); } }
+  if(o.smm&&!o.isTest){ try{ const r=await smmDispatch(o); smmNote=r==="dispatched"?"\nSNS拡散は自動発注したよ。":r==="manual"?"\nSNS拡散は手動発注の案内を運営通知に出したよ。客には待ち案内だけ出してるよ。":r==="error"?"\n⚠️ SNS拡散の自動発注に失敗したよ。運営通知を見てね。客には待ち案内だけ出してるよ。":""; }catch(e){ console.error("SNS拡散発注に失敗:",e.message); } }
   await editDeferred(d,"入金確認して商品を渡したよ（注文"+o.id+"）。"+smmNote+(confirmSaveOk?"":"\n⚠️ 保存に失敗したよ。再起動で戻る可能性があるから運営で確認してね。")+(failures.length?"\n⚠️ 購入者ロールを付けられなかった："+roleFailureText(failures)+"。チケットの再試行ボタンか手動で付けてね。":"")+(stockShortages.length?"\n⚠️ 在庫が足りなかった："+stockShortages.join("、"):""));
 }
 async function handleVendingCancel(d) {
