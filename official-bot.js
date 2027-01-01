@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-maintenance-counts-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-jisseki-log-failure-dm-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -2790,6 +2790,30 @@ if (process.argv.includes("--self-test")) {
   if(JSON.stringify(vendingLogTargetChannelIds("1543966492549320707",logGuilds))!==JSON.stringify(["1581248595582124046"])) throw new Error("実績の出し先（本店）が不正");
   if(JSON.stringify(vendingLogTargetChannelIds("1582929983246967015",logGuilds))!==JSON.stringify(["1582970847658909876"])) throw new Error("実績の出し先（2号店）が不正");
   if(vendingLogTargetChannelIds(null,logGuilds).length||vendingLogTargetChannelIds("9999999999999999999",logGuilds).length) throw new Error("実績の出し先（不明な鯖）が不正");
+  // 実績投稿失敗の本人DM通知: 鯖名・商品名・理由が入り、対象URLは出ない。同じ失敗は1時間に1回まで
+  const logFailProduct=vendingLogFailureProductName({embeds:[{title:"自販機ログ（SNS拡散・本店）",fields:[
+    {name:"商品",value:"- **SNS拡散：Instagramフォロワー ×1,000件**：400円\n- 対象URL：https://instagram.com/secretname／区分：減少保証なし"}]}]});
+  if(!logFailProduct.includes("Instagramフォロワー")||logFailProduct.includes("secretname")||logFailProduct.includes("instagram.com"))
+    throw new Error("実績投稿失敗通知の商品名（対象URL除去）が不正: "+logFailProduct);
+  if(vendingLogFailureProductName({embeds:[{title:"🎉 実績報告フォーム（2号店）",fields:[{name:"🛍️ 商品名",value:"商品A"}]}]})!=="商品A")
+    throw new Error("実績投稿失敗通知の商品名（実績報告フォーム）が不正");
+  if(vendingLogFailureReason(new Error("POST /channels/1/messages -> 404 Unknown Channel")).key!=="404"
+    ||!vendingLogFailureReason(new Error("POST /channels/1/messages -> 404 Unknown Channel")).label.includes("消えている可能性")
+    ||vendingLogFailureReason(new Error("POST /channels/1/messages -> 403 Missing Access")).key!=="403"
+    ||vendingLogFailureReason(new Error("missing")).key!=="missing")
+    throw new Error("実績投稿失敗通知の理由分類が不正");
+  const logFailNotice=vendingLogFailureNoticeText({storeName:"本店",productName:logFailProduct,
+    channelId:"1581248595582124046",reasonLabel:"固定先チャンネルが見つかりません（消えている可能性があります） https://instagram.com/secretname"});
+  if(!logFailNotice.includes("店：本店")||!logFailNotice.includes("Instagramフォロワー")
+    ||!logFailNotice.includes("消えている可能性")||logFailNotice.includes("secretname")||logFailNotice.includes("instagram.com"))
+    throw new Error("実績投稿失敗の本人DM通知文が不正: "+logFailNotice);
+  const logFailStore=new Map(), logFailNow=Date.UTC(2027,0,2,0,0,0);
+  if(!vendingLogFailureNotifyDue("1581248595582124046:404",logFailNow,logFailStore)
+    ||vendingLogFailureNotifyDue("1581248595582124046:404",logFailNow+59*60*1000,logFailStore)
+    ||!vendingLogFailureNotifyDue("1582970847658909876:404",logFailNow+1000,logFailStore)
+    ||!vendingLogFailureNotifyDue("1581248595582124046:403",logFailNow+1000,logFailStore)
+    ||!vendingLogFailureNotifyDue("1581248595582124046:404",logFailNow+60*60*1000,logFailStore))
+    throw new Error("実績投稿失敗通知の抑制（同じチャンネル＋理由で1時間1回）が不正");
   // 実績数の合計は、両店へ出していた頃の重なり分を引く
   if(jissekiTotalFromCounts({a:125,b:125},125)!==125||jissekiTotalFromCounts({a:126,b:127},125)!==128) throw new Error("実績数の合計（重なり除外）が不正");
   // Web注文の対象URLは正規化して保存する（全角スラッシュ・スキームなし・認証情報付きを弾く）
@@ -9318,15 +9342,88 @@ function vendingLogTargetChannelIds(sourceGuildId, guilds){
   const cfg=guilds?guilds[String(sourceGuildId)]:null;
   return cfg&&cfg.logChannelId?[String(cfg.logChannelId)]:[];
 }
+// 実績投稿に失敗したら本人へDMで知らせる（2027-01-02点検アンケート11件目）。
+// 実績は固定先だけに出し、別先へフォールバック投稿はしない（既存決定のまま）。
+// 通知には鯖名・商品名・失敗理由の概要だけを入れ、認証情報やSNS対象URLは
+// 実績ログと同じ除去（sanitizeVendingLogText）を通してから出す。
+// 同じチャンネル＋同じ理由の失敗は1時間に1回だけ通知し、大量DMを防ぐ。
+const VENDING_LOG_FAILURE_NOTIFY_USER_ID="1539610672558510241";
+const vendingLogFailureNotifiedAt=new Map();
+function vendingLogFailureProductName(body){
+  const embed=(body&&Array.isArray(body.embeds)&&body.embeds[0])||{};
+  const fields=Array.isArray(embed.fields)?embed.fields:[];
+  const productField=fields.find(f=>f&&/商品/.test(String(f.name||"")));
+  const raw=productField?String(productField.value||""):String(embed.title||"");
+  const cleaned=sanitizeVendingLogText(raw).replace(/\*\*/g,"").trim();
+  return cleaned?cleaned.slice(0,300):"（商品名不明）";
+}
+function vendingLogFailureReason(error){
+  const text=String((error&&error.message)||error||"");
+  if(text==="missing") return {key:"missing",label:"実績の固定先チャンネルが未設定です"};
+  if(/-> 404\b/.test(text)) return {key:"404",label:"固定先チャンネルが見つかりません（消えている可能性があります）"};
+  if(/-> 403\b/.test(text)) return {key:"403",label:"固定先チャンネルへ投稿する権限がありません"};
+  if(/-> 429\b/.test(text)) return {key:"429",label:"レート制限で投稿できませんでした"};
+  const status=(text.match(/-> (\d{3})\b/)||[])[1];
+  const detail=sanitizeVendingLogText(text).replace(/\s+/g," ").trim().slice(0,200);
+  return {key:status||"other",label:detail||"不明なエラー"};
+}
+function vendingLogFailureNoticeText(info){
+  return ["⚠️ 実績の投稿に失敗しました",
+    "- 店："+sanitizeVendingLogText(info.storeName||"店舗"),
+    "- 商品："+sanitizeVendingLogText(info.productName||"（商品名不明）"),
+    "- 投稿先："+(info.channelId?"<#"+info.channelId+">（"+info.channelId+"）":"未設定"),
+    "- 理由："+sanitizeVendingLogText(info.reasonLabel||"不明なエラー"),
+    "実績は固定先だけに出すため、別のチャンネルへは投稿していません。固定先チャンネルを確認してください。",
+    "同じチャンネル・同じ理由の失敗通知は1時間に1回までに抑えています。"].join("\n");
+}
+function vendingLogFailureNotifyDue(key,now,store){
+  const intervalMs=60*60*1000; // 同じチャンネル＋同じ理由は1時間に1回まで
+  const at=store.get(key);
+  if(at&&now-at<intervalMs) return false;
+  store.set(key,now);
+  // 古い記録が溜まらないよう、期限切れはついでに掃除する
+  for(const [k,v] of store) if(now-v>=intervalMs) store.delete(k);
+  return true;
+}
+async function notifyVendingLogFailure(sourceGuildId,channelId,productName,error){
+  try{
+    const reason=vendingLogFailureReason(error);
+    const key=String(channelId||("未設定:"+String(sourceGuildId||"")))+":"+reason.key;
+    if(!vendingLogFailureNotifyDue(key,Date.now(),vendingLogFailureNotifiedAt)) return;
+    const content=vendingLogFailureNoticeText({storeName:storeNameFor(sourceGuildId),
+      productName,channelId,reasonLabel:reason.label});
+    const dm=await api("POST","/users/@me/channels",{recipient_id:VENDING_LOG_FAILURE_NOTIFY_USER_ID});
+    await api("POST","/channels/"+dm.id+"/messages",{content,allowed_mentions:{parse:[]}});
+  }catch(e){ console.error("実績投稿失敗の本人DM通知に失敗:",e.message); }
+}
 async function postVendingLogAll(body, sourceGuildId, hint){
   normalizeVending();
   const title=((body&&Array.isArray(body.embeds)&&body.embeds[0]&&body.embeds[0].title)||"");
+  const productName=vendingLogFailureProductName(body);
   const cfg=vending.guilds[String(sourceGuildId||"")]||null;
   const smmPanel=(vending.config&&vending.config.smm&&vending.config.smm.panels
     &&vending.config.smm.panels[String(sourceGuildId||"")])||null;
-  body=vendingLogPanelBody(body,vendingLogLinkFor(sourceGuildId,title,cfg,smmPanel,hint));
+  try{
+    body=vendingLogPanelBody(body,vendingLogLinkFor(sourceGuildId,title,cfg,smmPanel,hint));
+  }catch(e){
+    console.error("ログ投稿本文の作成に失敗",e.message);
+    if(isShopGuild(sourceGuildId))
+      await notifyVendingLogFailure(sourceGuildId,cfg&&cfg.logChannelId,productName,e);
+    throw e;
+  }
   const ids=vendingLogTargetChannelIds(sourceGuildId, vending.guilds);
-  await Promise.all(ids.map(async (id) => { try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }catch(e){ console.error("ログ投稿失敗",id,e.message); } }));
+  if(!ids.length){
+    // 買われた鯖が不明な分は出さない既存決定のまま。本店・2号店で固定先が
+    // 未設定の時だけ、投稿できていないことを本人へ知らせる。
+    if(isShopGuild(sourceGuildId))
+      await notifyVendingLogFailure(sourceGuildId,null,productName,new Error("missing"));
+    return;
+  }
+  await Promise.all(ids.map(async (id) => {
+    try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }
+    catch(e){ console.error("ログ投稿失敗",id,e.message);
+      await notifyVendingLogFailure(sourceGuildId,id,productName,e); }
+  }));
 }
 function snapshotEntry(e){return{id:e.p.id,name:e.p.name,price:e.price,qty:e.qty,deliveryText:e.p.deliveryText,roleId:e.p.roleId,roleIdsByGuild:e.p.roleIdsByGuild||{}};}
 async function handleVendingPayModal(d) {
