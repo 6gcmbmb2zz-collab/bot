@@ -473,6 +473,59 @@ function vendingPanelProductLine(x,descText,optionLabels){
   if(optionLabels&&optionLabels.length) line+="\n-# オプション："+optionLabels.join(" / ");
   return line;
 }
+// 商品説明ボタンもdev-bot（卵の卵・ぷにぷにのdev自販機）とまったく同じ表示にする。
+// 押すと「説明を見たい商品を選んでください。」＋商品メニュー（価格・売り切れ付き）が出て、
+// 商品を選ぶと同じメッセージが説明Embed（見出し・説明・オプション・在庫・価格の順で価格は一番下）に
+// 更新され、メニューも残るので続けて別の商品も見られる。
+function vendingDescTrunc(s,n){ s=String(s||""); return s.length>n?s.slice(0,n-1)+"…":s; }
+function vendingDescMenuComponents(items){
+  return selectRows("vending-desc-select",items.map(p=>({label:String(p.name).slice(0,100),value:p.id,description:vendingDescTrunc(vendingPanelPriceText(p.price)+(p.stock===0?"｜売り切れ":""),100)})),"説明を見たい商品を選んでください",1,true);
+}
+// 紹介チャンネルの紹介文から、dev-botの長い説明と同じく見出し・オプション一覧・価格表記を外す。
+// オプションと価格は説明Embedの下の欄で出す（紹介文側と実際の価格がずれる商品があるため）。
+// 課金代行の「料金」表はdev-botでも説明文に残っているので外さない。
+function vendingDescCleanText(text,productName){
+  const lines=String(text||"").replace(/\r\n?/g,"\n").split("\n");
+  const out=[]; let skipLevel=0;
+  for(const line of lines){
+    const h=line.match(/^(#{1,3})\s*(.*)$/);
+    if(h){
+      const level=h[1].length, head=h[2].replace(/^[^\p{L}\p{N}]+/u,"").trim();
+      if(skipLevel&&level>skipLevel) continue;
+      skipLevel=0;
+      if(/^(価格|オプション)/.test(head)){ skipLevel=level; continue; }
+      // 先頭の商品名見出しはEmbedのタイトルと重なるので出さない
+      if(!out.some(x=>x.trim())&&(level===1||(productName&&head.includes(productName)))) continue;
+    }else if(skipLevel) continue;
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g,"\n\n").trim();
+}
+function vendingProductDescText(product,longText,shortText){
+  const long=vendingDescCleanText(longText,product&&product.name);
+  if(long) return long;
+  if(String(shortText||"").trim()) return String(shortText).trim();
+  const cat=String((product&&product.category)||"");
+  if(cat.startsWith("課金・サブスク代行")) return "課金・サブスク代行です。IPAではありません。手数料込みの価格です。";
+  if(["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(cat)) return "iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。";
+  return "詳しい説明は注文チケットでお問い合わせください。";
+}
+function vendingProductDescEmbed(product,descText,optionLabels,machineTitle){
+  const free=Number(product.price)===0;
+  const fields=[{name:"オプション",value:vendingDescTrunc(optionLabels&&optionLabels.length?optionLabels.map(x=>"・"+x).join("\n"):"なし",1024)}];
+  if(product.stock===0) fields.push({name:"在庫",value:"売り切れ",inline:true});
+  else if(product.stock>0) fields.push({name:"在庫",value:product.stock+"個",inline:true});
+  fields.push({name:"価格",value:"**"+vendingPanelPriceText(product.price)+"**",inline:true});
+  return {
+    author:{name:free?"無料貸出":"自販機"},
+    title:vendingDescTrunc("商品説明："+product.name,256),
+    description:vendingDescTrunc(descText,2000),
+    color:0x8F8CC3,
+    fields,
+    footer:{text:vendingDescTrunc(machineTitle||"自販機",200)},
+    timestamp:new Date().toISOString(),
+  };
+}
 function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
@@ -1447,6 +1500,26 @@ if (process.argv.includes("--self-test")) {
   if(vendingPanelProductLine({name:"アプリ複製（1種類）",price:100,stock:-1},"同じアプリを2つ以上入れて別アカウントで使えます。",["導入サポート（+500円）","完全サポート（+300円）","永久更新（+250円）"])!=="**アプリ複製（1種類）**\n> 同じアプリを2つ以上入れて別アカウントで使えます。\n**価格：100円**\n-# オプション：導入サポート（+500円） / 完全サポート（+300円） / 永久更新（+250円）") throw new Error("自販機パネルのオプション表記がdev-botと違う");
   if(vendingPanelProductLine({name:"有料証明書",price:1500,stock:-1},"署名が安定する有料証明書です。手数料込みの価格です。",["1年保証（+2,500円）"])!=="**有料証明書**\n> 署名が安定する有料証明書です。手数料込みの価格です。\n**価格：1,500円**\n-# オプション：1年保証（+2,500円）") throw new Error("自販機パネルの価格表記（円・カンマ）がdev-botと違う");
   if(vendingPanelPriceText(0)!=="¥0"||vendingPanelPriceText(300)!=="300円") throw new Error("自販機パネルの金額表記がdev-botと違う");
+  // 商品説明ボタンもdev-botと同じ表示にする（メニュー→説明Embed＋メニュー残し、価格は一番下）。
+  const descMenu=vendingDescMenuComponents([{id:"a",name:"Discord改造版",price:300,stock:0},{id:"b",name:"自販機BOT貸出",price:0,stock:-1}]);
+  const descSelect=descMenu[0].components[0];
+  if(descSelect.custom_id!=="vending-desc-select"||descSelect.placeholder!=="説明を見たい商品を選んでください"||descSelect.options[0].label!=="Discord改造版"||descSelect.options[0].description!=="300円｜売り切れ"||descSelect.options[1].description!=="¥0") throw new Error("商品説明メニューがdev-botと違う");
+  const descEmbed=vendingProductDescEmbed({name:"Discord改造版",price:300,stock:-1},"プラグイン追加ができます。",["導入サポート（+500円）","完全サポート（+300円）","永久更新（+750円）"],"sns・サブスク改造自販機");
+  if(descEmbed.author.name!=="自販機"||descEmbed.title!=="商品説明：Discord改造版"||descEmbed.description!=="プラグイン追加ができます。"||descEmbed.color!==0x8F8CC3||descEmbed.footer.text!=="sns・サブスク改造自販機"||!descEmbed.timestamp) throw new Error("商品説明Embedの見出しがdev-botと違う");
+  if(descEmbed.fields.map(f=>f.name).join(",")!=="オプション,価格"||descEmbed.fields[0].value!=="・導入サポート（+500円）\n・完全サポート（+300円）\n・永久更新（+750円）"||descEmbed.fields[1].value!=="**300円**"||descEmbed.fields[1].inline!==true) throw new Error("商品説明Embedの欄（価格は一番下）がdev-botと違う");
+  const descSoldOut=vendingProductDescEmbed({name:"有料証明書",price:1500,stock:0},"説明",[],"サービス自販機");
+  if(descSoldOut.fields.map(f=>f.name).join(",")!=="オプション,在庫,価格"||descSoldOut.fields[0].value!=="なし"||descSoldOut.fields[1].value!=="売り切れ"||descSoldOut.fields[2].value!=="**1,500円**") throw new Error("商品説明Embedの売り切れ表示がdev-botと違う");
+  const descStock=vendingProductDescEmbed({name:"x",price:100,stock:3},"説明",[],"自販機");
+  if(descStock.fields[1].value!=="3個") throw new Error("商品説明Embedの在庫表示がdev-botと違う");
+  const descFree=vendingProductDescEmbed({name:"自販機BOT貸出",price:0,stock:-1},"説明",["ソスコ付き（+2,000円）"],"discord系自販機");
+  if(descFree.author.name!=="無料貸出"||descFree.fields[descFree.fields.length-1].value!=="**¥0**") throw new Error("商品説明Embedの無料表示がdev-botと違う");
+  const descClean=vendingDescCleanText("# Discord改造版\n## ✨ 便利な機能\n> **Phoenix解放**：使えます。\n\n## 📱 ご利用について\n> iPhoneだけで完結します。\n\n### 💰 価格\n> **300円**\n## オプション\n> 導入サポート（+500円）");
+  if(!descClean.startsWith("## ✨ 便利な機能")||descClean.includes("価格")||descClean.includes("オプション")||!descClean.includes("ご利用について")) throw new Error("商品説明文の見出し・価格・オプション除去がdev-botと違う: "+descClean);
+  if(vendingDescCleanText("## Discord改造版\n## ✨ 便利な機能\n> x","Discord改造版")!=="## ✨ 便利な機能\n> x") throw new Error("商品説明文の商品名見出し除去がdev-botと違う");
+  if(vendingProductDescText({name:"x",category:"サービス"},"","短い説明")!=="短い説明") throw new Error("商品説明の短い説明への寄せ方がdev-botと違う");
+  if(vendingProductDescText({name:"x",category:"課金・サブスク代行-ゲーム"},"","")!=="課金・サブスク代行です。IPAではありません。手数料込みの価格です。") throw new Error("商品説明の課金代行定型文がdev-botと違う");
+  if(vendingProductDescText({name:"x",category:"アプリ"},"","")!=="iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。") throw new Error("商品説明のIPA定型文がdev-botと違う");
+  if(vendingProductDescText({name:"x",category:"Discord系"},"","")!=="詳しい説明は注文チケットでお問い合わせください。") throw new Error("商品説明の定型文がdev-botと違う");
   const vendingBodyTypes=panelContainerBody(["## サービス自販機",serviceDesc,{separator:true},"**3アプリ制限突破**"],vendingPanelButtonComponents(true)).components[0].components.map(c=>c.type).join(",");
   if(vendingBodyTypes!=="10,10,14,10,14,1") throw new Error("自販機パネルの区切り線の位置がdev-botと違う: "+vendingBodyTypes);
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
@@ -6439,16 +6512,28 @@ function vendingPanelComponents(guildId) {
 async function handleVendingHelp(d){
   await replyInteraction(d,{content:"**使い方**\n"+VENDING_PANEL_FLOW+"\n\n商品の詳しい説明は、パネルの「商品説明」ボタンから見られます。"});
 }
-async function handleVendingDescOpen(d){
+function vendingDescItems(d){
   const cfg=guildVendingConfig(d.guild_id);
   const lockedCat=cfg&&cfg.panelChannels?(Object.entries(cfg.panelChannels).find(([,pc])=>pc&&pc.channelId===d.channel_id)||[])[0]:null;
-  const items=vendingSortedProducts(Object.values(vending.products)).filter(p=>(!lockedCat||p.category===lockedCat)&&!VENDING_OPTION_ONLY_NAMES.has(p.name));
-  if(!items.length){await replyInteraction(d,{content:"商品がありません。"});return;}
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"説明を見たい商品を選んでください。",components:selectRows("vending-desc-select",items.map(p=>({label:p.name.slice(0,100),value:p.id,description:vendingPanelPriceText(p.price).slice(0,100)})),"説明を見たい商品を選んでください",1,true)}});
+  return vendingSortedProducts(Object.values(vending.products)).filter(p=>(!lockedCat||p.category===lockedCat)&&!VENDING_OPTION_ONLY_NAMES.has(p.name));
+}
+async function handleVendingDescOpen(d){
+  const items=vendingDescItems(d);
+  if(!items.length){await replyInteraction(d,{content:"現在、商品は登録されていません。"});return;}
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"説明を見たい商品を選んでください。",components:vendingDescMenuComponents(items)}});
 }
 async function handleVendingDescSelect(d){
   const pid=(d.data.values||[])[0]; const product=vending.products[pid];
-  if(!product){await replyInteraction(d,{content:"商品が見つかりませんでした。"});return;}
+  const items=vendingDescItems(d);
+  if(!product){
+    // dev-botと同じく、同じメッセージを更新してメニューを残し、選び直せるようにする
+    await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:7,data:{content:"この商品は削除されました。もう一度選んでください。",embeds:[],components:items.length?vendingDescMenuComponents(items):[],allowed_mentions:{parse:[]}}});
+    return;
+  }
+  // 紹介文の取得で応答期限（3秒）を過ぎないよう、先に更新予約（type 6）を返す
+  let deferred=false;
+  try{ await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:6}); deferred=true; }
+  catch(e){ console.error("商品説明の更新予約に失敗:",e.message); }
   const norm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]/g,"");
   const pname=norm(product.name);
   let text="";
@@ -6462,7 +6547,13 @@ async function handleVendingDescSelect(d){
       if(m) text=m.content;
     }
   }catch(e){console.error("商品説明取得失敗:",e.message);}
-  await replyInteraction(d,{content:text?text.slice(0,1900):"**商品説明："+product.name+"**\n詳しい説明はチケットでお問い合わせください。\n**価格："+vendingPanelPriceText(product.price)+"**"});
+  // dev-botと同じく、説明Embedを出してメニューも残し、続けて別の商品も見られるようにする
+  const descText=vendingProductDescText(product,text,(product.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[product.name]:"");
+  const data={content:"説明を見たい商品を選んでください。",
+    embeds:[vendingProductDescEmbed(product,descText,vendingOptionLabels(product),vendingPanelTitle(product.category))],
+    components:items.length?vendingDescMenuComponents(items):[],allowed_mentions:{parse:[]}};
+  if(deferred) await api("PATCH","/webhooks/"+d.application_id+"/"+d.token+"/messages/@original",data);
+  else await replyInteraction(d,data);
 }
 async function vendingRefreshPanel() {
   normalizeVending();
