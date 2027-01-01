@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-panel-no-cancel-open-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-support-ticket-two-buttons-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -973,7 +973,8 @@ function panelSupportExpiredText(){
 }
 // /panel の単独パネル。注文分は入金確認・チケット削除・返信・定型文・リンク・サポート・ガイドを出す。
 // キャンセルと追加注文は注文チケット側のパネルだけに出し、/panelからは出さない（2027-01-02）。
-// 問い合わせチケットでは入金確認・チケットを閉じる・返信・定型文・リンク・ガイドを出す。
+// /panel の問い合わせ分では入金確認・チケットを閉じる・返信・定型文・リンク・サポート・ガイドを出す。
+// チケット開設時のパネルはチケットを閉じると追加注文だけ（2027-01-02）。
 // 運営のみのボタンは、既存ハンドラ側の運営チェックをそのまま使う。
 function panelCommandOrderFirstRow(order){
   const pending=order.pendingAmount!=null?order.pendingAmount:Math.max(0,(order.price||0)-(order.paidAmount||0));
@@ -991,6 +992,13 @@ function orderTicketPanelComponents(order){
 function supportTicketPanelFirstRow(){
   return [panelPaymentConfirmButton(),{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()];
 }
+// 問い合わせチケット開設時のパネルはチケットを閉じると追加注文だけ（2027-01-02）。
+// 入金確認・返信・定型文・リンク・ガイドなどの運営用ボタンは /panel 側に残す。
+function supportTicketPanelComponents(){
+  return [{type:1,components:[
+    {type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},
+    {type:2,style:1,label:"追加注文",custom_id:"vending-open"}]}];
+}
 function panelCommandComponents(order,isSupportTicket){
   // サポートボタンは /panel 専用。定型文・リンクの行（2行目）の末尾に足し、既存の並びは変えない。
   const addSupportButton=(rows)=>{ if(rows[1]&&rows[1].components.length<5&&!rows[1].components.some(b=>b.custom_id==="panel-support-expired")) rows[1].components.push(panelSupportButton()); return rows; };
@@ -1002,7 +1010,7 @@ function panelCommandComponents(order,isSupportTicket){
     return rows;
   }
   // /panel の問い合わせ分だけ、入金確認を短い文の専用ボタンにする。
-  // チケット開設時の supportTicketPanelFirstRow は従来ボタンのまま変えない。
+  // チケット開設時のパネル（閉じる・追加注文だけ）とは分ける。
   return addSupportButton(ticketPanelComponents([panelCommandPaymentConfirmButton(),{type:2,style:4,label:"チケットを閉じる",custom_id:"support-ticket-close"},ticketReplyButton()]));
 }
 // /panel はチャンネルへ投稿せず、実行した本人にだけ見える ephemeral 返信で出す（2027-01-01）。
@@ -2168,8 +2176,10 @@ if (process.argv.includes("--self-test")) {
   if(panelSupportButtons.filter(b=>b.custom_id==="panel-command-payment-confirm").length!==1||panelCommandPaymentConfirmButton().style!==3) throw new Error("/panel問い合わせパネルの入金確認ボタンが不正");
   if(panelCmdButtons.some(b=>["panel-payment-confirm","panel-command-payment-confirm"].includes(b.custom_id))) throw new Error("/panel注文パネルに入金確認ボタンが重複している");
   if(panelCmdButtons.some(b=>b.label==="キャンセル"||b.label==="追加注文"||b.custom_id.startsWith("vending-cancel:")||b.custom_id==="vending-open")) throw new Error("/panel注文パネルにキャンセル・追加注文が残っている");
-  // チケット開設時の入金確認は従来ボタンのまま、/panel分だけ専用ボタンにする。
-  if(supportTicketPanelFirstRow()[0].custom_id!=="panel-payment-confirm"||panelPaymentConfirmButton().style!==3) throw new Error("チケット開設時パネルの入金確認ボタンが不正");
+  // チケット開設時パネルはチケットを閉じると追加注文だけ。運営用ボタンは/panel側に残す。
+  const supportOpenButtons=supportTicketPanelComponents().flatMap(row=>row.components);
+  if(supportTicketPanelComponents().length!==1||supportOpenButtons.map(b=>b.label).join(",")!=="チケットを閉じる,追加注文") throw new Error("チケット開設時パネルのボタンが閉じると追加注文だけになっていない");
+  if(supportOpenButtons.map(b=>b.custom_id).join(",")!=="support-ticket-close,vending-open") throw new Error("チケット開設時パネルのcustom_idが不正");
   if(panelCommandPaymentConfirmText()!=="ご連絡ありがとうございます。入金を確認いたしました。\n商品のお渡しはこのチケットで案内します。") throw new Error("/panel入金確認文が不正");
   if(panelSupportButton().label!=="サポート"||panelSupportButton().custom_id!=="panel-support-expired") throw new Error("/panelサポートボタンが不正");
   if(!panelSupportExpiredText().includes("月が変わりましたので")||!panelSupportExpiredText().includes("サポート期間は終了")||!panelSupportExpiredText().includes("新しいサポートをご購入ください")||!panelSupportExpiredText().includes("導入サポート：500円")||!panelSupportExpiredText().includes("完全サポート：300円")||panelSupportExpiredText().includes("だよ")) throw new Error("/panelサポート文が不正");
@@ -4261,14 +4271,14 @@ async function handleSupportTicketOpen(d){
       "- 公式サイト：https://ipahanbai.dpdns.org/\n"+
       (target.aiChannelId?"- AI商品質問：<#"+target.aiChannelId+">\n":"")+
       "";
-    await api("POST","/channels/"+ch.id+"/messages",ticketPanelBody(content,ticketPanelComponents(supportTicketPanelFirstRow()),allowed));
+    await api("POST","/channels/"+ch.id+"/messages",ticketPanelBody(content,supportTicketPanelComponents(),allowed));
     await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"});
   }catch(e){
     console.error("チケット作成失敗:",e.message);
     if(ch&&store[ch.id]&&!store[ch.id].closedAt){
       // 初期投稿に失敗しても、開いたチケット自体は使えるよう残す
       await api("POST","/channels/"+ch.id+"/messages",ticketPanelBody("<@"+user.id+"> チケットを作成しました。購入希望・ご質問の内容をこちらに書いてください。",
-        [{type:1,components:supportTicketPanelFirstRow()},ticketTemplateRow()],{users:[user.id],parse:[]})).catch(()=>{});
+        supportTicketPanelComponents(),{users:[user.id],parse:[]})).catch(()=>{});
       await replyInteraction(d,{content:"チケットを作成しました → <#"+ch.id+">"}).catch(()=>{});
       return;
     }
@@ -9017,56 +9027,12 @@ async function handleKousin(d) {
     await editDeferred(d, changed ? "パネルを更新したよ。" : "もう最新のパネルだよ。");
     return;
   }
-  const wanted = [panelPaymentConfirmButton(),ticketReplyButton(),paypayLinkButton()];
-  let added = removedGuide;
-  const hasButton=(id)=>comps.some((r)=>(r.components||[]).some((c)=>c.custom_id===id));
-  // 残すガイド3件（新導入・SideStore修正版・Feather）が無ければ後付けする
-  const missingGuides=guidePanelComponents()[0].components.filter(b=>!hasButton(b.custom_id));
-  if (missingGuides.length===3 && comps.length < 5) {
-    comps.push(guidePanelComponents()[0]);
-    added = true;
-  } else {
-    for (const btn of missingGuides) {
-      const row = comps.find((r)=>(r.components||[]).length < 5);
-      if (row) row.components.push(btn);
-      else if (comps.length < 5) comps.push({type:1,components:[btn]});
-      else continue;
-      added = true;
-    }
-  }
-  for (const btn of wanted) {
-    if (hasButton(btn.custom_id)) continue;
-    // /panel で出した入金確認（短い文の専用ボタン）がある場合は、従来ボタンを重ねて足さない。
-    if (btn.custom_id==="panel-payment-confirm" && hasButton("panel-command-payment-confirm")) continue;
-    if ((btn.custom_id==="panel-payment-confirm"||String(btn.custom_id).startsWith("vending-confirm:")) && comps[0] && (comps[0].components||[]).length < 5) {
-      comps[0].components.unshift(btn);
-      added = true;
-      continue;
-    }
-    const row = (btn.custom_id==="panel-paypay-link-post"
-      ? comps.find((r)=>(r.components||[]).some((c)=>String(c.custom_id||"").startsWith("ticket-template:"))&&(r.components||[]).length < 5)
-      : null) || comps.find((r)=>(r.components||[]).length < 5);
-    if (row) row.components.push(btn);
-    else if (comps.length < 5) comps.push({type:1,components:[btn]});
-    else continue;
-    added = true;
-  }
-  // 定型文は2件を1行で後付けする（行が足りない場合だけ空きへ1件ずつ入れる）
-  const missingTemplates=ticketTemplateButtons().filter(b=>!hasButton(b.custom_id));
-  if (missingTemplates.length===ticketTemplateButtons().length && comps.length < 5) {
-    const row=ticketTemplateRow();
-    if (hasButton("panel-paypay-link-post")) row.components=row.components.filter(b=>b.custom_id!=="panel-paypay-link-post");
-    comps.splice(1,0,row);
-    added = true;
-  } else {
-    for (const btn of missingTemplates) {
-      const row = comps.find((r)=>(r.components||[]).length < 5);
-      if (row) row.components.push(btn);
-      else if (comps.length < 5) comps.push({type:1,components:[btn]});
-      else continue;
-      added = true;
-    }
-  }
+  // 問い合わせチケットのパネルはチケットを閉じると追加注文だけにそろえる（2027-01-02）。
+  // 運営用ボタンは /panel 側に全部残っているので、ここでは足し直さない。
+  const next=supportTicketPanelComponents();
+  const currentIds=comps.flatMap(r=>(r.components||[]).map(c=>c.custom_id)).join(",");
+  const added=currentIds!=="support-ticket-close,vending-open";
+  comps=next;
   if (added) await api("PATCH", "/channels/" + d.channel_id + "/messages/" + target.id,
     targetIsPanel?{...ticketPanelBody(messageText(target),comps),content:"",embeds:[]}:{ components: comps });
   await editDeferred(d, added ? "パネルを更新したよ。" : "もう最新のパネルだよ。");
