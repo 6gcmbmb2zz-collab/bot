@@ -2828,7 +2828,7 @@ if (process.argv.includes("--self-test")) {
   if(!tow.some(o=>o.id==="222222222222222222")||!tow.some(o=>o.id==="1539610672558510241")||!tow.some(o=>o.id==="333333333333333333")) throw new Error("チケット上書きに本人・客・botが揃っていない");
   const pubPayloadAudit2=publicProductsPayload({config:{supportStatus:{key:"sleep"},jissekiCount:{count:3}},products:{}},[]);
   if("supportStatus" in pubPayloadAudit2||!pubPayloadAudit2.jisseki||pubPayloadAudit2.jisseki.count!==3) throw new Error("公開APIの対応状況・実績数が不正");
-  if(JSON.stringify(smmDescriptionBody([])).includes("YouTube")||JSON.stringify(smmDescriptionBody([])).includes("再生回数")) throw new Error("SNS拡散説明にYouTube・再生回数表記が残っている");
+  if(JSON.stringify(smmDescriptionBody([{category:"YouTube",price:400,min:100}])).includes("YouTube")||JSON.stringify(smmDescriptionBody([])).includes("YouTube")||JSON.stringify(smmDescriptionBody([])).includes("再生回数")) throw new Error("SNS拡散説明にYouTube・再生回数表記が残っている");
   if(vendingLogTargetChannelIds("999999999999999999",{"999999999999999999":{logChannelId:"1"}}).length!==0) throw new Error("他guildへ実績が出てしまう");
   if(vendingLogTargetChannelIds(MAIN_GUILD_ID,{[MAIN_GUILD_ID]:{logChannelId:"42"}}).join(",")!=="42") throw new Error("実績固定先が不正");
   const aiStore={}; let aiLast=null;
@@ -6865,7 +6865,7 @@ function smmPanelBody(){
 }
 function smmDescriptionBody(servicesArg){
   const services=Array.isArray(servicesArg)?servicesArg:Object.values(smmStore().services);
-  const cats=[...new Set(services.map(x=>x.category))];
+  const cats=[...new Set(services.map(x=>x.category))].filter(c=>["Instagram","TikTok","X"].includes(c)); // 説明文の表記はInstagram・TikTok・Xのみ
   const priceLine=services.length
     ? "1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）"
     : "準備が整い次第、自販機チャンネルでご案内いたします。";
