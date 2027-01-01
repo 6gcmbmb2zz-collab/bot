@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-jisseki-log-failure-dm-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-jisseki-count-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1998,7 +1998,7 @@ function startPublicProductsServer() {
           let overrides=[],deadCount=0;
           try{ overrides=panelTextOverrideKeys(); deadCount=Object.keys(deadPanelChannelStoreFrom(vending)).length; }catch(e){}
           healthCache={at:nowMs,body:JSON.stringify({...healthLog.payload(),build:BOT_BUILD,queues:workQueueStats(),
-            panelTextOverrides:overrides,deadPanelChannels:deadCount,maintenance:maintenanceStats})};
+            panelTextOverrides:overrides,deadPanelChannels:deadCount,maintenance:maintenanceStats,jisseki:jissekiHealthInfo()})};
         }
         res.writeHead(200,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store",
           "X-Content-Type-Options":"nosniff","Content-Length":Buffer.byteLength(healthCache.body)});
@@ -2113,7 +2113,7 @@ function startPublicProductsServer() {
       }
       if (req.method !== "GET" && req.method !== "HEAD") { send(405, { error: "method not allowed" }); return; }
       if (pathname === "/status.json" || pathname === "/api/status") { send(200, { jisseki: publicJissekiCount(vending) }); return; }
-      if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, {...healthLog.payload(), build: BOT_BUILD, queues: workQueueStats(), maintenance: maintenanceStats}); return; }
+      if (pathname === "/health.json" || pathname === "/api/health") { headers["Cache-Control"] = "no-store"; send(200, {...healthLog.payload(), build: BOT_BUILD, queues: workQueueStats(), maintenance: maintenanceStats, jisseki: jissekiHealthInfo()}); return; }
       if (pathname !== "/products.json" && pathname !== "/api/products") { send(404, { error: "not found" }); return; }
       send(200, publicProductsPayload(vending, VENDING_CAT_ORDER));
     } catch (e) {
@@ -2816,6 +2816,12 @@ if (process.argv.includes("--self-test")) {
     throw new Error("実績投稿失敗通知の抑制（同じチャンネル＋理由で1時間1回）が不正");
   // 実績数の合計は、両店へ出していた頃の重なり分を引く
   if(jissekiTotalFromCounts({a:125,b:125},125)!==125||jissekiTotalFromCounts({a:126,b:127},125)!==128) throw new Error("実績数の合計（重なり除外）が不正");
+  // 重なりは投稿内容の署名で実測する（本店132・2号店84・重なり83なら合計133）
+  const sigA=jissekiMessageSignature({author:{id:"1"},content:"",embeds:[{title:"自販機ログ（2号店）",fields:[{name:"注文番号",value:"112"}]}]});
+  const sigB=jissekiMessageSignature({author:{id:"1"},content:"",embeds:[{title:"自販機ログ（2号店）",fields:[{name:"注文番号",value:"113"}]}]});
+  if(sigA===sigB) throw new Error("実績署名が注文番号の違いを区別していない");
+  if(jissekiOverlapFromSignatures([[sigA,sigA,sigB],[sigA,sigB]])!=2) throw new Error("実績の重なり（多重集合）が不正");
+  if(jissekiTotalFromCounts({a:132,b:84},83)!==133) throw new Error("実績数の合計（132+84-83）が不正");
   // Web注文の対象URLは正規化して保存する（全角スラッシュ・スキームなし・認証情報付きを弾く）
   if(normalizeSmmLink("instagram.com/example")!=="https://instagram.com/example") throw new Error("対象URL正規化（スキームなし）が不正");
   if(!normalizeSmmLink("https://instagram.com/a／b").includes("%EF%BC%8F")) throw new Error("対象URL正規化（全角スラッシュ）が不正");
@@ -7622,6 +7628,94 @@ async function syncJissekiChannelName(d){
     }
   }catch(e){ console.error("実績数チャンネル名の同期に失敗:",e.message); }
 }
+// healthで実績数の内訳（合計・店別件数・重なり分baseline）を読める形にする。
+function jissekiHealthInfo(){
+  try{
+    normalizeVending();
+    const cfg=vending.config||{};
+    const byGuild={};
+    for(const [gid,r] of Object.entries(cfg.jissekiCountByGuild||{}))
+      if(r&&Number.isFinite(Number(r.count))) byGuild[gid]=Number(r.count);
+    return {count:cfg.jissekiCount&&Number.isFinite(Number(cfg.jissekiCount.count))?Number(cfg.jissekiCount.count):null,
+      byGuild,duplicateBaseline:Number.isFinite(Number(cfg.jissekiDuplicateBaseline))&&cfg.jissekiDuplicateBaseline!=null?Number(cfg.jissekiDuplicateBaseline):null,
+      updatedAt:(cfg.jissekiCount&&cfg.jissekiCount.updatedAt)||null};
+  }catch(e){ return null; }
+}
+// 両店へ同じ実績ログを出していた頃の重なりを、投稿内容の署名で数える。
+// 注文番号などを含むため、同じ投稿のコピーだけが重なりになる。
+// 同じチャンネル内の繰り返し投稿はそれぞれ数える（多重集合の積集合）。
+function jissekiMessageSignature(m){
+  const embeds=(m&&Array.isArray(m.embeds)?m.embeds:[]).map(e=>({
+    title:e.title||"",description:e.description||"",
+    fields:(Array.isArray(e.fields)?e.fields:[]).map(f=>[String(f.name||""),String(f.value||"")]),
+    footer:(e.footer&&e.footer.text)||"",thumbnail:(e.thumbnail&&e.thumbnail.url)||""}));
+  const componentText=[];
+  const walk=(c)=>{ if(!c||typeof c!=="object") return;
+    if(typeof c.content==="string") componentText.push(c.content);
+    if(c.type===2) componentText.push("btn:"+(c.label||"")+":"+(c.url||c.custom_id||""));
+    for(const k of ["components","accessory"]) { const v=c[k];
+      if(Array.isArray(v)) v.forEach(walk); else if(v) walk(v); } };
+  (m&&Array.isArray(m.components)?m.components:[]).forEach(walk);
+  const attachments=(m&&Array.isArray(m.attachments)?m.attachments:[]).map(a=>[String(a.filename||""),Number(a.size)||0]);
+  return require("crypto").createHash("sha256").update(JSON.stringify(
+    [String((m&&m.author&&m.author.id)||""),String((m&&m.content)||""),embeds,componentText,attachments])).digest("hex");
+}
+function jissekiOverlapFromSignatures(sigLists){
+  const lists=(sigLists||[]).filter(Array.isArray);
+  if(lists.length<2) return 0;
+  let rest=null;
+  for(const list of lists){
+    const counts=new Map();
+    for(const sig of list) counts.set(sig,(counts.get(sig)||0)+1);
+    if(rest===null){ rest=counts; continue; }
+    for(const [sig,n] of rest) rest.set(sig,Math.min(n,counts.get(sig)||0));
+  }
+  let total=0; for(const n of rest.values()) total+=n;
+  return total;
+}
+async function fetchJissekiChannel(cid){
+  let count=0,lastId=null,before=null; const signatures=[];
+  while(true){
+    const msgs=await api("GET","/channels/"+cid+"/messages?limit=100"+(before?"&before="+before:""));
+    if(!Array.isArray(msgs)||!msgs.length) break;
+    if(!lastId) lastId=String(msgs[0].id);
+    count+=msgs.length; before=msgs[msgs.length-1].id;
+    for(const m of msgs) signatures.push(jissekiMessageSignature(m));
+    if(msgs.length<100) break;
+  }
+  return {count,lastMessageId:lastId,signatures};
+}
+// 両店の実績チャンネルを全件数え直し、重なり分を引いた合計を
+// チャンネル名・公開API（jissekiCount）へ反映する。baselineは実測の重なりで更新する。
+async function recountJisseki(){
+  normalizeVending();
+  if(!isPlainObject(vending.config.jissekiCountByGuild)) vending.config.jissekiCountByGuild={};
+  const counts={},sigLists=[];
+  for(const gid of syncGuildIds()){
+    const cid=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
+    if(!cid||isDeadPanelChannel(cid)) continue;
+    const r=await fetchJissekiChannel(cid);
+    vending.config.jissekiCountByGuild[gid]={count:r.count,lastMessageId:r.lastMessageId};
+    counts[gid]=r.count; sigLists.push(r.signatures);
+  }
+  if(!Object.keys(counts).length) return null;
+  const baseline=jissekiOverlapFromSignatures(sigLists);
+  vending.config.jissekiDuplicateBaseline=baseline;
+  const count=jissekiTotalFromCounts(counts,baseline);
+  recordJissekiCount(count);
+  saveVending();
+  const name="〔🏆〕┊実績数-"+count;
+  await mapWithConcurrency(syncGuildIds(),3,async(gid)=>{
+    const c=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
+    if(!c||jissekiChannelNameCache.get(String(c))===name) return;
+    const ch=await api("GET","/channels/"+c).catch(()=>null);
+    if(!ch) return;
+    jissekiChannelNameCache.set(String(c),ch.name);
+    if(ch.name!==name){ await api("PATCH","/channels/"+c,{name}).catch(e=>console.error("実績数更新に失敗:",e.message));
+      jissekiChannelNameCache.set(String(c),name); }
+  });
+  return count;
+}
 // 実績は買われた鯖だけへ出すため、実績数は両店のチャンネルを数えて合計する。
 // 両店へ出していた頃の分は両チャンネルに重なっているので、その重なり分
 // （移行前の実績数）を引いて二重に数えない。
@@ -7634,7 +7728,9 @@ function jissekiTotalFromCounts(counts,duplicateBaseline){
 function jissekiDuplicateBaseline(counts){
   normalizeVending();
   const cur=vending.config.jissekiDuplicateBaseline;
-  if(Number.isFinite(Number(cur))&&cur!=null) return Number(cur);
+  const vals0=Object.values(counts||{}).map(Number).filter(Number.isFinite);
+  if(Number.isFinite(Number(cur))&&cur!=null)
+    return vals0.length?Math.min(Number(cur),Math.min(...vals0)):Number(cur);
   const prev=vending.config.jissekiCount&&Number(vending.config.jissekiCount.count);
   const vals=Object.values(counts||{}).map(Number).filter(Number.isFinite);
   const baseline=Number.isFinite(prev)?prev:(vals.length?Math.min(...vals):0);
@@ -7677,29 +7773,8 @@ function scheduleJissekiCount(forceFull){
     jissekiCountTimer=null;
     const full=jissekiForceFull; jissekiForceFull=false;
     try{
-      normalizeVending();
-      if(!isPlainObject(vending.config.jissekiCountByGuild)) vending.config.jissekiCountByGuild={};
-      const counts={};
-      for(const gid of syncGuildIds()){
-        const cid=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
-        if(!cid||isDeadPanelChannel(cid)) continue;
-        const r=await countJissekiChannel(cid,vending.config.jissekiCountByGuild[gid],full);
-        vending.config.jissekiCountByGuild[gid]=r;
-        counts[gid]=r.count;
-      }
-      if(!Object.keys(counts).length) return;
-      const count=jissekiTotalFromCounts(counts,jissekiDuplicateBaseline(counts));
-      recordJissekiCount(count);
-      const name="〔🏆〕┊実績数-"+count;
-      await mapWithConcurrency(syncGuildIds(),3,async(gid)=>{
-        const c=vending.guilds[gid]&&vending.guilds[gid].logChannelId;
-        if(!c||jissekiChannelNameCache.get(String(c))===name) return;
-        const ch=await api("GET","/channels/"+c).catch(()=>null);
-        if(!ch) return;
-        jissekiChannelNameCache.set(String(c),ch.name);
-        if(ch.name!==name){ await api("PATCH","/channels/"+c,{name}).catch(e=>console.error("実績数更新に失敗:",e.message));
-          jissekiChannelNameCache.set(String(c),name); }
-      });
+      // 全件数え直して重なりを実測する（差分だけだとbaselineのずれが残るため）
+      await recountJisseki();
     }catch(e){ if(!isApiNotFound(e)) console.error("実績数更新に失敗:",e.message); }
   },30000);
   if(jissekiCountTimer.unref) jissekiCountTimer.unref();
@@ -10169,30 +10244,7 @@ function connect() {
               let ticketDeleted = false;
               if (channelId) { await api("DELETE", "/channels/" + channelId).then(() => { ticketDeleted = true; }).catch(() => {}); }
               // 実績数を両店分数え直して両店のチャンネル名へ反映
-              let jisseki = null;
-              const jissekiCounts = {};
-              for (const gid of syncGuildIds()) {
-                const logId = vending.guilds[gid] && vending.guilds[gid].logChannelId;
-                if (!logId) continue;
-                const r = await countJissekiChannel(logId, null, true).catch(() => null);
-                if (r) {
-                  if (!isPlainObject(vending.config.jissekiCountByGuild)) vending.config.jissekiCountByGuild = {};
-                  vending.config.jissekiCountByGuild[gid] = r;
-                  jissekiCounts[gid] = r.count;
-                }
-              }
-              if (Object.keys(jissekiCounts).length) {
-                const count = jissekiTotalFromCounts(jissekiCounts, jissekiDuplicateBaseline(jissekiCounts));
-                jisseki = count;
-                recordJissekiCount(count);
-                const name = "〔🏆〕┊実績数-" + count;
-                for (const gid of syncGuildIds()) {
-                  const c = vending.guilds[gid] && vending.guilds[gid].logChannelId;
-                  if (!c) continue;
-                  const ch = await api("GET", "/channels/" + c).catch(() => null);
-                  if (ch && ch.name !== name) await api("PATCH", "/channels/" + c, { name }).catch(() => {});
-                }
-              }
+              const jisseki = await recountJisseki().catch(() => null);
               return "cleanup-order id=" + oid + " ticketDeleted=" + ticketDeleted + " logsDeleted=" + logsDeleted
                 + " couponReleased=" + couponReleased + " jisseki=" + jisseki;
             });
