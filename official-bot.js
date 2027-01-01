@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-audit-decisions-official-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-announcement-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1588,6 +1588,13 @@ function validateAnnouncementText(raw){
   if(text.length>ANNOUNCEMENT_MAX_LENGTH) return {ok:false,error:"お知らせ文は"+ANNOUNCEMENT_MAX_LENGTH+"文字以内にしてね。"};
   return {ok:true,text};
 }
+// お知らせは文字装飾そのままで枠入りパネル（Components V2 Container）で出し、
+// @everyoneが無ければ先頭へ付けて必ず通知する。客向け返信・チケット連絡には使わない。
+function announcementPanelBody(raw){
+  let text=String(raw||"");
+  if(!text.includes("@everyone")) text="@everyone\n"+text;
+  return ticketPanelBody(text,[],{parse:["everyone","users","roles"]});
+}
 
 
 // ---- 公開読み取り専用API（ショップサイトの商品・価格同期用）----
@@ -2298,6 +2305,11 @@ if (process.argv.includes("--self-test")) {
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
+  const announcementBody=announcementPanelBody("# 📢 お知らせ\n\n> 本文");
+  if(announcementBody.flags!==COMPONENTS_V2_FLAG||"content" in announcementBody||"embeds" in announcementBody) throw new Error("お知らせパネルがV2形式になっていない");
+  if(announcementBody.components[0].type!==17||panelBodyText(announcementBody)!=="@everyone\n# 📢 お知らせ\n\n> 本文") throw new Error("お知らせパネルの枠・文面が不正");
+  if(!announcementBody.allowed_mentions.parse.includes("everyone")) throw new Error("お知らせパネルの@everyone通知が無効");
+  if(panelBodyText(announcementPanelBody("@everyone\n# 📢 お知らせ"))!=="@everyone\n# 📢 お知らせ") throw new Error("お知らせパネルで@everyoneが重複する");
   const statusButtons=["available","unavailable","bath","errand","sleep"];
   if(!statusButtons.every(k=>buttons.some(b=>b.custom_id==="admin-support-status:"+k))) throw new Error("運営パネルに対応状況ボタンがない");
   if(SUPPORT_STATUS_TARGETS.length!==2||SUPPORT_STATUS_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("対応状況の投稿先が不正");
@@ -3540,7 +3552,7 @@ async function handleAdminAnnouncement(d) {
     components: [{ type: 1, components: [{
       type: 4, custom_id: "text", label: "お知らせ文（本店・2号店へ送信）", style: 2,
       required: true, min_length: 1, max_length: ANNOUNCEMENT_MAX_LENGTH,
-      placeholder: "ここにお知らせ文を入力（@everyoneもそのまま使えます）",
+      placeholder: "文字装飾してお知らせ文を入力（枠入りパネル＋@everyoneで送信）",
     }] }],
   } });
 }
@@ -3563,10 +3575,7 @@ async function handleAdminAnnouncementModal(d) {
   for(const [k,t] of announcementRecent) if(Date.now()-t>10*60*1000) announcementRecent.delete(k);
   await deferInteraction(d);
   const results = await Promise.allSettled(ANNOUNCEMENT_TARGETS.map((target) =>
-    api("POST", "/channels/" + target.channelId + "/messages", {
-      content: checked.text,
-      allowed_mentions: { parse: ["everyone", "users", "roles"] },
-    })
+    api("POST", "/channels/" + target.channelId + "/messages", announcementPanelBody(checked.text))
   ));
   const lines = results.map((result, i) => {
     const target = ANNOUNCEMENT_TARGETS[i];
