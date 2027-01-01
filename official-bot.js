@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-01-inquiry-jisseki-panel-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-01-product-desc-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1144,6 +1144,13 @@ const VERIFY_GUIDE_TEXT=[
 "> **即抜け禁止：入室してすぐに退出する行為はBAN対象です。今後このサーバーに入れなくなります。**"
 ].join("\n");
 // 利用規約チャンネルは、元の投稿の内容・文字装飾そのままで枠入りパネルにする。
+// 商品説明パネルの対象カテゴリ（素の名前）。自販機・購入者専用・チケット・運営は含めない。
+const PRODUCT_DESC_CATEGORY_BARE_NAMES=new Set([
+  "sns・サブスク","アプリ","ゲーム","エミュレータ","サービス",
+  "課金・サブスク代行-sns・サブスク※ipaではありません",
+  "課金・サブスク代行-ゲーム※ipaではありません",
+  "Discord系※ipaではありません",
+]);
 const TERMS_TARGETS={
   "1543966492549320707":{termsChannelId:"1581248508361445426"},
   "1582929983246967015":{termsChannelId:"1582970793132822648"},
@@ -2071,6 +2078,19 @@ if (process.argv.includes("--self-test")) {
   if(!TERMS_TEXT.startsWith("# 📜 利用規約\n\n> 本サーバーをご利用いただいた時点で、**本規約に同意したもの**とみなします。")||!TERMS_TEXT.includes("## 🚫 禁止事項\n- **詐＃行為**")||!TERMS_TEXT.includes("## 🛒 取引について")||!TERMS_TEXT.endsWith("### ✅ 同意できる方は、認証チャンネルで認証を完了してください")) throw new Error("利用規約の装飾・内容が変わっている");
   if(panelBodyCustomIds(termsBodyTest).length!==0) throw new Error("利用規約パネルにボタンが付いている");
   if(Object.keys(TERMS_TARGETS).length!==2||Object.values(TERMS_TARGETS).some(t=>!t.termsChannelId)) throw new Error("利用規約の設置先が不正");
+  // 商品チャンネルの商品説明は、元の投稿そのままでボタンなしの枠入りパネル。
+  const productDescSample="# ⭐ 商品\n\n> **説明**です。\n\n### 💰 価格：300円";
+  const productDescBodyTest=productDescPanelBody(productDescSample);
+  if(productDescBodyTest.flags!==COMPONENTS_V2_FLAG||"content" in productDescBodyTest||"embeds" in productDescBodyTest) throw new Error("商品説明パネルがV2形式になっていない");
+  if(!Array.isArray(productDescBodyTest.components)||productDescBodyTest.components.length!==1||productDescBodyTest.components[0].type!==17||productDescBodyTest.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("商品説明パネルに枠がない");
+  if(panelBodyText(productDescBodyTest)!==productDescSample||panelBodyCustomIds(productDescBodyTest).length!==0) throw new Error("商品説明パネルの文面・ボタンが不正");
+  const productDescLong=Array.from({length:200},(_,i)=>"説明行"+i+" "+"あ".repeat(30)).join("\n");
+  if(panelBodyText(productDescPanelBody(productDescLong))!==productDescLong) throw new Error("長い商品説明パネルの文面が一致していない");
+  if(!isProductDescMessage({author:{bot:true},content:productDescSample+"あ".repeat(60),attachments:[],components:[]})) throw new Error("商品説明投稿の判定が不正");
+  if(isProductDescMessage({author:{bot:true},content:"https://example.com/"+ "a".repeat(80),attachments:[],components:[]})) throw new Error("URLだけの投稿を商品説明と誤判定");
+  if(isProductDescMessage({author:{bot:true},content:"## 機能一覧",attachments:[{id:"1"}],components:[]})) throw new Error("添付付き投稿を商品説明と誤判定");
+  if(isProductDescMessage({author:{bot:false},content:"あ".repeat(100),attachments:[],components:[]})) throw new Error("客の投稿を商品説明と誤判定");
+  if(PRODUCT_DESC_CATEGORY_BARE_NAMES.size!==8||!PRODUCT_DESC_CATEGORY_BARE_NAMES.has("サービス")||!PRODUCT_DESC_CATEGORY_BARE_NAMES.has("Discord系※ipaではありません")) throw new Error("商品説明カテゴリ一覧が不正");
   if(panelBodyCustomIds(supportTicketPanelBody())[0]!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   // 購入お問い合わせは案内文とチケット作成パネル・ボタンが1枚のパネル。
   // 案内文は元の投稿そのまま（AI質問チャンネルだけ店ごと）、パネル側も装飾あり。
@@ -3488,6 +3508,97 @@ async function ensureTermsPanels(){
         const dead=await verifyAndPruneDeadPanelChannel(gid,TERMS_TARGETS[gid].termsChannelId,cache);
         if(dead) saveVending(); else console.error("利用規約パネル設置失敗 "+gid+":",e.message); }
       else console.error("利用規約パネル設置失敗 "+gid+":",e.message); }
+  })));
+  if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
+}
+// 商品チャンネル（本店・2号店の商品カテゴリ配下）に投稿されている商品説明を、
+// 内容・文字装飾そのままでボタンなしの枠入りパネルにする。
+// 対象カテゴリは自販機・購入者専用・チケット・運営などを除く商品カテゴリ8件だけ。
+function productDescMessageText(m){
+  return String((m&&m.content)||"")||panelBodyText(m);
+}
+// 商品説明投稿の判定。動画リンクだけの投稿や添付ファイル付き投稿（機能一覧HTML等）は
+// 商品説明文ではないので触らない。ボタン付きの機能パネルも対象外。
+function isProductDescMessage(m){
+  if(!m||!m.author||!m.author.bot) return false;
+  if(Array.isArray(m.attachments)&&m.attachments.length) return false;
+  if(panelBodyCustomIds(m).length) return false;
+  const text=productDescMessageText(m);
+  if(text.length<=50) return false;
+  if(/^https?:\/\/\S+$/.test(text.trim())) return false;
+  return true;
+}
+function productDescPanelBody(text){
+  // Components V2のTextDisplay合計上限に収まるよう、行の境目で分ける。
+  // 分けても panelBodyText で元の文面に完全に戻る。
+  const chunks=[]; let chunk="";
+  for(const line of String(text||"").split("\n")){
+    if(chunk&&chunk.length+1+line.length>3500){ chunks.push(chunk); chunk=line; }
+    else chunk=chunk?chunk+"\n"+line:line;
+  }
+  if(chunk||!chunks.length) chunks.push(chunk);
+  return panelContainerBody(chunks,[]);
+}
+async function convertProductDescMessage(channelId,m){
+  const text=productDescMessageText(m);
+  const body=productDescPanelBody(text);
+  if(((Number(m.flags)||0)&COMPONENTS_V2_FLAG)&&panelBodyText(m)===text){
+    rememberPanelHash(m.id,body);
+    return {msg:m,converted:false};
+  }
+  // まず同じ投稿をその場で枠入りに編集する（並び・投稿IDを変えない）。
+  try{
+    const edited=await patchPanelMessage(channelId,m.id,body);
+    if(edited&&((Number(edited.flags)||0)&COMPONENTS_V2_FLAG)&&panelBodyText(edited)===text)
+      return {msg:edited,converted:true};
+    throw new Error("編集後の商品説明パネル確認に失敗");
+  }catch(e){
+    // 編集できない場合は、新パネルを投稿してから元の投稿を消す
+    // （商品説明が無い時間を作らない）。
+    const posted=await api("POST","/channels/"+channelId+"/messages",body);
+    rememberPanelHash(posted.id,body);
+    if(!((Number(posted.flags)||0)&COMPONENTS_V2_FLAG)||panelBodyText(posted)!==text)
+      throw new Error("投稿後の商品説明パネル確認に失敗");
+    await api("DELETE","/channels/"+channelId+"/messages/"+m.id);
+    return {msg:posted,converted:true};
+  }
+}
+async function ensureProductDescPanels(force){
+  await Promise.all(SHOP_GUILD_IDS.map((gid)=>withPanelWork("product-desc-panels:"+gid,async()=>{
+    try{
+      const channels=await api("GET","/guilds/"+gid+"/channels");
+      const cats=new Map((Array.isArray(channels)?channels:[])
+        .filter(c=>c.type===4).map(c=>[String(c.id),bareChannelName(c.name)]));
+      const targets=(Array.isArray(channels)?channels:[])
+        .filter(c=>c.type===0&&PRODUCT_DESC_CATEGORY_BARE_NAMES.has(cats.get(String(c.parent_id||""))))
+        .sort((a,b)=>(a.position||0)-(b.position||0)||String(a.id).localeCompare(String(b.id)));
+      if(!vending.config) vending.config={};
+      if(!isPlainObject(vending.config.productDescPanels)) vending.config.productDescPanels={};
+      const saved=vending.config.productDescPanels[gid]||{};
+      const targetKey=targets.map(c=>String(c.id)).sort().join(",");
+      // 対象チャンネルが前回と同じで全件完了済みなら、起動のたびに全チャンネルを
+      // 読みに行かない。panel-refresh（force）の時だけ全件読み直して直す。
+      if(!force&&saved.doneAt&&saved.targetKey===targetKey) return;
+      let converted=0,already=0,missing=0,failed=0;
+      const doneChannels={};
+      await mapWithConcurrency(targets,3,async(ch)=>{
+        try{
+          const msgs=await api("GET","/channels/"+ch.id+"/messages?limit=100");
+          const descs=(Array.isArray(msgs)?msgs:[]).filter(isProductDescMessage);
+          if(!descs.length){ missing++; console.error("商品説明が見つからない: "+gid+" "+ch.name); return; }
+          for(const m of descs){
+            const r=await convertProductDescMessage(ch.id,m);
+            if(r.converted) converted++; else already++;
+            doneChannels[String(ch.id)]=String(r.msg.id);
+          }
+        }catch(e){ failed++; console.error("商品説明パネル化失敗 "+gid+" "+ch.name+":",e.message); }
+      });
+      console.log("商品説明パネル: "+gid+" 対象"+targets.length+" 変換"+converted+" 済み"+already+" 不足"+missing+" 失敗"+failed);
+      if(!missing&&!failed){
+        vending.config.productDescPanels[gid]={targetKey,doneAt:new Date().toISOString(),channels:doneChannels};
+        saveVending();
+      }
+    }catch(e){ console.error("商品説明パネル設置失敗 "+gid+":",e.message); }
   })));
   if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
 }
@@ -7382,8 +7493,8 @@ async function handleVendingDescSelect(d){
     const cand=all.find(x=>x.n===pname)||all.filter(x=>x.n&&x.n.length>=3&&pname.includes(x.n)).sort((a,b)=>b.n.length-a.n.length)[0];
     if(cand){
       const msgs=await api("GET","/channels/"+cand.c.id+"/messages?limit=10");
-      const m=[...msgs].reverse().find(x=>x.content&&x.content.length>50);
-      if(m) text=m.content;
+      const m=[...msgs].reverse().find(x=>isProductDescMessage(x));
+      if(m) text=productDescMessageText(m);
     }
   }catch(e){console.error("商品説明取得失敗:",e.message);}
   // dev-botと同じく、説明Embedを出してメニューも残し、続けて別の商品も見られるようにする
@@ -9266,7 +9377,7 @@ function connect() {
               result="panel-text overrides="+(panelTextOverrideKeys().join(",")||"none")
                 +" deadPanelChannels="+Object.keys(deadPanelChannelStoreFrom(vending)).length;
             }else if(cmd.action==="panel-refresh"){
-              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),refreshSmmPanels()]);
+              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),ensureProductDescPanels(true),refreshSmmPanels()]);
               result="panels refreshed";
             }else{
               const key=String(cmd.key||"");
@@ -9866,6 +9977,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setTimeout(()=>ensureVerifyTicketPanels().catch(()=>{}),8000);
   setTimeout(()=>ensureTermsPanels().catch(()=>{}),8500);
   setTimeout(()=>ensureJissekiPanels().catch(()=>{}),8800);
+  setTimeout(()=>ensureProductDescPanels().catch(()=>{}),9200);
   setTimeout(()=>checkSupportTicketsIdle().catch(()=>{}),30000);
   schedulePeriodic(()=>checkSupportTicketsIdle(),60*60*1000,5*60*1000,{busyCheck:customerBusy,deferMs:60000});
   setTimeout(()=>refreshSmmPanels().catch(()=>{}),9000);
