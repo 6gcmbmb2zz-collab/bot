@@ -364,6 +364,50 @@ function isProtectedChannel(ch, guildId){
   }catch(e){}
   return false;
 }
+// 常設パネル共通builder。Components V2 Container（枠）の中に本文とボタン／セレクトを入れる。
+// 初回投稿・再投稿・自動更新は必ずこのbuilderを通し、自動更新でボタンが消えないようにする。
+// 本文は装飾なしの plain text（見出し記号・太字・引用・小文字記号を使わない）。価格は本文の下側に置く。
+// V2では content / embeds を使えないため、本文は TextDisplay（type 10）で出す。
+const COMPONENTS_V2_FLAG=32768; // IS_COMPONENTS_V2 (1 << 15)
+const PANEL_ACCENT_COLOR=0x8F8CC3; // 従来パネルembedと同じ色
+const COUPON_PANEL_MARKER="クーポン・抽選パネル（運営のみ）";
+function panelContainerBody(text,rows,opts){
+  const texts=(Array.isArray(text)?text:[text]).map(t=>String(t==null?"":t)).filter(t=>t.length>0);
+  const inner=texts.map(t=>({type:10,content:t}));
+  const actionRows=(rows||[]).filter(r=>r&&Array.isArray(r.components)&&r.components.length>0);
+  if(inner.length&&actionRows.length) inner.push({type:14,divider:true,spacing:1});
+  for(const r of actionRows) inner.push(r);
+  return {flags:COMPONENTS_V2_FLAG|((opts&&opts.flags)||0),
+    components:[{type:17,accent_color:PANEL_ACCENT_COLOR,components:inner}],
+    allowed_mentions:(opts&&opts.allowed_mentions)||{parse:[]}};
+}
+// パネル本文（TextDisplay）の取り出し。旧形式メッセージでも空文字を返して落ちない。
+function panelBodyText(body){
+  const out=[];
+  const walk=(list)=>{ for(const c of list||[]){ if(!c) continue;
+    if(c.type===10&&c.content) out.push(String(c.content));
+    if(Array.isArray(c.components)) walk(c.components); } };
+  walk(body&&body.components);
+  return out.join("\n");
+}
+// 枠の中まで含めた custom_id 一覧（Container配下のボタン／セレクトも拾う）。
+function panelBodyCustomIds(body){
+  const out=[];
+  const walk=(list)=>{ for(const c of list||[]){ if(!c) continue;
+    if(c.custom_id) out.push(String(c.custom_id));
+    if(Array.isArray(c.components)) walk(c.components); } };
+  walk(body&&body.components);
+  return out;
+}
+// 既存パネルの自動更新。旧形式（content/embeds）からV2へ変える編集は、
+// content/embedsを同じ編集で空にしないと弾かれる場合があるため、失敗したら空にして再試行する。
+async function patchPanelMessage(channelId,messageId,body){
+  try{ return await api("PATCH","/channels/"+channelId+"/messages/"+messageId,body); }
+  catch(e){
+    if(/-> 404/.test(e.message)) throw e;
+    return await api("PATCH","/channels/"+channelId+"/messages/"+messageId,{...body,content:"",embeds:[]});
+  }
+}
 function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
@@ -425,7 +469,7 @@ function panelCommandComponents(order,isSupportTicket){
 // /panel はチャンネルへ投稿せず、実行した本人にだけ見える ephemeral 返信で出す（2027-01-01）。
 // flags 64 = EPHEMERAL。ボタン押下時のハンドラ・custom_id は従来どおり。
 function panelCommandReplyData(order,isSupportTicket){
-  return {content:"チケットパネル",components:panelCommandComponents(order,isSupportTicket),flags:64};
+  return panelContainerBody("チケットパネル",panelCommandComponents(order,isSupportTicket),{flags:64});
 }
 // 定型文ボタン。入金確認の文は緑の「入金確認（運営のみ）」ボタン側へ移し、
 // 定型文・入金確認ボタンは削除済み（2026-12-31）。導入サポート案内も
@@ -1251,9 +1295,7 @@ function startPublicProductsServer() {
 // spec: {customIds:[完全一致], customIdPrefixes:[前方一致], markers:[本文/埋め込みに含む], exactContent:"本文完全一致"}
 // bot自身の投稿だけを対象にする（客・運営の投稿は消さない）。
 function panelMessageCustomIds(m){
-  const ids=[];
-  for(const row of (m&&m.components)||[]) for(const c of (row&&row.components)||[]) if(c&&c.custom_id) ids.push(String(c.custom_id));
-  return ids;
+  return panelBodyCustomIds(m);
 }
 function isPanelMessage(m,spec){
   if(!m||!m.author||!m.author.bot||!spec) return false;
@@ -1262,7 +1304,7 @@ function isPanelMessage(m,spec){
   const ids=panelMessageCustomIds(m);
   if((spec.customIds||[]).some(id=>ids.includes(id))) return true;
   if((spec.customIdPrefixes||[]).some(pre=>ids.some(id=>id.startsWith(pre)))) return true;
-  const texts=[String(m.content||""),...(m.embeds||[]).flatMap(e=>[e.title||"",e.description||"",((e.footer||{}).text)||""])];
+  const texts=[String(m.content||""),panelBodyText(m),...(m.embeds||[]).flatMap(e=>[e.title||"",e.description||"",((e.footer||{}).text)||""])];
   if((spec.markers||[]).some(x=>texts.some(t=>t.includes(x)))) return true;
   return false;
 }
@@ -1353,7 +1395,7 @@ if (process.argv.includes("--self-test")) {
   if(!REMOVED_GUIDE_BUTTON_IDS.has("paypay-link-post")||REMOVED_GUIDE_BUTTON_IDS.has("panel-paypay-link-post")) throw new Error("旧リンクボタンの削除対象が不正");
   if(!COMMANDS.some(c=>c.name==="panel"&&c.default_member_permissions==="8")) throw new Error("/panelコマンドがない");
   const panelReply=panelCommandReplyData({id:99,pendingAmount:850,price:850,paidAmount:0,status:"waiting"});
-  if(panelReply.flags!==64||panelReply.content!=="チケットパネル"||JSON.stringify(panelReply.components)!==JSON.stringify(panelOrderRows)) throw new Error("/panelが本人だけに見える形になっていない");
+  if(panelReply.flags!==(64|COMPONENTS_V2_FLAG)||"content" in panelReply||"embeds" in panelReply||panelBodyText(panelReply)!=="チケットパネル"||panelBodyCustomIds(panelReply).join(",")!==panelCmdButtons.map(b=>b.custom_id).join(",")) throw new Error("/panelが本人だけに見えるV2枠入り形になっていない");
   if(!COMMANDS.some(c=>c.name==="vending-clear-products"&&c.default_member_permissions==="8")) throw new Error("/vending-clear-productsコマンドがない");
   if(ANNOUNCEMENT_TARGETS.length!==2||ANNOUNCEMENT_TARGETS.some(t=>!/^\d+$/.test(t.guildId)||!/^\d+$/.test(t.channelId))) throw new Error("お知らせ投稿先が不正");
   if(validateAnnouncementText("  ").ok||validateAnnouncementText("x".repeat(ANNOUNCEMENT_MAX_LENGTH+1)).ok||!validateAnnouncementText("@everyone お知らせ").ok) throw new Error("お知らせ文の検証が不正");
@@ -1384,8 +1426,8 @@ if (process.argv.includes("--self-test")) {
   if(JSON.stringify(smmOrderModalComponents({min:100,max:100000})).includes("coupon")) throw new Error("SNS拡散モーダルにクーポン欄が残っている");
   if(!COMMANDS.some(c=>c.name==="verify-panel"&&c.default_member_permissions==="8")||!COMMANDS.some(c=>c.name==="ticket-panel"&&c.default_member_permissions==="8")) throw new Error("認証・チケットパネルコマンドがない");
   if(Object.keys(VERIFY_TICKET_TARGETS).length!==2||Object.values(VERIFY_TICKET_TARGETS).some(t=>!t.verifyChannelId||!t.inquiryChannelId||!t.aiChannelId)) throw new Error("認証・チケット設置先が不正");
-  if(verifyPanelBody().components[0].components[0].custom_id!=="verify") throw new Error("認証パネルのボタンが不正");
-  if(supportTicketPanelBody().components[0].components[0].custom_id!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
+  if(panelBodyCustomIds(verifyPanelBody())[0]!=="verify") throw new Error("認証パネルのボタンが不正");
+  if(panelBodyCustomIds(supportTicketPanelBody())[0]!=="support-ticket-open") throw new Error("チケットパネルのボタンが不正");
   if(ticketReplyButton().custom_id!=="ticket-reply"||ticketReplyButton().label!=="返信（運営のみ）") throw new Error("返信ボタンが不正");
   const templateBtns=ticketTemplateButtons();
   if(templateBtns.length!==2||templateBtns.map(b=>b.custom_id).join(",")!=="ticket-template:delivery,ticket-template:night") throw new Error("定型文ボタンが不正");
@@ -1447,8 +1489,25 @@ if (process.argv.includes("--self-test")) {
   const replyShot=ticketReplyText([{author:{id:"111"},content:"Featherが開かないです",attachments:[{id:"1"}]}],"111",null,[]);
   if(!replyShot.includes("送っていただいた画面")||replyShot.includes("スクリーンショットを送ってください")) throw new Error("返信文のスクショ済み判定が不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
-  if(smmDescriptionBody([]).embeds[0].description.includes("手数料込み")||!smmDescriptionBody([]).embeds[0].description.includes("準備中")||smmDescriptionBody([]).embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("SNS拡散説明に手数料込み表記がある");
-  if(verifyPanelBody().embeds[0].color!==PANEL_EMBED_COLOR||supportTicketPanelBody().embeds[0].color!==PANEL_EMBED_COLOR) throw new Error("パネル背景色が自販機パネルと不一致");
+  // 常設パネルはComponents V2 Container形式。ボタンは枠の中、content/embedsなし、本文は装飾なし。
+  const v2Panels=[["認証",verifyPanelBody(),"verify"],["チケット作成",supportTicketPanelBody(),"support-ticket-open"],["運営",adminPanelBody(),"admin-support-status:available"],["クーポン・抽選",couponPanelBody(),"coupon-lottery-create"],["実績報告",jissekiPanelBody(),"jisseki-open"],["SNS拡散説明",smmDescriptionBody([]),null]];
+  for(const [panelName,panelBody,firstId] of v2Panels){
+    if(panelBody.flags!==COMPONENTS_V2_FLAG||"content" in panelBody||"embeds" in panelBody) throw new Error(panelName+"パネルがV2形式になっていない");
+    if(!Array.isArray(panelBody.components)||panelBody.components.length!==1||panelBody.components[0].type!==17) throw new Error(panelName+"パネルにContainerがない");
+    if(panelBody.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error(panelName+"パネルの枠色が自販機パネルと不一致");
+    const innerTypes=panelBody.components[0].components.map(c=>c.type);
+    if(innerTypes[0]!==10) throw new Error(panelName+"パネルの本文が枠の中にない");
+    if(firstId&&panelBodyCustomIds(panelBody)[0]!==firstId) throw new Error(panelName+"パネルのボタンcustom_idが変わっている");
+    const panelText=panelBodyText(panelBody);
+    if(!panelText||panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)) throw new Error(panelName+"パネル本文に装飾記号が残っている");
+    if(panelText.length>4000) throw new Error(panelName+"パネル本文が4000字を超えている");
+  }
+  if(!panelBodyText(smmDescriptionBody([])).includes("準備中")||panelBodyText(smmDescriptionBody([])).includes("手数料込み")) throw new Error("SNS拡散説明に手数料込み表記がある");
+  if(panelBodyText(smmDescriptionBody([])).indexOf("価格")<panelBodyText(smmDescriptionBody([])).indexOf("ご注意")) throw new Error("SNS拡散説明の価格が下にない");
+  // 旧形式・V2形式どちらのパネル投稿も判定できる（古いパネル削除・自動更新の対象判定）
+  const v2Msg={id:"v2",content:"",author:{bot:true},flags:COMPONENTS_V2_FLAG,components:verifyPanelBody().components};
+  if(!isPanelMessage(v2Msg,PANEL_SPECS.verify)) throw new Error("V2認証パネル判定が不正");
+  if(panelMessageCustomIds(v2Msg).join(",")!=="verify") throw new Error("V2パネルのcustom_id取得が不正");
   if(JSON.stringify([verifyPanelBody(),supportTicketPanelBody()]).includes("公式bot")) throw new Error("パネルに公式bot表記が残っている");
   if(!containsBannedWord("これは詐欺です")||containsBannedWord("詐＃・迷惑報告")||containsBannedWord("普通の文")) throw new Error("禁止ワード判定が不正");
   if(!isAchievementChannelId("1543966492549320707","1581248595582124046")||!isAchievementChannelId("1543966492549320707","1581256624901853256")||!isAchievementChannelId("1582929983246967015","1582970847658909876")||!isAchievementChannelId("1582929983246967015","1582970839094272131")) throw new Error("実績チャンネルID判定が不正");
@@ -1847,10 +1906,10 @@ async function handleBoardPanel(d) {
   for (const o of (d.data.options || [])) opts[o.name] = o.value;
   if(!(await boardTargetOk(d, opts.channel_id))){ await replyInteraction(d,{content:"投稿先はこのサーバーの通常チャンネルだけ指定できるよ（保護チャンネルは不可）。"}); return; }
   try {
-    await postPanelReplacing(d.channel_id, {
-      content: "# 📋 掲示板\n\n> 下のボタンから書き込めます。",
-      components: [{ type: 1, components: [{ type: 2, style: 1, label: "匿名", custom_id: "board_write:anon:" + String(opts.channel_id) }, { type: 2, style: 2, label: "非匿名", custom_id: "board_write:named:" + String(opts.channel_id) }] }],
-    }, {customIds:["board_write:anon:"+String(opts.channel_id),"board_write:named:"+String(opts.channel_id)]});
+    await postPanelReplacing(d.channel_id, panelContainerBody(
+      "掲示板\n\n下のボタンから書き込めます。",
+      [{ type: 1, components: [{ type: 2, style: 1, label: "匿名", custom_id: "board_write:anon:" + String(opts.channel_id) }, { type: 2, style: 2, label: "非匿名", custom_id: "board_write:named:" + String(opts.channel_id) }] }]
+    ), {customIds:["board_write:anon:"+String(opts.channel_id),"board_write:named:"+String(opts.channel_id)]});
     await replyInteraction(d, { content: "掲示板パネルを投稿したよ。" });
   } catch (e) { await replyInteraction(d, { content: "投稿に失敗: " + e.message }); }
 }
@@ -2194,15 +2253,14 @@ async function handleCreateForum(d) {
 
 
 function adminPanelBody(){
-  return {content:"",embeds:[{title:"👑 運営パネル",color:PANEL_EMBED_COLOR,
-    description:"対応状況の切り替えと、お知らせの投稿を行う運営用パネルです。",
-    fields:[
-      {name:"対応状況",value:"ボタンで現在の対応状況を切り替えます。両店に反映されます。",inline:true},
-      {name:"お知らせ",value:"両店のお知らせチャンネルへ投稿します。",inline:true},
-    ]}],
-    components:adminPanelComponents(),allowed_mentions:{parse:[]}};
+  return panelContainerBody(
+    "運営パネル\n\n対応状況の切り替えと、お知らせの投稿を行う運営用パネルです。\n\n対応状況\nボタンで現在の対応状況を切り替えます。両店に反映されます。\n\nお知らせ\n両店のお知らせチャンネルへ投稿します。",
+    adminPanelComponents());
 }
-async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;} await api("PATCH","/channels/"+d.channel_id+"/messages/"+d.message.id,adminPanelBody()); await replyInteraction(d,{content:"運営パネルを更新したよ。"});}
+async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
+  try{ await patchPanelMessage(d.channel_id,d.message.id,adminPanelBody()); }
+  catch(e){ await postPanelReplacing(d.channel_id,adminPanelBody(),PANEL_SPECS.admin); }
+  await replyInteraction(d,{content:"運営パネルを更新したよ。"});}
 async function handleAdminPanel(d) {
   if (!isAdmin(d)) { await replyInteraction(d, { content: "管理者だけができるよ。" }); return; }
   await postPanelReplacing(d.channel_id, adminPanelBody(), PANEL_SPECS.admin);
@@ -2538,25 +2596,14 @@ async function handleSetupVerify(d) {
 }
 
 function verifyPanelBody(){
-  return {content:"",embeds:[{title:"🔐 "+VERIFY_PANEL_MARKER,color:PANEL_EMBED_COLOR,
-    description:"下のボタンを押すと認証が完了し、サーバーのチャンネルが見えるようになります。",
-    fields:[
-      {name:"手順",value:"1. 利用規約をご確認ください\n2. 「認証する」を押してください\n3. チャンネルが表示されたら完了です"},
-    ],
-    footer:{text:"認証は1回だけです。押しても変わらない場合は、少し待ってからもう一度お試しください。"}}],
-    components:[{type:1,components:[{type:2,style:1,label:"認証する",custom_id:"verify"}]}],
-    allowed_mentions:{parse:[]}};
+  return panelContainerBody(
+    VERIFY_PANEL_MARKER+"\n\n下のボタンを押すと認証が完了し、サーバーのチャンネルが見えるようになります。\n\n手順\n1. 利用規約をご確認ください\n2. 「認証する」を押してください\n3. チャンネルが表示されたら完了です\n\n認証は1回だけです。押しても変わらない場合は、少し待ってからもう一度お試しください。",
+    [{type:1,components:[{type:2,style:1,label:"認証する",custom_id:"verify"}]}]);
 }
 function supportTicketPanelBody(){
-  return {content:"",embeds:[{title:"🎫 "+SUPPORT_TICKET_PANEL_MARKER,color:PANEL_EMBED_COLOR,
-    description:"購入・お問い合わせ用のチケットを作成します。運営とあなただけが見える専用チャンネルが開きます。",
-    fields:[
-      {name:"ご相談できること",value:"商品の購入・機能のご質問\n導入や支払いに関するご相談",inline:true},
-      {name:"ご注意",value:"1人1件まで作成できます\n3日間返信がない場合は自動で閉じます",inline:true},
-    ],
-    footer:{text:"商品の説明や機能についてのご質問も、こちらからお気軽にどうぞ。"}}],
-    components:[{type:1,components:[{type:2,style:1,label:"チケットを作成",custom_id:"support-ticket-open"}]}],
-    allowed_mentions:{parse:[]}};
+  return panelContainerBody(
+    SUPPORT_TICKET_PANEL_MARKER+"\n\n購入・お問い合わせ用のチケットを作成します。運営とあなただけが見える専用チャンネルが開きます。\n\nご相談できること\n商品の購入・機能のご質問\n導入や支払いに関するご相談\n\nご注意\n1人1件まで作成できます\n3日間返信がない場合は自動で閉じます\n\n商品の説明や機能についてのご質問も、こちらからお気軽にどうぞ。",
+    [{type:1,components:[{type:2,style:1,label:"チケットを作成",custom_id:"support-ticket-open"}]}]);
 }
 function supportTicketStore(){
   if(!vending.config) vending.config={};
@@ -2567,7 +2614,7 @@ function supportTicketIdleExpired(ticket,now){
   const last=Number(ticket&&(ticket.lastCustomerAt||ticket.createdAt)||0);
   return !!last && Number(now||Date.now())-last>=SUPPORT_TICKET_IDLE_MS;
 }
-async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){ const markers=[marker,...(altMarkers||[])]; const hasMarker=m=>{const texts=[String(m.content||""),...(m.embeds||[]).flatMap(e=>[e.title||"",e.description||"",(e.footer&&e.footer.text)||""])]; return markers.some(x=>texts.some(t=>t.includes(x)));};
+async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){ const markers=[marker,...(altMarkers||[])]; const hasMarker=m=>{const texts=[String(m.content||""),panelBodyText(m),...(m.embeds||[]).flatMap(e=>[e.title||"",e.description||"",(e.footer&&e.footer.text)||""])]; return markers.some(x=>texts.some(t=>t.includes(x)));};
   let mine=null;
   if(savedId){ try{ mine=await api("GET","/channels/"+channelId+"/messages/"+savedId); }catch(e){ mine=null; } }
   if(mine && !(mine.author&&mine.author.bot&&hasMarker(mine))) mine=null;
@@ -2575,8 +2622,15 @@ async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){ con
     const msgs=await api("GET","/channels/"+channelId+"/messages?limit=50");
     mine=msgs.find(m=>m.author&&m.author.bot&&hasMarker(m))||null;
   }
-  if(mine) await api("PATCH","/channels/"+channelId+"/messages/"+mine.id,body);
-  else mine=await api("POST","/channels/"+channelId+"/messages",body);
+  if(mine){
+    try{ await patchPanelMessage(channelId,mine.id,body); }
+    catch(e){
+      // 編集でV2化できない場合は、新パネルを投稿してから旧パネルを消す（パネル無しの時間を作らない）
+      const posted=await api("POST","/channels/"+channelId+"/messages",body);
+      await api("DELETE","/channels/"+channelId+"/messages/"+mine.id).catch(()=>{});
+      mine=posted;
+    }
+  } else mine=await api("POST","/channels/"+channelId+"/messages",body);
   return mine;
 }
 async function ensureVerifyTicketPanels(){
@@ -3053,13 +3107,12 @@ function inviteRankingBody(guildId){
     .filter(r=>r.net!==0||(Number(r.c.regular)||0)>0)
     .sort((a,b)=>b.net-a.net||(Number(b.c.regular)||0)-(Number(a.c.regular)||0))
     .slice(0,20);
-  const medals=["🥇","🥈","🥉"];
   const lines=rows.length
-    ? rows.map((r,i)=>(medals[i]||"`"+(i+1)+".`")+" <@"+r.userId+"> — **"+r.net+"**件\n-# regular "+(Number(r.c.regular)||0)+" / left "+(Number(r.c.left)||0)+" / fake "+(Number(r.c.fake)||0)+" / bonus "+(Number(r.c.bonus)||0))
+    ? rows.map((r,i)=>(i+1)+". <@"+r.userId+"> — "+r.net+"件\nregular "+(Number(r.c.regular)||0)+" / left "+(Number(r.c.left)||0)+" / fake "+(Number(r.c.fake)||0)+" / bonus "+(Number(r.c.bonus)||0))
     : ["まだ招待の記録がありません。"];
-  return {content:"",embeds:[{title:"👥 "+INVITE_RANKING_MARKER,color:PANEL_EMBED_COLOR,
-    description:"自分の招待リンクから参加した人数のランキングです。\n"+lines.join("\n"),
-    footer:{text:"/invites で自分の招待数を確認できます。件数は regular − left − fake + bonus です。"}}],allowed_mentions:{parse:[]}};
+  return panelContainerBody(
+    INVITE_RANKING_MARKER+"\n\n自分の招待リンクから参加した人数のランキングです。\n"+lines.join("\n")+"\n\n/invites で自分の招待数を確認できます。件数は regular − left − fake + bonus です。",
+    []);
 }
 async function updateInviteRanking(guildId){
   const target=MOD_TARGETS[String(guildId)]; if(!target) return null;
@@ -3915,14 +3968,10 @@ async function handleBuyerChannelForm(d) {
   if (!(await requireAdmin(d))) return;
   if (!isAdminInteraction(d)) { await replyInteraction(d, { content: "管理者だけが使えるよ。" }); return; }
   if (!d.guild_id || !d.channel_id) { await replyInteraction(d, { content: "サーバー内で実行してね。" }); return; }
-  await api("POST", "/channels/" + d.channel_id + "/messages", {
-    embeds: [{
-      title: "購入者専用チャンネル作成",
-      description: "下のボタンを押してアプリ名を入力すると、購入者だけ見れる専用チャンネルと対応ロールが自動で作られます。権限設定も自動です（管理者のみ）。",
-      color: 0x7B6DC5,
-    }],
-    components: [{ type: 1, components: [{ type: 2, style: 1, label: "購入者チャンネルを作る", custom_id: "buyer_form_open" }] }],
-  });
+  await api("POST", "/channels/" + d.channel_id + "/messages", panelContainerBody(
+    "購入者専用チャンネル作成\n\n下のボタンを押してアプリ名を入力すると、購入者だけ見れる専用チャンネルと対応ロールが自動で作られます。権限設定も自動です（管理者のみ）。",
+    [{ type: 1, components: [{ type: 2, style: 1, label: "購入者チャンネルを作る", custom_id: "buyer_form_open" }] }]
+  ));
   await replyInteraction(d, { content: "フォームを投稿したよ。" });
 }
 
@@ -5027,13 +5076,17 @@ function consumeCoupon(order){
   const c=couponStore()[order.couponCode];
   if(c&&String(c.reservedOrderId)===String(order.id)){ c.usedAt=Date.now(); c.usedBy=order.userId; c.usedOrderId=order.id; c.reservedOrderId=null; c.reservedBy=null; }
 }
-const COUPON_PANEL_MARKER="クーポン・抽選パネル（運営のみ）";
 function couponPanelComponents(){return [{type:1,components:[
   {type:2,style:1,label:"抽選を作成",custom_id:"coupon-lottery-create"},
   {type:2,style:1,label:"両店抽選を作成",custom_id:"coupon-lottery-both-create"},
   {type:2,style:3,label:"クーポン生成",custom_id:"coupon-create"},
   {type:2,style:2,label:"当選クーポン確認",custom_id:"coupon-winners-check"},
 ]}];}
+function couponPanelBody(){
+  return panelContainerBody(
+    COUPON_PANEL_MARKER+"\n\nクーポンの配布と生成を行う運営用パネルです。\n\n抽選を作成\nこの店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。\n\n両店抽選を作成\n本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。\n\nクーポン生成\n金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。\n\n当選クーポン確認\n当選者・コード・DM送信状況を運営だけに見える形で確認します。\nDMを送れなかった当選者へは、チケットでコードをお渡しください。\n\n抽選を取り消す\n抽選投稿の「抽選を取り消す（運営のみ）」ボタン、または /giveaway-cancel で取り消せます。\n取消後は当選処理・結果投稿・クーポンDMは行われません。\n\nクーポンは自販機のカート画面で入力できます。",
+    couponPanelComponents());
+}
 async function findShopChannel(guildId,bareName){
   const channels=await api("GET","/guilds/"+guildId+"/channels");
   return channels.find(c=>c.type===0&&bareChannelName(c.name)===bareName&&!["1581570613988818984","1581252779140325427"].includes(String(c.parent_id||""))) || null;
@@ -5048,19 +5101,16 @@ async function ensureCouponPanels(){
       const savedId=vending.config.couponPanels[gid];
       if(savedId){ try{ mine=await api("GET","/channels/"+ad.id+"/messages/"+savedId); }catch(e){ mine=null; } }
       if(!mine){ const msgs=await api("GET","/channels/"+ad.id+"/messages?limit=50");
-        mine=msgs.find(m=>m.author&&m.author.bot&&(String(m.content||"").includes(COUPON_PANEL_MARKER)||(m.embeds||[]).some(e=>String(e.title||"").includes(COUPON_PANEL_MARKER)))); }
-      const body={content:"",embeds:[{title:"🎟️ "+COUPON_PANEL_MARKER,color:PANEL_EMBED_COLOR,
-        description:"クーポンの配布と生成を行う運営用パネルです。",
-        fields:[
-          {name:"抽選を作成",value:"この店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。",inline:true},
-          {name:"両店抽選を作成",value:"本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。",inline:true},
-          {name:"クーポン生成",value:"金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。",inline:true},
-          {name:"当選クーポン確認",value:"当選者・コード・DM送信状況を運営だけに見える形で確認します。\nDMを送れなかった当選者へは、チケットでコードをお渡しください。",inline:true},
-          {name:"抽選を取り消す",value:"抽選投稿の「抽選を取り消す（運営のみ）」ボタン、または /giveaway-cancel で取り消せます。\n取消後は当選処理・結果投稿・クーポンDMは行われません。",inline:true},
-        ],
-        footer:{text:"クーポンは自販機のカート画面で入力できます。"}}],components:couponPanelComponents(),allowed_mentions:{parse:[]}};
-      if(mine) await api("PATCH","/channels/"+ad.id+"/messages/"+mine.id,body);
-      else mine=await api("POST","/channels/"+ad.id+"/messages",body);
+        mine=msgs.find(m=>m.author&&m.author.bot&&(String(m.content||"").includes(COUPON_PANEL_MARKER)||panelBodyText(m).includes(COUPON_PANEL_MARKER)||(m.embeds||[]).some(e=>String(e.title||"").includes(COUPON_PANEL_MARKER)))); }
+      const body=couponPanelBody();
+      if(mine){
+        try{ await patchPanelMessage(ad.id,mine.id,body); }
+        catch(e){
+          const posted=await api("POST","/channels/"+ad.id+"/messages",body);
+          await api("DELETE","/channels/"+ad.id+"/messages/"+mine.id).catch(()=>{});
+          mine=posted;
+        }
+      } else mine=await api("POST","/channels/"+ad.id+"/messages",body);
       await deleteOldPanels(ad.id,[mine.id],PANEL_SPECS.coupon);
       vending.config.couponPanels[gid]=mine.id; saveVending();
       console.log("クーポン・抽選パネル設置: "+gid+" "+ad.id);
@@ -5242,20 +5292,18 @@ function smmPanelBody(){
   const priceLine=services.length
     ? "1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）"
     : "準備が整い次第、こちらでご案内いたします。";
-  return {content:"",embeds:[{title:"📈 SNS拡散・フォロ爆（フォロワー・いいね等）",color:PANEL_EMBED_COLOR,
-    description:"Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
-      +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。"),
-    fields:[
-      {name:"ご購入の流れ",value:"1. 「購入する」を押す\n2. 保証あり／なし → カテゴリ → 商品を選ぶ\n3. 数量と対象URLを入力する\n4. 合計を確認して入金し、「支払い完了」を押す"},
-      {name:"ご注意",value:"マネーライトは＋20%です。入金確認後に発注いたします。\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"},
-      {name:"価格",value:priceLine},
-    ],
-    footer:{text:"登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":"")}}],
-    components:[{type:1,components:[
+  return panelContainerBody(
+    "SNS拡散・フォロ爆（フォロワー・いいね等）\n\nInstagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
+      +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
+      +"\n\nご購入の流れ\n1. 「購入する」を押す\n2. 保証あり／なし → カテゴリ → 商品を選ぶ\n3. 数量と対象URLを入力する\n4. 合計を確認して入金し、「支払い完了」を押す"
+      +"\n\nご注意\nマネーライトは＋20%です。入金確認後に発注いたします。\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
+      +"\n\n価格\n"+priceLine
+      +"\n\n登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+    [{type:1,components:[
       {type:2,style:1,label:"購入する",custom_id:"smm-open",disabled:!services.length},
       {type:2,style:2,label:"状況確認",custom_id:"smm-status-open"},
       {type:2,style:2,label:"減少補充の申請",custom_id:"smm-refill-open"},
-    ]}],allowed_mentions:{parse:[]}};
+    ]}]);
 }
 function smmDescriptionBody(servicesArg){
   const services=Array.isArray(servicesArg)?servicesArg:Object.values(smmStore().services);
@@ -5263,16 +5311,14 @@ function smmDescriptionBody(servicesArg){
   const priceLine=services.length
     ? "1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）"
     : "準備が整い次第、自販機チャンネルでご案内いたします。";
-  return {content:"",embeds:[{title:"📈 "+SMM_DESCRIPTION_MARKER,color:PANEL_EMBED_COLOR,
-    description:"Instagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
-      +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。"),
-    fields:[
-      {name:"ご購入の流れ",value:"1. 自販機カテゴリのSNS拡散・フォロ爆自販機チャンネルで「購入する」を押してください\n2. 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n3. 合計を確認して入金し、「支払い完了」を押してください\n4. マネーライトは＋20%です。入金確認後に発注いたします"},
-      {name:"ご注意",value:"フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です。\n減少保証ありの商品は、保証期間内に減った分を補充申請できます。"},
-      {name:"価格",value:priceLine},
-    ],
-    footer:{text:"登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":"")}}],
-    allowed_mentions:{parse:[]}};
+  return panelContainerBody(
+    SMM_DESCRIPTION_MARKER+"\n\nInstagram・TikTok・X・YouTube等のフォロワー、いいね、再生回数などを増やすサービスです。減少保証あり／なしから選べます。"
+      +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
+      +"\n\nご購入の流れ\n1. 自販機カテゴリのSNS拡散・フォロ爆自販機チャンネルで「購入する」を押してください\n2. 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n3. 合計を確認して入金し、「支払い完了」を押してください\n4. マネーライトは＋20%です。入金確認後に発注いたします"
+      +"\n\nご注意\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です。\n減少保証ありの商品は、保証期間内に減った分を補充申請できます。"
+      +"\n\n価格\n"+priceLine
+      +"\n\n登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+    []);
 }
 async function ensureSmmShopChannels(){
   const store=smmStore();
@@ -5313,7 +5359,7 @@ async function refreshSmmPanels(){
   await ensureSmmShopChannels();
   for(const [gid,p] of Object.entries(smmStore().panels)){
     if(!p||!p.channelId||!p.messageId) continue;
-    try{ await api("PATCH","/channels/"+p.channelId+"/messages/"+p.messageId,smmPanelBody()); }
+    try{ await patchPanelMessage(p.channelId,p.messageId,smmPanelBody()); }
     catch(e){ console.error("SNS拡散パネル更新失敗 "+gid+":",e.message); }
   }
 }
@@ -6100,7 +6146,6 @@ const VENDING_DEFAULT_DELIVERY = "# 🎉 ご購入ありがとうございます
 function vendingSortedProducts(items) {
   return [...items].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true, sensitivity: "base" }));
 }
-function vendingPanelEmbed() { return vendingPanelMessages()[0].embeds[0]; }
 
 const VENDING_OPTION_NAMES = {
   "Androidエミュレータ": ["APK（アプリ）"],
@@ -6230,36 +6275,44 @@ const VENDING_DESCRIPTIONS = {
 function vendingPanelMessages(catFilter, guildId) {
   const items = vendingSortedProducts(Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter)));
   const cats = vendingSortCats([...new Set(items.map((x) => x.category || "その他"))]);
-  const fields=[];
-  for(const c of cats){
-    const lines=items.filter(x=>(x.category||"その他")===c).map(x=>{
-      const opts=vendingOptionLabels(x);
-      const isKakin=String(x.category||"").startsWith("課金・サブスク代行");
-      const descText=(x.name in VENDING_DESCRIPTIONS)?VENDING_DESCRIPTIONS[x.name]:(isKakin?"課金・サブスク代行です。IPAではありません。手数料込みの価格です。":"iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
-      return "**"+x.name+"**　[商品]\n"+(descText?"> "+descText+"\n":"")+"**価格:"+x.price+"円** | 在庫:"+(x.stock<0?"無限":x.stock+"個")+" | オプション:"+(opts.length?opts.join("・"):"なし");
-    });
-    let chunk="", part=1;
-    for(const line of lines){
-      if(chunk && (chunk+"\n\n"+line).length>1000){ fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false}); chunk=line; part++; }
-      else chunk=chunk?chunk+"\n\n"+line:line;
-    }
-    if(chunk) fields.push({name:c+(part>1?"（続き）":"")+"（"+lines.length+"個）",value:chunk,inline:false});
-  }
-  const desc=(items.length
-      ? ((catFilter&&!["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(catFilter))?"":"**IPAを入れたことがない方は、導入サポートを必ずご購入ください。**\n")+"-# 買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\n-# マネーライトは＋20%。入金確認後に商品をお渡しします。"
+  const title = catFilter ? catFilter+"自販機" : "自販機";
+  const footer = "全"+items.length+"商品 ・ 価格は税込";
+  const desc = (items.length
+      ? ((catFilter&&!["sns・サブスク","アプリ","ゲーム","エミュレータ"].includes(catFilter))?"":"IPAを入れたことがない方は、導入サポートを必ずご購入ください。\n")+"買い方：下の「購入する」→ 商品とオプションを選ぶ → 合計を確認して入金 →「支払い完了」\nマネーライトは＋20%。入金確認後に商品をお渡しします。"
       : "商品はまだ登録されていません。");
-  const messages=[]; let curFields=[], curChars=desc.length+100;
-  for(const f of fields){
-    const len=f.name.length+f.value.length;
-    if(curFields.length && (curFields.length>=25 || curChars+len>5500)){
-      messages.push({embeds:[{title:messages.length?"自販機（続き）":(catFilter?catFilter+"自販機":"自販機"),color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
-      curFields=[]; curChars=100;
+  // Components V2はTextDisplay合計4000字まで。余裕を持って1投稿3600字以内に分け、
+  // 分けた投稿にも同じボタン行を枠の中に入れる（自動更新でボタンが消えない）。
+  const LIMIT = 3600;
+  const texts = [];
+  let parts = [title, desc];
+  let chars = title.length + desc.length + footer.length + 8;
+  const flush = () => { texts.push(parts.concat([footer]).join("\n\n")); parts = [title+"（続き）"]; chars = parts[0].length + footer.length + 8; };
+  for (const c of cats) {
+    const catItems = items.filter(x => (x.category || "その他") === c);
+    const lines = catItems.map(x => {
+      const opts = vendingOptionLabels(x);
+      const isKakin = String(x.category || "").startsWith("課金・サブスク代行");
+      const descText = (x.name in VENDING_DESCRIPTIONS) ? VENDING_DESCRIPTIONS[x.name] : (isKakin ? "課金・サブスク代行です。IPAではありません。手数料込みの価格です。" : "iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
+      return x.name + "　[商品]\n" + (descText ? descText + "\n" : "") + "価格:" + x.price + "円 | 在庫:" + (x.stock < 0 ? "無限" : x.stock + "個") + " | オプション:" + (opts.length ? opts.join("・") : "なし");
+    });
+    let part = 1;
+    let heading = c + "（" + lines.length + "個）";
+    let block = heading;
+    const pushBlock = () => { if (block !== heading) { parts.push(block); chars += block.length + 2; } };
+    for (const line of lines) {
+      const add = (block === heading ? "\n" : "\n\n") + line;
+      if (block !== heading && chars + block.length + 2 + add.length > LIMIT) {
+        pushBlock(); flush();
+        part++; heading = c + "（続き）（" + lines.length + "個）"; block = heading + "\n" + line;
+      } else block += add;
     }
-    curFields.push(f); curChars+=len;
+    if (block !== heading) {
+      if (parts.length > 1 && chars + block.length + 2 > LIMIT) { flush(); }
+      pushBlock();
+    }
   }
-  messages.push({embeds:[{title:messages.length?"自販機（続き）":(catFilter?catFilter+"自販機":"自販機"),color:0x8F8CC3,description:messages.length?"":desc,fields:curFields,footer:{text:"全"+items.length+"商品 ・ 価格は税込"}}]});
-  for(const m of messages) m.components=vendingPanelComponents(guildId);
-  return messages;
+  texts.push(parts.concat([footer]).join("\n\n"));
+  return texts.map(t => panelContainerBody(t, vendingPanelComponents(guildId)));
 }
 function vendingPanelComponents(guildId) {
   const items = vendingSortedProducts(Object.values(vending.products));
@@ -6319,10 +6372,19 @@ async function vendingRefreshPanel() {
     if(!ids.length) return;
     const newIds=[];
     for(let i=0;i<messages.length;i++){
-      const body={content:"",embeds:messages[i].embeds,components:messages[i].components||[]};
+      const body=messages[i];
       if(ids[i]){
-        try{ await api("PATCH","/channels/"+cfg.panelChannelId+"/messages/"+ids[i],body); newIds.push(ids[i]); continue; }
-        catch(e){ console.error("パネル自動更新に失敗:",e.message); if(!/-> 404/.test(e.message)){ newIds.push(ids[i]); continue; } }
+        try{ await patchPanelMessage(cfg.panelChannelId,ids[i],body); newIds.push(ids[i]); continue; }
+        catch(e){
+          console.error("パネル自動更新に失敗:",e.message);
+          if(!/-> 404/.test(e.message)){
+            // 編集でV2化できない場合は新パネルを投稿してから旧パネルを消す
+            try{ const m=await api("POST","/channels/"+cfg.panelChannelId+"/messages",body);
+              await api("DELETE","/channels/"+cfg.panelChannelId+"/messages/"+ids[i]).catch(()=>{});
+              newIds.push(m.id); continue;
+            }catch(e2){ newIds.push(ids[i]); continue; }
+          }
+        }
       }
       try{ const m=await api("POST","/channels/"+cfg.panelChannelId+"/messages",body); newIds.push(m.id); }catch(e){ console.error("パネル追加投稿に失敗:",e.message); }
     }
@@ -6344,8 +6406,18 @@ async function vendingRefreshPanel() {
       const catMessages=vendingPanelMessages(cat,gid);
       const ids=[...(pc.messageIds||[])]; const newIds=[];
       for(let i=0;i<catMessages.length;i++){
-        const body={content:"",embeds:catMessages[i].embeds,components:catMessages[i].components||[]};
-        if(ids[i]){ try{ await api("PATCH","/channels/"+pc.channelId+"/messages/"+ids[i],body); newIds.push(ids[i]); continue; }catch(e){ if(!/-> 404/.test(e.message)){ newIds.push(ids[i]); continue; } } }
+        const body=catMessages[i];
+        if(ids[i]){
+          try{ await patchPanelMessage(pc.channelId,ids[i],body); newIds.push(ids[i]); continue; }
+          catch(e){
+            if(!/-> 404/.test(e.message)){
+              try{ const m=await api("POST","/channels/"+pc.channelId+"/messages",body);
+                await api("DELETE","/channels/"+pc.channelId+"/messages/"+ids[i]).catch(()=>{});
+                newIds.push(m.id); continue;
+              }catch(e2){ newIds.push(ids[i]); continue; }
+            }
+          }
+        }
         try{ const m=await api("POST","/channels/"+pc.channelId+"/messages",body); newIds.push(m.id); }catch(e){}
       }
       for(const extra of ids.slice(catMessages.length)) await api("DELETE","/channels/"+pc.channelId+"/messages/"+extra).catch(()=>{});
@@ -7396,9 +7468,14 @@ async function handleVendingPayModal(d) {
   await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
 
+function jissekiPanelBody(){
+  return panelContainerBody(
+    "実績報告フォーム\n\n購入した商品の実績を報告してください。\n\n入力内容\n商品名・個数・感想・評価（1〜5）\n\nご注意\n報告は10分に1回までです。\n\nご報告ありがとうございます。",
+    [{type:1,components:[{type:2,style:1,label:"実績を報告する",custom_id:"jisseki-open"}]}]);
+}
 async function handleJissekiPanel(d){
   if(!isAdmin(d)){ await replyInteraction(d,{content:"運営だけができるよ。"}); return; }
-  await postPanelReplacing(d.channel_id,{content:"",embeds:[{title:"🏆 実績報告フォーム",color:PANEL_EMBED_COLOR,description:"購入した商品の実績を報告してください。",fields:[{name:"入力内容",value:"商品名・個数・感想・評価（1〜5）",inline:true},{name:"ご注意",value:"報告は10分に1回までです。",inline:true}],footer:{text:"ご報告ありがとうございます。"}}],components:[{type:1,components:[{type:2,style:1,label:"実績を報告する",custom_id:"jisseki-open"}]}],allowed_mentions:{parse:[]}},PANEL_SPECS.jisseki);
+  await postPanelReplacing(d.channel_id,jissekiPanelBody(),PANEL_SPECS.jisseki);
   await replyInteraction(d,{content:"実績報告パネルを投稿したよ（古い実績報告パネルがあれば消したよ）。"});
 }
 async function handleJissekiOpen(d){
