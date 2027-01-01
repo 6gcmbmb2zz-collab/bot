@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-ai-question-decoration-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-vending-achievement-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -393,9 +393,18 @@ const COUPON_PANEL_MARKER="クーポン・抽選パネル（運営のみ）";
 function panelContainerBody(text,rows,opts){
   // textの要素に {separator:true} を混ぜると、その位置に区切り線（type 14）を入れる。
   // dev-botの自販機パネルと同じく、見出し・案内・商品一覧を区切り線で分けるために使う。
+  // {section:"本文",thumbnailUrl:"..."} はSection（type 9）+Thumbnail（type 11）で
+  // 本文の横に画像を出す（実績報告フォームのアバター保持用）。
+  // opts.accentColor を渡すと枠色を変えられる（省略時は従来のPANEL_ACCENT_COLOR）。
   const inner=[];
   for(const t of (Array.isArray(text)?text:[text])){
     if(t&&typeof t==="object"&&t.separator){ inner.push({type:14,divider:true,spacing:1}); continue; }
+    if(t&&typeof t==="object"&&typeof t.section==="string"){
+      if(t.section.length>0) inner.push(t.thumbnailUrl
+        ? {type:9,components:[{type:10,content:t.section}],accessory:{type:11,media:{url:String(t.thumbnailUrl)}}}
+        : {type:10,content:t.section});
+      continue;
+    }
     const s=String(t==null?"":t);
     if(s.length>0) inner.push({type:10,content:s});
   }
@@ -408,8 +417,9 @@ function panelContainerBody(text,rows,opts){
     if(typeof r.text==="string"){ inner.push({type:10,content:r.text}); continue; }
     inner.push(r);
   }
+  const accent=(opts&&(opts.accentColor!=null?opts.accentColor:opts.accent_color));
   return {flags:COMPONENTS_V2_FLAG|((opts&&opts.flags)||0),
-    components:[{type:17,accent_color:PANEL_ACCENT_COLOR,components:inner}],
+    components:[{type:17,accent_color:(Number.isInteger(accent)&&accent>=0&&accent<=0xFFFFFF)?accent:PANEL_ACCENT_COLOR,components:inner}],
     allowed_mentions:(opts&&opts.allowed_mentions)||{parse:[]}};
 }
 // パネル本文（TextDisplay）の取り出し。旧形式メッセージでも空文字を返して落ちない。
@@ -2595,6 +2605,42 @@ if (process.argv.includes("--self-test")) {
   const logBareSanitized=sanitizeVendingLogBody({content:"感想 https://www.tiktok.com/@secretname と instagram.com/secretname",embeds:[{author:{name:"https://x.com/secretname",url:"https://x.com/secretname"},thumbnail:{url:"https://cdn.discordapp.com/avatars/1/a.png"},fields:[{name:"感想",value:"対象URL：https://youtube.com/@secretname です"}]}],components:[{type:1,components:[{type:2,style:5,label:"開く",url:"https://threads.net/@secretname"}]}]});
   if(JSON.stringify(logBareSanitized).includes("secretname")) throw new Error("実績ログの対象URL除去（ラベルなし/author/ボタン）が不正");
   if(!JSON.stringify(logBareSanitized).includes("cdn.discordapp.com")) throw new Error("実績ログのアバター画像まで消えている");
+  // 実績ログは枠入りパネル（V2 Container）で出す：見出し・区切り線・fields・合計太字が下・時刻JST
+  const logPanel=vendingLogPanelBody({embeds:[{title:"自販機ログ（本店）",color:0x8F8CC3,fields:[
+    {name:"注文番号",value:"99",inline:true},{name:"購入者",value:"<@123>",inline:true},
+    {name:"商品",value:"- **商品A** ×1：300円\n- 区分：減少保証なし"},{name:"合計",value:"300円（PayPayマネー）",inline:true}],
+    timestamp:"2027-01-01T15:30:00.000Z"}]});
+  const logPanelText=panelBodyText(logPanel);
+  if(logPanel.flags!==32768||"content" in logPanel||"embeds" in logPanel) throw new Error("実績パネルがV2形式になっていない");
+  if(!Array.isArray(logPanel.components)||logPanel.components.length!==1||logPanel.components[0].type!==17||logPanel.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("実績パネルに枠がない");
+  if(!logPanel.components[0].components.some(c=>c.type===14)) throw new Error("実績パネルに区切り線がない");
+  if(!logPanelText.includes("## 🏆 自販機ログ（本店）")||!logPanelText.includes("注文番号：99")||!logPanelText.includes("購入者：<@123>")) throw new Error("実績パネルの見出し/fieldsが不正: "+logPanelText);
+  if(!logPanelText.includes("商品：\n- **商品A** ×1：300円")) throw new Error("実績パネルの商品明細が崩れている: "+logPanelText);
+  if(!(logPanelText.indexOf("商品：")<logPanelText.indexOf("合計：**300円（PayPayマネー）**"))) throw new Error("実績パネルの合計太字が下にない: "+logPanelText);
+  if(!logPanelText.includes("-# 2027/01/02 00:30")) throw new Error("実績パネルの時刻（JST）が残っていない: "+logPanelText);
+  if(!logPanel.allowed_mentions||logPanel.allowed_mentions.parse.length!==0) throw new Error("実績パネルで購入者メンションが通知される");
+  // キャンセルは🏆なし・赤枠、実績報告は黄枠＋アバターをSection+Thumbnailで保持
+  const cancelPanel=vendingLogPanelBody({embeds:[{title:"注文キャンセル（本店）",color:0xED4245,fields:[{name:"注文番号",value:"99"},{name:"購入者",value:"<@123>"}],timestamp:"2027-01-01T15:30:00.000Z"}]});
+  if(cancelPanel.components[0].accent_color!==0xED4245||!panelBodyText(cancelPanel).includes("## 注文キャンセル（本店）")||panelBodyText(cancelPanel).includes("🏆")) throw new Error("キャンセル実績パネル（色/見出し）が不正");
+  const jissekiLogPanel=vendingLogPanelBody({embeds:[{title:"🎉 実績報告フォーム（本店）",color:0xF1C40F,thumbnail:{url:"https://cdn.discordapp.com/avatars/123/abc.png?size=128"},fields:[
+    {name:"🙋 投稿者",value:"<@123>"},{name:"💬 感想",value:"よかった https://instagram.com/secretname"}],timestamp:"2027-01-01T15:30:00.000Z"}]});
+  const jissekiSection=jissekiLogPanel.components[0].components.find(c=>c.type===9);
+  if(jissekiLogPanel.components[0].accent_color!==0xF1C40F) throw new Error("実績報告パネルの枠色が不正");
+  if(!jissekiSection||!jissekiSection.accessory||jissekiSection.accessory.type!==11||jissekiSection.accessory.media.url!=="https://cdn.discordapp.com/avatars/123/abc.png?size=128") throw new Error("実績報告パネルでアバターが保持されていない");
+  if(!panelBodyText(jissekiLogPanel).includes("## 🎉 実績報告フォーム（本店）")||!panelBodyText(jissekiLogPanel).includes("🙋 投稿者：<@123>")) throw new Error("実績報告パネルの見出し/投稿者が不正");
+  if(JSON.stringify(jissekiLogPanel).includes("secretname")) throw new Error("実績報告パネルに対象URLが残っている");
+  // 対象URL・リンクボタンurl・アバター以外の画像urlはパネル本文にも残らない
+  const snsLogPanel=vendingLogPanelBody({content:"対象URL：https://instagram.com/secretname",embeds:[{title:"自販機ログ（SNS拡散・本店）",color:0x8F8CC3,
+    thumbnail:{url:"https://cdn.discordapp.com/attachments/1/2/secretname.png"},fields:[
+    {name:"商品",value:"- **Instagramフォロワー**：400円\n- 対象URL：https://instagram.com/secretname\n- 区分：減少保証なし"},
+    {name:"合計",value:"**400円**"}],timestamp:"2027-01-01T15:30:00.000Z"}],
+    components:[{type:1,components:[{type:2,style:5,label:"開く",url:"https://instagram.com/secretname"}]}]});
+  if(JSON.stringify(snsLogPanel).includes("secretname")||JSON.stringify(snsLogPanel).includes("instagram.com")) throw new Error("SNS実績パネルに対象URLが残っている");
+  if(snsLogPanel.components[0].components.some(c=>c.type===9)) throw new Error("アバター以外の画像が実績パネルに残っている");
+  if(!panelBodyText(snsLogPanel).includes("合計：**400円**")||panelBodyText(snsLogPanel).includes("****")) throw new Error("実績パネルの合計太字が二重になっている");
+  // 既にV2形式のbodyはそのまま通す（アバターThumbnailも消えない）
+  const v2LogBody=panelContainerBody(["## 🏆 購入実績",{separator:true},{section:"購入者：<@123>",thumbnailUrl:"https://cdn.discordapp.com/embed/avatars/1.png"}],[]);
+  if(JSON.stringify(vendingLogPanelBody(v2LogBody))!==JSON.stringify(v2LogBody)) throw new Error("V2形式の実績ログがそのまま通っていない");
   // Web注文の対象URLは正規化して保存する（全角スラッシュ・スキームなし・認証情報付きを弾く）
   if(normalizeSmmLink("instagram.com/example")!=="https://instagram.com/example") throw new Error("対象URL正規化（スキームなし）が不正");
   if(!normalizeSmmLink("https://instagram.com/a／b").includes("%EF%BC%8F")) throw new Error("対象URL正規化（全角スラッシュ）が不正");
@@ -8831,20 +8877,26 @@ function sanitizeVendingLogText(value){
     .replace(/\b(?:www\.)?(?:instagram|tiktok|twitter|x|youtube|threads|facebook)\.(?:com|net)(?:\/\S*)?/gi,"[URL]")
     .replace(/\byoutu\.be(?:\/\S*)?/gi,"[URL]");
 }
+// ログに残してよい画像URLはDiscord公式CDNのアバターだけ（実績報告フォームの
+// 投稿者アバター表示用）。それ以外の画像・リンクURLは対象URL漏れになり得るので落とす。
+function isDiscordAvatarUrl(url){
+  return /^https:\/\/cdn\.discordapp\.com\/(?:avatars\/\d+\/[A-Za-z0-9_.-]+|embed\/avatars\/\d+\.png)(?:\?[A-Za-z0-9=&_-]+)?$/.test(String(url||""));
+}
 function sanitizeVendingLogBody(body){
   const copy=JSON.parse(JSON.stringify(body||{}));
   // content・embed（author/footer/fields含む）・components まで全文字列を落とす。
-  // ただしアバター等の画像URL（thumbnail/image/video/icon_url）は表示に必要なので残す。
+  // thumbnail/image/video/media（V2のThumbnail）のurlとicon_urlは、
+  // cdn.discordapp.comのアバターURLの時だけ残し、それ以外は外す。
   const walk=(node,key)=>{
     if(typeof node==="string"){
-      if(key==="icon_url") return node;
+      if(key==="icon_url"&&isDiscordAvatarUrl(node)) return node;
       return sanitizeVendingLogText(node);
     }
     if(Array.isArray(node)) return node.map((x)=>walk(x,key));
     if(node&&typeof node==="object"){
       for(const k of Object.keys(node)){
-        if(k==="url"&&(key==="thumbnail"||key==="image"||key==="video")) continue;
-        // author.url・リンクボタンのurl等は対象URLへのリンクになり得るので外す
+        if(k==="url"&&(key==="thumbnail"||key==="image"||key==="video"||key==="media")&&isDiscordAvatarUrl(node[k])) continue;
+        // author.url・リンクボタンのurl・アバター以外の画像url等は対象URLへのリンクになり得るので外す
         if(k==="url"){ delete node[k]; continue; }
         node[k]=walk(node[k],k);
       }
@@ -8853,8 +8905,65 @@ function sanitizeVendingLogBody(body){
   };
   return walk(copy,"");
 }
-async function postVendingLogAll(body, sourceGuildId){
+// 実績ログ（Embed形式）を枠入りパネル（Components V2 Container）へ変換する。
+// 卵の卵でdev-botが出している自販機実績と同じ形：見出し・区切り線・本文行、
+// 合計／価格は一番下で太字。title・fields・color・timestamp・thumbnailは落とさない。
+// 既にV2形式のbodyはそのまま通す。入口で必ずsanitizeし、対象URLは残さない。
+function vendingLogPanelBody(body){
   body=sanitizeVendingLogBody(body);
+  if(((Number(body.flags)||0)&COMPONENTS_V2_FLAG)&&Array.isArray(body.components)&&body.components.length) return body;
+  const embeds=Array.isArray(body.embeds)?body.embeds.filter(e=>e&&typeof e==="object"):[];
+  const chunks=[];
+  if(body.content) chunks.push(String(body.content));
+  let accentColor=null;
+  const priceField=/合計|価格|金額|料金/;
+  for(const embed of embeds){
+    if(accentColor==null&&Number.isInteger(embed.color)) accentColor=embed.color;
+    if(chunks.length) chunks.push({separator:true});
+    const title=String(embed.title||"").trim();
+    if(title){
+      // キャンセル系と、既に絵文字で始まる見出し（実績報告フォーム）には🏆を付けない
+      const trophy=(/キャンセル/.test(title)||/^[^0-9A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(title))?"":"🏆 ";
+      chunks.push("## "+trophy+title);
+    }
+    const lines=[];
+    if(embed.author&&embed.author.name) lines.push(String(embed.author.name));
+    if(embed.description) lines.push(String(embed.description));
+    for(const f of (Array.isArray(embed.fields)?embed.fields:[])){
+      if(!f) continue;
+      const name=String(f.name==null?"":f.name), rawValue=String(f.value==null?"":f.value);
+      let value=rawValue;
+      const trimmed=value.trim();
+      if(priceField.test(name)&&trimmed&&!(trimmed.startsWith("**")&&trimmed.endsWith("**"))) value="**"+trimmed+"**";
+      // 明細（複数行）はそのまま出し、見出し行だけ「商品：」で分ける
+      lines.push(value.includes("\n")?name+"：\n"+value:name+"："+value);
+    }
+    if(embed.footer&&embed.footer.text) lines.push("-# "+String(embed.footer.text));
+    if(embed.timestamp){
+      const at=new Date(embed.timestamp);
+      if(!Number.isNaN(at.getTime())){
+        const jst=new Date(at.getTime()+9*3600*1000), pad=n=>String(n).padStart(2,"0");
+        lines.push("-# "+jst.getUTCFullYear()+"/"+pad(jst.getUTCMonth()+1)+"/"+pad(jst.getUTCDate())+" "+pad(jst.getUTCHours())+":"+pad(jst.getUTCMinutes()));
+      } else lines.push("-# "+String(embed.timestamp));
+    }
+    const thumbUrl=embed.thumbnail&&isDiscordAvatarUrl(embed.thumbnail.url)?String(embed.thumbnail.url):null;
+    if(lines.length||thumbUrl){
+      chunks.push({separator:true});
+      // TextDisplayの上限に収まるよう行単位で分ける。アバターは先頭のSectionに付ける
+      const parts=[]; let part="";
+      for(const line of lines){
+        if(part&&part.length+1+line.length>3500){ parts.push(part); part=line; }
+        else part=part?part+"\n"+line:line;
+      }
+      if(part||!parts.length) parts.push(part);
+      parts.forEach((p,i)=>{ chunks.push(i===0&&thumbUrl?{section:p,thumbnailUrl:thumbUrl}:p); });
+    }
+  }
+  if(!chunks.length) chunks.push("## 🏆 自販機ログ");
+  return panelContainerBody(chunks,[],{accentColor:accentColor==null?PANEL_ACCENT_COLOR:accentColor,allowed_mentions:{parse:[]}});
+}
+async function postVendingLogAll(body, sourceGuildId){
+  body=vendingLogPanelBody(body);
   normalizeVending();
   const sync=syncGuildIds();
   const targets = sourceGuildId && sync.includes(String(sourceGuildId)) ? sync : (sourceGuildId?[String(sourceGuildId)]:sync);
