@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-order-ticket-two-buttons-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-panel-no-cancel-open-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -971,20 +971,18 @@ function panelSupportExpiredText(){
     +"導入サポート：500円\n完全サポート：300円\n\n"
     +"ご購入後、こちらのチケットでお知らせください。確認でき次第、サポートを再開いたします。";
 }
-// /panel の単独パネル。運営用ボタンを全部出す（2027-01-02もここからは消さない）。
-// 注文チケットでは入金確認・キャンセル・チケット削除・追加注文・返信・定型文・リンク・ガイド、
+// /panel の単独パネル。注文分は入金確認・チケット削除・返信・定型文・リンク・サポート・ガイドを出す。
+// キャンセルと追加注文は注文チケット側のパネルだけに出し、/panelからは出さない（2027-01-02）。
 // 問い合わせチケットでは入金確認・チケットを閉じる・返信・定型文・リンク・ガイドを出す。
 // 運営のみのボタンは、既存ハンドラ側の運営チェックをそのまま使う。
 function panelCommandOrderFirstRow(order){
   const pending=order.pendingAmount!=null?order.pendingAmount:Math.max(0,(order.price||0)-(order.paidAmount||0));
   return [
     {type:2,style:3,label:"入金確認（運営のみ）",custom_id:"vending-confirm:"+order.id+":"+pending},
-    {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+order.id},
-    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},
-    {type:2,style:1,label:"追加注文",custom_id:"vending-open"},ticketReplyButton()];
+    {type:2,style:4,label:"チケット削除（運営のみ）",custom_id:"ticket-delete-ask"},ticketReplyButton()];
 }
 // 注文チケットに投稿するパネルはキャンセルと追加注文だけ（2027-01-02）。
-// 入金確認などの運営用ボタンは /panel 側に全部残す。
+// 入金確認などの運営用ボタンは /panel 側に残す（キャンセル・追加注文は /panel には出さない）。
 function orderTicketPanelComponents(order){
   return [{type:1,components:[
     {type:2,style:4,label:"キャンセル",custom_id:"vending-cancel:"+order.id},
@@ -2162,13 +2160,14 @@ if (process.argv.includes("--self-test")) {
   const panelOrderRows=panelCommandComponents({id:99,pendingAmount:850,price:850,paidAmount:0,status:"waiting"});
   const panelCmdButtons=panelOrderRows.flatMap(row=>row.components);
   if(panelOrderRows.length>5||panelOrderRows.some(r=>r.components.length>5)) throw new Error("/panel注文パネルの行・ボタン数が上限を超えている");
-  if(panelCmdButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,キャンセル,チケット削除（運営のみ）,追加注文,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel注文パネルのボタンが不正");
-  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,vending-cancel:99,ticket-delete-ask,vending-open,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
+  if(panelCmdButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケット削除（運営のみ）,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel注文パネルのボタンが不正");
+  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,ticket-delete-ask,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
   const panelSupportButtons=panelCommandComponents().flatMap(row=>row.components);
   if(panelSupportButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケットを閉じる,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel問い合わせパネルのボタンが不正");
   if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="panel-command-payment-confirm,support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
   if(panelSupportButtons.filter(b=>b.custom_id==="panel-command-payment-confirm").length!==1||panelCommandPaymentConfirmButton().style!==3) throw new Error("/panel問い合わせパネルの入金確認ボタンが不正");
   if(panelCmdButtons.some(b=>["panel-payment-confirm","panel-command-payment-confirm"].includes(b.custom_id))) throw new Error("/panel注文パネルに入金確認ボタンが重複している");
+  if(panelCmdButtons.some(b=>b.label==="キャンセル"||b.label==="追加注文"||b.custom_id.startsWith("vending-cancel:")||b.custom_id==="vending-open")) throw new Error("/panel注文パネルにキャンセル・追加注文が残っている");
   // チケット開設時の入金確認は従来ボタンのまま、/panel分だけ専用ボタンにする。
   if(supportTicketPanelFirstRow()[0].custom_id!=="panel-payment-confirm"||panelPaymentConfirmButton().style!==3) throw new Error("チケット開設時パネルの入金確認ボタンが不正");
   if(panelCommandPaymentConfirmText()!=="ご連絡ありがとうございます。入金を確認いたしました。\n商品のお渡しはこのチケットで案内します。") throw new Error("/panel入金確認文が不正");
