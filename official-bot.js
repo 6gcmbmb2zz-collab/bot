@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-support-status-panel-v2"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-vending-flow-panel-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -692,7 +692,10 @@ function retryWaitMs(bodySec,headerSec,jitterMs){
 // flags（本人だけに見える等）は defer 時に決まるため、編集では送らない。
 function interactionEditBody(data){
   const body=Object.assign({},data||{});
-  delete body.flags;
+  // 本人だけ表示（64）はdefer時に決まるが、Components V2の印は編集でも付け直す
+  // （付けないと枠入りパネルへの編集が弾かれる）。
+  if(Number(body.flags)&COMPONENTS_V2_FLAG) body.flags=COMPONENTS_V2_FLAG;
+  else delete body.flags;
   if(typeof body.content!=="string") body.content="";
   if(body.content.length>2000) body.content=body.content.slice(0,1990)+"…";
   if(!Array.isArray(body.embeds)) body.embeds=[];
@@ -841,6 +844,79 @@ function vendingProductDescEmbed(product,descText,optionLabels,machineTitle){
     footer:{text:vendingDescTrunc(machineTitle||"自販機",200)},
     timestamp:new Date().toISOString(),
   };
+}
+// 購入の流れ（支払い方法→カテゴリ→商品→オプション→カート→合計確認）は、
+// dev-botの購入画面と同じ見た目にする。小さい「自販機」→見出し→案内→
+// 区切り線→欄（商品・価格・オプション・合計・PayPayリンク）→区切り線→
+// メニュー／ボタン、を1枚の枠入りパネルに入れる。ボタンとメニューは枠の中。
+// 本人だけに見える返信（flags 64）で出す。custom_idと処理は今まで通り。
+function vendingFlowBody(opts){
+  const o=opts||{};
+  const header="-# "+(o.author||"自販機")+"\n## "+String(o.title||"自販機")+(o.desc?"\n"+o.desc:"");
+  let sections=(o.sections||[]).filter(s=>s&&String(s.value||"").length)
+    .map(s=>"**"+s.name+"**\n"+s.value);
+  const footer=o.footer?"-# "+o.footer:"";
+  // Components V2のテキスト合計上限（4000字）に収める。最後の欄
+  // （合計確認ではPayPayのお支払い案内）は削らず、前の欄から詰める。
+  const LIMIT=3700;
+  let total=header.length+footer.length+sections.reduce((a,s)=>a+s.length,0);
+  for(let i=0;i<sections.length-1&&total>LIMIT;i++){
+    const cut=Math.min(sections[i].length-40,total-LIMIT);
+    if(cut<=0) continue;
+    sections[i]=sections[i].slice(0,sections[i].length-cut-14)+"\n…（ほかはメニューで選べます）";
+    total-=cut;
+  }
+  if(total>LIMIT&&sections.length){
+    const last=sections.length-1;
+    sections[last]=sections[last].slice(0,Math.max(0,sections[last].length-(total-LIMIT)-1))+"…";
+  }
+  const texts=[header];
+  if(sections.length) texts.push({separator:true},sections.join("\n\n"));
+  if(footer) texts.push(footer);
+  return panelContainerBody(texts,o.rows||[],{flags:64});
+}
+// 商品選択の1行。dev-botと同じ「1. **商品名** — **300円**｜説明｜オプション：…」。
+function vendingFlowProductLine(index,product,descText,optionLabels,available){
+  let line=(index+1)+". **"+product.name+"** — **"+vendingPanelPriceText(product.price)+"**";
+  if(descText) line+="｜"+descText;
+  if(typeof available==="number"&&available>=0) line+="｜残り"+available;
+  if(optionLabels&&optionLabels.length) line+="｜オプション："+optionLabels.join(" / ");
+  return vendingDescTrunc(line,260);
+}
+function vendingFlowProductSection(items,descOf,optionsOf,availableOf,offset){
+  const lines=items.map((p,i)=>vendingFlowProductLine((offset||0)+i,p,descOf?descOf(p):"",optionsOf?optionsOf(p):[],availableOf?availableOf(p):null));
+  let text="",shown=0;
+  for(const line of lines){
+    if(text&&text.length+line.length+1>2400) break;
+    text+=(text?"\n":"")+line; shown++;
+  }
+  if(shown<lines.length) text+="\nほか "+(lines.length-shown)+" 件（メニューから選べます）";
+  return text;
+}
+// PayPayリンクは分かりやすく：見出しリンク＋URLそのまま＋リンクボタンの3点で出す。
+function paypayUrlFromText(text){
+  const m=String(text||"").match(/https?:\/\/[^\s<>\]]+/);
+  return m?m[0].replace(/[)）」』。、]+$/,""):"";
+}
+function vendingPaypayLinkButton(url){
+  return {type:2,style:5,label:"💳 PayPayで支払う",url:String(url)};
+}
+function vendingPaymentSectionText(opts){
+  const o=opts||{};
+  const total=Number(o.total)||0;
+  if(total===0){
+    return "### 合計：0円\n\n"+(o.zeroNote||zeroTotalPaymentNote(o.couponDiscount));
+  }
+  const url=paypayUrlFromText(o.paymentText);
+  const extra=String(o.paymentText||"").replace(url,"").trim();
+  return "### 合計：**"+total.toLocaleString("ja-JP")+"円**"+(o.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
+    +(extra?"\n"+extra:"")
+    +"\n\n**1. 下の「PayPayで支払う」ボタン、またはリンクをタップしてください**"
+    +(url?"\n### 👉 [PayPayで支払う]("+url+")\n"+url:"")
+    +"\n\n**2. 金額に「"+total+"」と入力して送金してください**"
+    +"\n※金額を間違えると確認に時間がかかります。"
+    +"\n\n**3. 送金できたら、下の「支払い完了」ボタンを押してください**"
+    +"\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
 }
 function adminPanelComponents(){return [
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
@@ -2019,6 +2095,30 @@ if (process.argv.includes("--self-test")) {
   if(vendingProductDescText({name:"x",category:"Discord系"},"","")!=="詳しい説明は注文チケットでお問い合わせください。") throw new Error("商品説明の定型文がdev-botと違う");
   const vendingBodyTypes=panelContainerBody(["## サービス自販機",serviceDesc,{separator:true},"**3アプリ制限突破**"],vendingPanelButtonComponents(true)).components[0].components.map(c=>c.type).join(",");
   if(vendingBodyTypes!=="10,10,14,10,14,1") throw new Error("自販機パネルの区切り線の位置がdev-botと違う: "+vendingBodyTypes);
+  // 購入の流れはdev-botと同じ枠入りパネルで、メニュー／ボタンは枠の中。
+  const flowBody=vendingFlowBody({title:"商品を選んでください",desc:"購入したい商品を選んでください。複数選択できます。",
+    sections:[{name:"商品（全2件）",value:"1. **Apexモバイル** — **300円**｜iPhoneで遊べます。\n2. **Minecraft** — **500円**｜App Storeより安く買えます。"}],
+    footer:"ゲーム格安・改造自販機",
+    rows:[{type:1,components:[{type:3,custom_id:"vending-select",placeholder:"商品を選択",min_values:1,max_values:2,options:[{label:"Apexモバイル",value:"a"}]}]}]});
+  if(flowBody.flags!==(64|COMPONENTS_V2_FLAG)||"content" in flowBody||"embeds" in flowBody) throw new Error("購入画面が本人だけに見えるV2枠入り形になっていない");
+  if(flowBody.components.length!==1||flowBody.components[0].type!==17||flowBody.components[0].accent_color!==PANEL_ACCENT_COLOR) throw new Error("購入画面に枠がない");
+  if(flowBody.components[0].components.map(c=>c.type).join(",")!=="10,14,10,10,14,1") throw new Error("購入画面の構造（見出し・区切り・欄・メニュー）がdev-botと違う: "+flowBody.components[0].components.map(c=>c.type).join(","));
+  if(!panelBodyText(flowBody).startsWith("-# 自販機\n## 商品を選んでください\n購入したい商品を選んでください。")) throw new Error("購入画面の見出しがdev-botと違う");
+  if(!panelBodyText(flowBody).includes("**商品（全2件）**\n1. **Apexモバイル** — **300円**")) throw new Error("購入画面の商品欄がdev-botと違う");
+  if(panelBodyCustomIds(flowBody).join(",")!=="vending-select") throw new Error("購入画面のメニューが枠の中にない");
+  if(vendingFlowProductLine(0,{name:"Apexモバイル",price:300},"iPhoneで遊べます。",["導入サポート（+500円）","完全サポート（+300円）","永久更新（+750円）"],null)!=="1. **Apexモバイル** — **300円**｜iPhoneで遊べます。｜オプション：導入サポート（+500円） / 完全サポート（+300円） / 永久更新（+750円）") throw new Error("商品選択の1行がdev-botと違う");
+  if(vendingFlowProductLine(1,{name:"x",price:100},"",[],3)!=="2. **x** — **100円**｜残り3") throw new Error("商品選択の残り表示が不正");
+  // PayPayリンクは見出しリンク＋URLそのまま＋リンクボタンで分かりやすく。
+  const payUrl="https://qr.paypay.ne.jp/example";
+  if(paypayUrlFromText("こちら "+payUrl+" です")!==payUrl||paypayUrlFromText("リンクなし")!=="") throw new Error("PayPayリンクの取り出しが不正");
+  const paySection=vendingPaymentSectionText({total:300,payType:"money",paymentText:payUrl});
+  if(!paySection.includes("### 合計：**300円**（PayPayマネー）")||!paySection.includes("### 👉 [PayPayで支払う]("+payUrl+")\n"+payUrl)||!paySection.includes("金額に「300」と入力")||!paySection.includes("「支払い完了」ボタンを押してください")) throw new Error("合計確認のPayPay案内が不正: "+paySection);
+  if(!vendingPaymentSectionText({total:360,payType:"lite",paymentText:payUrl}).includes("合計：**360円**（PayPayマネーライト＋20%）")) throw new Error("合計確認のマネーライト表示が不正");
+  if(!vendingPaymentSectionText({total:0,couponDiscount:300}).includes("合計：0円")||!vendingPaymentSectionText({total:0,couponDiscount:300}).includes("全額割引")) throw new Error("合計0円の案内が不正");
+  const payBtn=vendingPaypayLinkButton(payUrl);
+  if(payBtn.type!==2||payBtn.style!==5||payBtn.url!==payUrl||payBtn.custom_id) throw new Error("PayPayリンクボタンが不正");
+  if(interactionEditBody(flowBody).flags!==COMPONENTS_V2_FLAG) throw new Error("defer後の編集でV2の印が消えている");
+  if("flags" in interactionEditBody({flags:64,content:"x"})) throw new Error("defer後の編集で本人だけ表示の印が残っている");
   if(buttons.some(b=>["admin-post-product","admin-create-product","admin-sort-channels","admin-sort-ticket","admin-delete-channels"].includes(b.custom_id))) throw new Error("運営パネルに削除済みボタンが残っている");
   if(COMMANDS.some(c=>["sort-channels","sort-ticket-channels","delete-channels-form","post-product-messages","create-product-channel"].includes(c.name))) throw new Error("削除済みコマンドが残っている");
   const guideButtons=guidePanelComponents().flatMap(row=>row.components);
@@ -6661,30 +6761,40 @@ function smmSel(d){ const uid=d.member&&d.member.user?d.member.user.id:null; con
 async function handleSmmOpen(d){
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"このサーバーでは使えません。"}); return; }
   if(!Object.keys(smmStore().services).length){ await replyInteraction(d,{content:"SNS拡散の商品はまだ登録されていません。"}); return; }
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
-    content:"お支払い方法を選んでください。\nPayPayマネーライトの場合は、手数料として合計金額に＋20%いただきます。",
-    components:[{type:1,components:[
-      {type:2,style:1,label:"PayPayマネー",custom_id:"smm-paytype:money"},
-      {type:2,style:2,label:"PayPayマネーライト（＋20%）",custom_id:"smm-paytype:lite"},
-    ]}]}});
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:vendingFlowBody({
+    title:"お支払い方法を選んでください",
+    desc:"PayPayマネーライトの場合は、手数料として合計金額に＋20%いただきます。",
+    sections:[{name:"支払い方法",value:"・**PayPayマネー**\n・**PayPayマネーライト（＋20%）**"}],
+    footer:"sns拡散・フォロ爆自販機",
+    rows:[{type:1,components:[
+      {type:2,style:3,label:"PayPayマネー",custom_id:"smm-paytype:money"},
+      {type:2,style:1,label:"PayPayマネーライト（＋20%）",custom_id:"smm-paytype:lite"},
+    ]}]})});
 }
 async function handleSmmPayType(d){
   const uid=d.member&&d.member.user?d.member.user.id:null; if(!uid) return;
   smmSelections.set(uid,{payType:String(d.data.custom_id).split(":")[1]==="lite"?"lite":"money",guildId:d.guild_id,checkoutId:Math.random().toString(36).slice(2,12),expires:Date.now()+10*60*1000});
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
-    content:"減少保証あり（高品質）と、減少保証なし（格安）のどちらにしますか？",
-    components:[{type:1,components:[
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:vendingFlowBody({
+    title:"減少保証を選んでください",
+    desc:"減少保証あり（高品質）と、減少保証なし（格安）のどちらにしますか？",
+    sections:[{name:"区分",value:"・**減少保証あり**（高品質）\n・**減少保証なし**（格安）"}],
+    footer:"sns拡散・フォロ爆自販機",
+    rows:[{type:1,components:[
       {type:2,style:3,label:"減少保証あり",custom_id:"smm-guaranteed:1"},
       {type:2,style:2,label:"減少保証なし",custom_id:"smm-guaranteed:0"},
-    ]}]}});
+    ]}]})});
 }
 async function handleSmmGuaranteed(d){
   const {uid,sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
   sel.guaranteed=String(d.data.custom_id).endsWith(":1"); sel.expires=Date.now()+10*60*1000;
   const cats=[...new Set(Object.values(smmStore().services).filter(s=>s.guaranteed===sel.guaranteed).map(s=>s.category))];
   if(!cats.length){ await replyInteraction(d,{content:"その区分の商品はまだ登録されていません。"}); return; }
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,content:"カテゴリを選んでください。",
-    components:[{type:1,components:[{type:3,custom_id:"smm-cat",placeholder:"カテゴリを選択",min_values:1,max_values:1,options:cats.slice(0,25).map(c=>({label:c,value:c}))}]}]}});
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:vendingFlowBody({
+    title:"カテゴリを選んでください",
+    desc:(sel.guaranteed?"減少保証あり":"減少保証なし")+"のカテゴリを選んでください。",
+    sections:[{name:"カテゴリ（全"+cats.length+"件）",value:cats.slice(0,25).map((c,i)=>(i+1)+". **"+c+"**").join("\n")}],
+    footer:"sns拡散・フォロ爆自販機",
+    rows:[{type:1,components:[{type:3,custom_id:"smm-cat",placeholder:"カテゴリを選択",min_values:1,max_values:1,options:cats.slice(0,25).map(c=>({label:c,value:c}))}]}]})});
 }
 async function handleSmmCat(d,catArg,page){
   const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
@@ -6700,8 +6810,13 @@ async function handleSmmCat(d,catArg,page){
     {type:2,style:2,label:"前へ",custom_id:"smm-cat-page:"+(page-1),disabled:page===0},
     {type:2,style:2,label:(page+1)+" / "+pages,custom_id:"noop-page",disabled:true},
     {type:2,style:2,label:"次へ",custom_id:"smm-cat-page:"+(page+1),disabled:page>=pages-1}]});
-  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:{flags:64,
-    content:cat+"（"+(sel.guaranteed?"減少保証あり":"減少保証なし")+"）：商品を選んでください。価格は1000件あたりの目安です。",components:rows}});
+  const pageItems=items.slice(page*per,page*per+per);
+  await api("POST","/interactions/"+d.id+"/"+d.token+"/callback",{type:4,data:vendingFlowBody({
+    title:"商品を選んでください",
+    desc:cat+"（"+(sel.guaranteed?"減少保証あり":"減少保証なし")+"）の商品を選んでください。価格は1000件あたりの目安です。",
+    sections:[{name:"商品（全"+items.length+"件）",value:pageItems.map((s,i)=>(page*per+i+1)+". **"+s.name+"** — **1000件"+smmUnitPrice1000(s).toLocaleString("ja-JP")+"円**｜最小"+s.min+"件").join("\n")}],
+    footer:"sns拡散・フォロ爆自販機",
+    rows})});
 }
 async function handleSmmService(d){
   const {sel}=smmSel(d); if(!sel){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
@@ -6738,18 +6853,21 @@ async function handleSmmOrderModal(d){
   const cfg=guildVendingConfig(d.guild_id)||{};
   const paymentText=cfg.paymentText&&/https?:\/\//.test(cfg.paymentText)?cfg.paymentText:"";
   if(t.total>0&&!paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定のため、入金する前に止めました。運営にご連絡ください。"}); return; }
-  const tail="\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+t.total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")
-      +"\n\n**1. 下のリンクをタップしてください**\n"+paymentText
-      +"\n\n**2. 金額に「"+t.total+"」と入力して送金してください**\n※金額を間違えると確認に時間がかかります。"
-      +"\n\n**3. 送金できたら、下の「支払い完了」ボタンを押してください**"
-      +"\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
-  await replyInteraction(d,{embeds:[{description:("注文内容を確認してください。\n\n- **"+s.name+"**\n- 数量："+qty.toLocaleString()+"件\n- 対象URL："+link+"\n- 区分："+(s.guaranteed?"減少保証あり":"減少保証なし")
-    +"\n\n⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"
-    +tail).slice(0,4096),color:0x8F8CC3}],
-    components:[{type:1,components:[
-      {type:2,style:1,label:"支払い完了",custom_id:"smm-pay-open"},
+  const payUrl=paypayUrlFromText(paymentText);
+  await replyInteraction(d,vendingFlowBody({
+    title:"合計の確認",
+    desc:"下のPayPayリンクから合計金額をお支払いください。\n支払い方法に合わせてボタンを押してください。",
+    sections:[
+      {name:"商品",value:"**"+s.name+"**\n数量："+qty.toLocaleString()+"件\n対象URL："+link+"\n区分："+(s.guaranteed?"減少保証あり":"減少保証なし")
+        +"\n\n⚠️ フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。"},
+      {name:"💰 PayPayでお支払い",value:vendingPaymentSectionText({total:t.total,payType:sel.payType,paymentText})},
+    ],
+    footer:"sns拡散・フォロ爆自販機",
+    rows:[{type:1,components:[
+      ...(t.total>0&&payUrl?[vendingPaypayLinkButton(payUrl)]:[]),
+      {type:2,style:3,label:"支払い完了",custom_id:"smm-pay-open"},
       {type:2,style:4,label:"やめる",custom_id:"smm-cancel"},
-    ]}]});
+    ]}]}));
 }
 async function handleSmmPayOpen(d){
   const {sel}=smmSel(d); if(!sel||!sel.serviceId||!sel.qty){ await replyInteraction(d,{content:"有効期限が切れました。もう一度「購入する」からやり直してください。"}); return; }
@@ -7478,6 +7596,11 @@ const VENDING_DESCRIPTIONS = {
   "自販機BOT貸出": "自販機BOTを無料で貸し出します。ソスコはオプションで付けられます。",
   "自販機BOTソスコ": "自販機BOTのソスコです。",
 };
+function vendingShortDescription(x){
+  if(x.name in VENDING_DESCRIPTIONS) return VENDING_DESCRIPTIONS[x.name];
+  if(String(x.category||"").startsWith("課金・サブスク代行")) return "課金・サブスク代行です。IPAではありません。手数料込みの価格です。";
+  return "iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。";
+}
 function vendingPanelMessages(catFilter, guildId) {
   const all = Object.values(vending.products).filter(x=>!VENDING_OPTION_ONLY_NAMES.has(x.name) && (!catFilter || (x.category||"その他")===catFilter));
   // カテゴリ別パネルは商品名順（dev-botと同じ）。全体パネルはカテゴリ順にまとめてから商品名順。
@@ -7488,11 +7611,7 @@ function vendingPanelMessages(catFilter, guildId) {
   // 見出し／案内（カテゴリ説明＋購入方法）／区切り線／商品一覧／区切り線／ボタン。
   const title = "## " + vendingPanelTitle(catFilter);
   const desc = items.length ? vendingPanelDescText(catFilter) : "現在、商品は登録されていません。";
-  const lines = items.map(x => {
-    const isKakin = String(x.category || "").startsWith("課金・サブスク代行");
-    const descText = (x.name in VENDING_DESCRIPTIONS) ? VENDING_DESCRIPTIONS[x.name] : (isKakin ? "課金・サブスク代行です。IPAではありません。手数料込みの価格です。" : "iPhoneだけで完結します。導入・署名サポート付き、動作保証あり。");
-    return vendingPanelProductLine(x, descText, vendingOptionLabels(x));
-  });
+  const lines = items.map(x => vendingPanelProductLine(x, vendingShortDescription(x), vendingOptionLabels(x)));
   // Components V2はTextDisplay合計4000字まで。余裕を持って1投稿3600字以内に分け、
   // 分けた投稿にも同じボタン行を枠の中に入れる（自動更新でボタンが消えない）。
   const LIMIT = 3600;
@@ -7518,7 +7637,7 @@ function vendingPanelComponents(guildId) {
   return vendingPanelButtonComponents(items.length>0);
 }
 async function handleVendingHelp(d){
-  await replyInteraction(d,{content:"**使い方**\n"+VENDING_PANEL_FLOW+"\n\n商品の詳しい説明は、パネルの「商品説明」ボタンから見られます。"});
+  await replyInteraction(d,vendingFlowBody({title:"使い方",desc:VENDING_PANEL_FLOW+"\n\n商品の詳しい説明は、パネルの「商品説明」ボタンから見られます。"}));
 }
 function vendingDescItems(d){
   const cfg=guildVendingConfig(d.guild_id);
@@ -8231,11 +8350,14 @@ async function handleVendingOpen(d) {
   if (d.data && d.data.custom_id === "vending-open" && !(sel0 && sel0.payType && sel0.expires > Date.now())) {
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
       type: 4,
-      data: { flags: 64, content: "お支払い方法を選んでください。\nPayPayマネーライトの場合は、手数料として合計金額に＋20%いただきます。",
-        components: [{ type: 1, components: [
-          { type: 2, style: 1, label: "PayPayマネー", custom_id: "vending-paytype:money" },
-          { type: 2, style: 2, label: "PayPayマネーライト（＋20%）", custom_id: "vending-paytype:lite" },
-        ] }] },
+      data: vendingFlowBody({
+        title: "お支払い方法を選んでください",
+        desc: "PayPayマネーライトの場合は、手数料として合計金額に＋20%いただきます。",
+        sections: [{ name: "支払い方法", value: "・**PayPayマネー**\n・**PayPayマネーライト（＋20%）**" }],
+        rows: [{ type: 1, components: [
+          { type: 2, style: 3, label: "PayPayマネー", custom_id: "vending-paytype:money" },
+          { type: 2, style: 1, label: "PayPayマネーライト（＋20%）", custom_id: "vending-paytype:lite" },
+        ] }] }),
     });
     return;
   }
@@ -8248,15 +8370,22 @@ async function handleVendingOpen(d) {
   if (cats.length > 1) {
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
       type: 4,
-      data: { flags: 64, content: "カテゴリを選んでください。",
-      components: selectRows("vending-cat",cats.map(c=>({label:c,value:c})),"カテゴリを選択") },
+      data: vendingFlowBody({
+        title: "カテゴリを選んでください",
+        desc: "買いたい商品のカテゴリを選んでください。",
+        sections: [{ name: "カテゴリ（全"+cats.length+"件）", value: cats.map((c,i)=>(i+1)+". **"+c+"**（"+all.filter(p=>p.category===c).length+"件）").join("\n") }],
+        rows: selectRows("vending-cat",cats.map(c=>({label:c,value:c})),"カテゴリを選択") }),
     });
     return;
   }
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: "買いたい商品を選んでください。複数選択できます。",
-      components: selectRows("vending-select",all.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円"+(p.stock<0?"":" / 残り"+Math.max(0,vendingAvailable(p, waitingCounts)))).slice(0,100)})),"商品を選択") },
+    data: vendingFlowBody({
+      title: "商品を選んでください",
+      desc: "購入したい商品を選んでください。複数選択できます。",
+      sections: [{ name: "商品（全"+all.length+"件）", value: vendingFlowProductSection(all, vendingShortDescription, vendingOptionLabels, (p)=>p.stock<0?null:Math.max(0,vendingAvailable(p, waitingCounts))) }],
+      footer: vendingPanelTitle(lockedCat),
+      rows: selectRows("vending-select",all.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円"+(p.stock<0?"":" / 残り"+Math.max(0,vendingAvailable(p, waitingCounts)))).slice(0,100)})),"商品を選択") }),
   });
 }
 
@@ -8265,10 +8394,16 @@ async function handleVendingCat(d, catArg, page=0) {
   const waitingCounts = vendingWaitingCounts();
   const items = vendingSortedProducts(Object.values(vending.products)).filter((p) => p.category === cat && !VENDING_OPTION_ONLY_NAMES.has(p.name) && vendingAvailable(p, waitingCounts) > 0);
   if (!items.length) { await replyInteraction(d, { content: "買える商品がありません。" }); return; }
+  const pageClamped = Math.min(Math.max(page||0,0), Math.max(1,Math.ceil(items.length/100))-1);
+  const pageItems = items.slice(pageClamped*100, pageClamped*100+100);
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64, content: cat + "：買いたい商品を選んでください。複数選択できます。",
-      components: selectRowsPaged("vending-select",items.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円").slice(0,100)})),"商品を選択",page,"vending-cat-page:"+cat+":") },
+    data: vendingFlowBody({
+      title: "商品を選んでください",
+      desc: "購入したい商品を選んでください。複数選択できます。",
+      sections: [{ name: "商品（全"+items.length+"件）", value: vendingFlowProductSection(pageItems, vendingShortDescription, vendingOptionLabels, (p)=>p.stock<0?null:Math.max(0,vendingAvailable(p, waitingCounts)), pageClamped*100) }],
+      footer: vendingPanelTitle(cat),
+      rows: selectRowsPaged("vending-select",items.map((p)=>({label:p.name.slice(0,100),value:p.id,description:(p.price+"円").slice(0,100)})),"商品を選択",page,"vending-cat-page:"+cat+":") }),
   });
 }
 const vendingSelections = new Map(); // userId -> { productIds, expires }
@@ -8287,17 +8422,27 @@ async function handleVendingSelect(d) {
   const permEligible = permanentEligibleIds(sel, userId).filter((id) => !(sel.permanentIds || []).includes(id));
   if ((options.length || permEligible.length) && !(sel && sel.optionsAsked)) {
     if (sel) sel.optionsAsked = true;
+    const baseOf = (p) => (productIds.map((id)=>vending.products[id]).find((b)=>(VENDING_OPTION_NAMES[b.name]||[]).includes(p.name))||{}).name;
+    const optionLines = [
+      ...options.map((p) => "・"+vendingOptionShortLabel(baseOf(p), p.name)+"（+"+vendingPanelPriceText(p.price)+"）"),
+      ...permEligible.map((id) => "・"+vending.products[id].name+" 永久更新（+"+vendingPanelPriceText(Math.round(vending.products[id].price * 2.5))+"）"),
+    ];
     await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
       type: 4,
-      data: { flags: 64,
-        content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
-          "\n\nオプションを付けますか？付けるものを選んでください。付けない場合は「付けない」を押してください。" +
+      data: vendingFlowBody({
+        title: "オプションを選んでください",
+        desc: "オプションを付けますか？付けるものを選んでください（複数選択できます）。付けない場合は「付けない」を押してください。" +
           (options.some((p) => vendingExclusiveOptionGroups().some((g) => g.includes(p.name))) ? "\n※プラン・個数の変更オプションは、同じ商品につき1つだけ選べます（複数選んだ場合は最初の1つだけ付けます）。" : ""),
-        components: [
-          { type: 1, components: [{ type: 3, custom_id: "vending-option-select", placeholder: "オプションを選択", min_values: 1, max_values: Math.min(25, options.length + permEligible.length),
-            options: [...options.map((p) => ({ label: vendingOptionShortLabel((productIds.map((id)=>vending.products[id]).find((b)=>(VENDING_OPTION_NAMES[b.name]||[]).includes(p.name))||{}).name, p.name).slice(0, 100), value: p.id, description: ("+" + p.price + "円").slice(0, 100) })), ...permEligible.map((id) => ({ label: (vending.products[id].name + " 永久更新").slice(0, 100), value: "perm:" + id, description: "永久更新 +" + Math.round(vending.products[id].price * 2.5) + "円（商品価格の250%）" }))].slice(0, 25) }] },
+        sections: [
+          { name: "商品", value: productIds.map((id) => "**"+vending.products[id].name+"**\n価格\n**"+vendingPanelPriceText(vending.products[id].price)+"**").join("\n") },
+          { name: "オプション", value: optionLines.join("\n") },
+        ],
+        footer: vendingPanelTitle(sel.lockedCat),
+        rows: [
+          { type: 1, components: [{ type: 3, custom_id: "vending-option-select", placeholder: "オプションを選んでください（複数選択できます）", min_values: 1, max_values: Math.min(25, options.length + permEligible.length),
+            options: [...options.map((p) => ({ label: vendingOptionShortLabel(baseOf(p), p.name).slice(0, 100), value: p.id, description: ("+" + p.price + "円").slice(0, 100) })), ...permEligible.map((id) => ({ label: (vending.products[id].name + " 永久更新").slice(0, 100), value: "perm:" + id, description: "永久更新 +" + Math.round(vending.products[id].price * 2.5) + "円（商品価格の250%）" }))].slice(0, 25) }] },
           { type: 1, components: [{ type: 2, style: 2, label: "付けない", custom_id: "vending-option-skip" }] },
-        ] },
+        ] }),
     });
     return;
   }
@@ -8314,17 +8459,27 @@ async function showVendingCart(d, userId) {
   if(sel.couponCode && !coupon) sel.couponCode=null;
   const discount = couponDiscountAmount(grossTotal, coupon);
   const total = grossTotal - discount;
+  const cartLines = productIds.map((id,i) => (i+1)+". **"+vending.products[id].name+"** — **"+vendingPanelPriceText(vending.products[id].price)+"**");
+  for (const id of (sel.permanentIds || []).filter((id) => productIds.includes(id))) {
+    cartLines.push("・**"+vending.products[id].name+" 永久更新** — **"+vendingPanelPriceText(Math.round(vending.products[id].price * 2.5))+"**");
+  }
+  if (coupon) cartLines.push("・**クーポン（"+couponLabel(coupon)+"）**：-"+discount.toLocaleString("ja-JP")+"円");
   await api("POST", "/interactions/" + d.id + "/" + d.token + "/callback", {
     type: 4,
-    data: { flags: 64,
-      content: "カート：" + productIds.map((id) => vending.products[id].name).join("、") +
-        ((sel.permanentIds || []).filter((id) => productIds.includes(id)).length ? "\n永久更新：" + sel.permanentIds.filter((id) => productIds.includes(id)).map((id) => vending.products[id].name).join("、") : "") + "\n合計（1個ずつ）：" + total + "円" + (payType === "lite" ? "（マネーライト＋20%）" : "") + (coupon ? "\nクーポン（"+couponLabel(coupon)+"）：-"+discount+"円" : "") + "\n\n他の商品も追加できます。",
-      components: [{ type: 1, components: [
+    data: vendingFlowBody({
+      title: "カートの確認",
+      desc: "他の商品も追加できます。よければ「購入手続きへ」を押してください。",
+      sections: [
+        { name: "商品", value: cartLines.join("\n") },
+        { name: "合計（1個ずつ）", value: "**"+total.toLocaleString("ja-JP")+"円**"+(payType === "lite" ? "（マネーライト＋20%）" : "（マネー）") },
+      ],
+      footer: vendingPanelTitle(sel.lockedCat),
+      rows: [{ type: 1, components: [
         { type: 2, style: 2, label: "他の商品も追加", custom_id: "vending-more" },
         { type: 2, style: 1, label: "購入手続きへ", custom_id: "vending-checkout" },
         { type: 2, style: 2, label: sel.couponCode ? "クーポンを外す" : "クーポンを使う", custom_id: sel.couponCode ? "vending-coupon-remove" : "vending-coupon-open" },
         { type: 2, style: 4, label: "カートを空にする", custom_id: "vending-cart-clear" },
-      ] }] },
+      ] }] }),
   });
 }
 async function handleVendingCouponOpen(d){
@@ -8419,28 +8574,30 @@ async function vendingFinalConfirm(d, sel) {
   const cfg=guildVendingConfig(d.guild_id)||{};
   const paymentText=cfg.paymentText && /https?:\/\//.test(cfg.paymentText) ? cfg.paymentText : "";
   if(total>0 && !paymentText){ await replyInteraction(d,{content:"支払いリンクが未設定のため、入金する前に止めました。運営にご連絡ください。"}); return; }
-  const lines=sel.productIds.map((id,i)=>"- **"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i])+"円（単価"+sel.unitPrices[i]+"円）");
-  for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("- **"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5)+"円（商品価格の250%）");}
-  if(couponF) lines.push("- **クーポン（"+couponLabel(couponF)+"）**：-"+(grossTotal-total)+"円");
-  const tail= total===0 ? "\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計：0円\n\n"+zeroTotalPaymentNote(grossTotal-total) : "\n\n━━━━━━━━━━━━━━\n## 💰 お支払い\n### 合計："+total+"円"+(sel.payType==="lite"?"（PayPayマネーライト＋20%）":"（PayPayマネー）")+
-    "\n\n**1. 下のリンクをタップしてください**\n"+paymentText+
-    "\n\n**2. 金額に「"+total+"」と入力して送金してください**"+
-    "\n※金額を間違えると確認に時間がかかります。"+
-    "\n\n**3. 送金できたら、下の「支払い完了」ボタンを押してください**"+
-    "\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
-  const embeds=[]; let chunk="注文内容を確認してください。\n\n";
+  const lines=sel.productIds.map((id,i)=>"**"+vending.products[id].name+"** ×"+sel.quantities[i]+"："+(sel.unitPrices[i]*sel.quantities[i]).toLocaleString("ja-JP")+"円（単価"+sel.unitPrices[i].toLocaleString("ja-JP")+"円）");
+  for(const id of sel.permanentIds||[]){const i=sel.productIds.indexOf(id); lines.push("**"+vending.products[id].name+" 永久更新**："+Math.round(sel.unitPrices[i]*2.5).toLocaleString("ja-JP")+"円（商品価格の250%）");}
+  if(couponF) lines.push("**クーポン（"+couponLabel(couponF)+"）**：-"+(grossTotal-total).toLocaleString("ja-JP")+"円");
+  let detail="",shownLines=0;
   for(const line of lines){
-    if((chunk+"\n"+line).length>1700){ embeds.push({description:chunk,color:0x8F8CC3}); chunk=line; }
-    else chunk+= (chunk.endsWith("\n\n")?"":"\n")+line;
-    if(embeds.length>=2) break;
+    if(detail&&detail.length+line.length+1>1700) break;
+    detail+=(detail?"\n":"")+line; shownLines++;
   }
-  if(embeds.length>=2) chunk=chunk.slice(0,1200)+"\n…（明細が多いため一部省略）";
-  embeds.push({description:(chunk+tail).slice(0,4096),color:0x8F8CC3});
+  if(shownLines<lines.length) detail+="\n…（明細が多いため一部省略）";
+  const payUrl=paypayUrlFromText(paymentText);
   sel.permanentConfirmed=true; sel.expires=Date.now()+30*60*1000;
-  await replyInteraction(d,{embeds,components:[{type:1,components:[
-    {type:2,style:1,label:"支払い完了",custom_id:"vending-pay-open"},
-    {type:2,style:4,label:"カートを空にする",custom_id:"vending-cart-clear"},
-  ]}]});
+  await replyInteraction(d,vendingFlowBody({
+    title:"合計の確認",
+    desc: total===0 ? "注文内容を確認してください。" : "下のPayPayリンクから合計金額をお支払いください。\n支払い方法に合わせてボタンを押してください。",
+    sections:[
+      {name:"商品",value:detail},
+      {name:"💰 PayPayでお支払い",value:vendingPaymentSectionText({total,payType:sel.payType,paymentText,couponDiscount:grossTotal-total})},
+    ],
+    footer:vendingPanelTitle(sel.lockedCat),
+    rows:[{type:1,components:[
+      ...(total>0&&payUrl?[vendingPaypayLinkButton(payUrl)]:[]),
+      {type:2,style:3,label:"支払い完了",custom_id:"vending-pay-open"},
+      {type:2,style:4,label:"カートを空にする",custom_id:"vending-cart-clear"},
+    ]}]}));
 }
 
 function permanentEligibleIds(sel,userId){
@@ -8457,13 +8614,16 @@ async function showPermanentBatch(d,sel,userId){
   const offset=sel.permanentOffset||0;
   const eligible=eligibleAll.slice(offset,offset+25);
   if(!eligible.length){ await vendingFinalConfirm(d,sel); return; }
-  await replyInteraction(d,{
-    content:"永久更新を買いますか？"+(eligibleAll.length>25?"（"+(Math.floor(offset/25)+1)+"/"+Math.ceil(eligibleAll.length/25)+"）":"")+"\n商品価格の250%を追加でお支払いいただくと、その商品のアップデートが永久無料になります。\n買う商品を選んでください。買わない場合は「買わない」を押してください。",
-    components:[
+  await replyInteraction(d,vendingFlowBody({
+    title:"永久更新を買いますか？"+(eligibleAll.length>25?"（"+(Math.floor(offset/25)+1)+"/"+Math.ceil(eligibleAll.length/25)+"）":""),
+    desc:"商品価格の250%を追加でお支払いいただくと、その商品のアップデートが永久無料になります。\n買う商品を選んでください。買わない場合は「買わない」を押してください。",
+    sections:[{name:"オプション",value:eligible.map(id=>{const i=sel.productIds.indexOf(id);return "・"+vending.products[id].name+" 永久更新（+"+vendingPanelPriceText(Math.round(sel.unitPrices[i]*2.5))+"）";}).join("\n")}],
+    footer:vendingPanelTitle(sel.lockedCat),
+    rows:[
       {type:1,components:[{type:3,custom_id:"vending-permanent-select",placeholder:"永久更新を買う商品を選択",min_values:1,max_values:eligible.length,
         options:eligible.map(id=>{const i=sel.productIds.indexOf(id);return{label:vending.products[id].name.slice(0,100),value:id,description:"永久更新 +"+Math.round(sel.unitPrices[i]*2.5)+"円"};})}]},
       {type:1,components:[{type:2,style:2,label:"買わない",custom_id:"vending-permanent-skip"}]},
-    ]});
+    ]}));
 }
 async function handleVendingPermanentSelect(d) {
   const userId = d.member && d.member.user ? d.member.user.id : null;
