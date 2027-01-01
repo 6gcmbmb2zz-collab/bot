@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-jisseki-count-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-confirming-no-expire-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -7978,7 +7978,9 @@ async function expireWaitingOrders(){
   normalizeVending(); let changed=false; let cancelledCount=0; let revertedCount=0;
   for(const o of Object.values(vending.orders)){
     if(!isShopGuild(o.guildId||MAIN_GUILD_ID)) continue;
-    if(o.status!=="waiting"&&o.status!=="confirming") continue;
+    // confirming（入金確認押下後・受け渡し途中）は期限切れ対象から外す（2027-01-02）。
+    // everPaid前でも入金確認済みのため、24hで誤キャンセルしない。
+    if(o.status!=="waiting") continue;
     const since=o.pendingSince||o.createdAt||0;
     if(!since || Date.now()-since < ORDER_RESERVATION_MS) continue;
     if(o.everPaid){ revertPendingOrder(o); revertedCount+=1; } else { releaseCouponReservation(o); o.status="cancelled"; o.pendingAmount=0; cancelledCount+=1; }
