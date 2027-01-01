@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-panel-button-groups-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-ai-question-decoration-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1420,6 +1420,33 @@ const JISSEKI_PANEL_TEXT=[
 "",
 "> **ご報告ありがとうございます。**"
 ].join("\n");
+// 総合（本店・2号店）のAI商品質問案内。内容は従来のパネルと同じで、
+// 見出し・引用・太字・小文字表示だけ付けて枠入りパネルで出す。
+const AI_QUESTION_MARKER="AI商品質問";
+const AI_QUESTION_TEXT=[
+"## 〔🤖〕┊AI商品質問",
+"",
+"> 商品についての質問は、こちらで受け付けています。",
+"> こちらでは、**鯖主のAI**がお答えいたします。",
+"",
+"### 質問できる内容",
+"- 商品の説明や機能について",
+"- 価格について",
+"- 導入方法について",
+"",
+"ご質問の際は、**商品名**を書いていただけるとスムーズにご案内できます。",
+"順番にお答えいたしますので、少しお待ちください。",
+"回答まで**最大1分ほど**かかる場合があります。",
+"",
+"### ご利用にあたって",
+"- 質問は**1日に1人5回まで**です。同じ内容の繰り返しも回数に含まれます。",
+"- 商品と関係のない内容にはお答えできません。",
+"",
+"-# ※ご注文・お支払い・返金に関するご相談は、購入お問い合わせのチケットからお願いいたします。"
+].join("\n");
+function aiQuestionPanelBody(){
+  return panelContainerBody(AI_QUESTION_TEXT,[]);
+}
 const PANEL_EMBED_COLOR=0x8F8CC3; // 自販機パネルと同じ背景色
 const SMM_DESCRIPTION_MARKER="SNS拡散・フォロ爆について";
 // 禁止ワード自動モデレーション＋招待トラッカー＋入退室ログ（R.BOT / Invite Tracker / Unify の置き換え）
@@ -2091,6 +2118,7 @@ const PANEL_SPECS={
   admin:{customIds:["admin-announcement","admin-panel-update"]},
   guide:{customIdPrefixes:["guide-file:"],exactContents:["ガイドパネル","チケットパネル"]},
   jisseki:{customIds:["jisseki-open"]},
+  aiQuestion:{markers:[AI_QUESTION_MARKER]},
   vending:{customIds:["vending-help","vending-panel-update"]},
   coupon:{customIds:["coupon-create","coupon-lottery-create","coupon-lottery-both-create","coupon-winners-check"]},
 };
@@ -2273,6 +2301,9 @@ if (process.argv.includes("--self-test")) {
   if(panelBodyText(termsBodyTest)!==TERMS_TEXT) throw new Error("利用規約パネルの文面が元の投稿と一致していない");
   if(!TERMS_TEXT.startsWith("# 📜 利用規約\n\n> 本サーバーをご利用いただいた時点で、**本規約に同意したもの**とみなします。")||!TERMS_TEXT.includes("## 🚫 禁止事項\n- **詐＃行為**")||!TERMS_TEXT.includes("## 🛒 取引について")||!TERMS_TEXT.endsWith("### ✅ 同意できる方は、認証チャンネルで認証を完了してください")) throw new Error("利用規約の装飾・内容が変わっている");
   if(panelBodyCustomIds(termsBodyTest).length!==0) throw new Error("利用規約パネルにボタンが付いている");
+  const aiBodyTest=aiQuestionPanelBody();
+  if(aiBodyTest.flags!==COMPONENTS_V2_FLAG||aiBodyTest.components[0].type!==17||panelBodyText(aiBodyTest)!==AI_QUESTION_TEXT||panelBodyCustomIds(aiBodyTest).length!==0) throw new Error("AI商品質問パネルの枠・文面が不正");
+  if(!AI_QUESTION_TEXT.startsWith("## 〔🤖〕┊AI商品質問\n\n> 商品についての質問は、こちらで受け付けています。\n> こちらでは、**鯖主のAI**がお答えいたします。")||!AI_QUESTION_TEXT.includes("### 質問できる内容\n- 商品の説明や機能について\n- 価格について\n- 導入方法について")||!AI_QUESTION_TEXT.includes("- 質問は**1日に1人5回まで**です")) throw new Error("AI商品質問パネル文の装飾・内容が変わっている");
   if(Object.keys(TERMS_TARGETS).length!==2||Object.values(TERMS_TARGETS).some(t=>!t.termsChannelId)) throw new Error("利用規約の設置先が不正");
   // 商品チャンネルの商品説明は、元の投稿そのままでボタンなしの枠入りパネル。
   const productDescSample="# ⭐ 商品\n\n> **説明**です。\n\n### 💰 価格：300円";
@@ -3909,6 +3940,26 @@ async function ensurePanelMessage(channelId,savedId,marker,body,altMarkers){
   } else mine=await api("POST","/channels/"+channelId+"/messages",body);
   rememberPanelHash(mine.id,body);
   return mine;
+}
+// AI商品質問チャンネル（本店・2号店）の案内パネルを装飾付きにそろえる。
+// 既存パネルは同じ投稿のまま編集し、客の質問・AIの回答は触らない。
+async function ensureAiQuestionPanels(){
+  await Promise.all(SHOP_GUILD_IDS.map((gid)=>withPanelWork("ai-question-panel:"+gid,async()=>{
+    try{
+      const target=VERIFY_TICKET_TARGETS[gid]; if(!target||!target.aiChannelId) return;
+      if(isDeadPanelChannel(target.aiChannelId)) return;
+      if(!vending.config) vending.config={};
+      if(!isPlainObject(vending.config.aiQuestionPanels)) vending.config.aiQuestionPanels={};
+      const saved=vending.config.aiQuestionPanels[gid]||{};
+      const aHash=panelHashStore();
+      if(saved.aiMessageId&&aHash&&aHash[String(saved.aiMessageId)]===panelBodyHash(aiQuestionPanelBody())) return;
+      const msg=await ensurePanelMessage(target.aiChannelId,saved.aiMessageId,AI_QUESTION_MARKER,aiQuestionPanelBody());
+      vending.config.aiQuestionPanels[gid]={aiChannelId:target.aiChannelId,aiMessageId:msg.id};
+      saveVending();
+      console.log("AI商品質問パネル設置: "+gid+" ai="+msg.id);
+    }catch(e){ console.error("AI商品質問パネル設置失敗 "+gid+":",e.message); }
+  })));
+  if(panelHashesDirty){ panelHashesDirty=false; saveVending(); }
 }
 async function ensureVerifyTicketPanels(){
   await Promise.all(SHOP_GUILD_IDS.map((gid)=>withPanelWork("verify-ticket-panels:"+gid,async()=>{
@@ -9636,7 +9687,7 @@ function connect() {
               result="panel-text overrides="+(panelTextOverrideKeys().join(",")||"none")
                 +" deadPanelChannels="+Object.keys(deadPanelChannelStoreFrom(vending)).length;
             }else if(cmd.action==="panel-refresh"){
-              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),ensureProductDescPanels(true),ensureSupportStatusPanels(),refreshSmmPanels()]);
+              await Promise.all([vendingRefreshPanel(),ensureCouponPanels(),ensureAdminPanels(),ensureVerifyTicketPanels(),ensureTermsPanels(),ensureJissekiPanels(),ensureAiQuestionPanels(),ensureProductDescPanels(true),ensureSupportStatusPanels(),refreshSmmPanels()]);
               result="panels refreshed";
             }else{
               const key=String(cmd.key||"");
@@ -10236,6 +10287,7 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
   setTimeout(()=>ensureVerifyTicketPanels().catch(()=>{}),8000);
   setTimeout(()=>ensureTermsPanels().catch(()=>{}),8500);
   setTimeout(()=>ensureJissekiPanels().catch(()=>{}),8800);
+  setTimeout(()=>ensureAiQuestionPanels().catch(()=>{}),8900);
   setTimeout(()=>ensureProductDescPanels().catch(()=>{}),9200);
   setTimeout(()=>ensureSupportStatusPanels().catch(()=>{}),9600);
   setTimeout(()=>checkSupportTicketsIdle().catch(()=>{}),30000);
