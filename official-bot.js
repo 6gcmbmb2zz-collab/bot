@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-achievement-per-guild-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-achievement-log-link-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -2638,9 +2638,83 @@ if (process.argv.includes("--self-test")) {
   if(JSON.stringify(snsLogPanel).includes("secretname")||JSON.stringify(snsLogPanel).includes("instagram.com")) throw new Error("SNS実績パネルに対象URLが残っている");
   if(snsLogPanel.components[0].components.some(c=>c.type===9)) throw new Error("アバター以外の画像が実績パネルに残っている");
   if(!panelBodyText(snsLogPanel).includes("合計：**400円**")||panelBodyText(snsLogPanel).includes("****")) throw new Error("実績パネルの合計太字が二重になっている");
-  // 既にV2形式のbodyはそのまま通す（アバターThumbnailも消えない）
+  // 既にV2形式のbodyはそのまま通す（アバターThumbnailも消えない。link=nullでボタンなし）
   const v2LogBody=panelContainerBody(["## 🏆 購入実績",{separator:true},{section:"購入者：<@123>",thumbnailUrl:"https://cdn.discordapp.com/embed/avatars/1.png"}],[]);
-  if(JSON.stringify(vendingLogPanelBody(v2LogBody))!==JSON.stringify(v2LogBody)) throw new Error("V2形式の実績ログがそのまま通っていない");
+  if(JSON.stringify(vendingLogPanelBody(v2LogBody,null))!==JSON.stringify(v2LogBody)) throw new Error("V2形式の実績ログがそのまま通っていない");
+  // リンクボタンは枠の中、区切り線の後ろに1つだけ（dev-bot「自販機を見る」と同じ形）
+  const logLinkBtn=(panel)=>{ const inner=panel.components[0].components; const last=inner[inner.length-1];
+    return {inner,last,btn:last&&last.type===1&&Array.isArray(last.components)?last.components[0]:null,
+      before:inner[inner.length-2]}; };
+  const logPanelLink=logLinkBtn(logPanel);
+  if(logPanel.components.length!==1||!logPanelLink.btn||logPanelLink.btn.type!==2||logPanelLink.btn.style!==5
+    ||logPanelLink.btn.label!=="公式サイトを見る"||logPanelLink.btn.url!=="https://ipahanbai.dpdns.org/"
+    ||!logPanelLink.before||logPanelLink.before.type!==14) throw new Error("実績パネルのリンクボタン（公式サイト・区切り線の後ろ）が不正");
+  const machineLogPanel=vendingLogPanelBody({embeds:[{title:"自販機ログ（本店）",color:0x8F8CC3,fields:[
+    {name:"注文番号",value:"99"},{name:"合計",value:"300円"}],timestamp:"2027-01-01T15:30:00.000Z"}]},
+    {label:"自販機を見る",url:"https://discord.com/channels/1543966492549320707/1587001852271009937"});
+  const machineLink=logLinkBtn(machineLogPanel);
+  if(!machineLink.btn||machineLink.btn.label!=="自販機を見る"
+    ||machineLink.btn.url!=="https://discord.com/channels/1543966492549320707/1587001852271009937"
+    ||machineLink.before.type!==14
+    ||machineLink.inner.filter(c=>c.type===1).length!==1) throw new Error("実績パネルのリンクボタン（自販機を見る）が不正");
+  // 許可外URL（SNS対象URL・他鯖チャンネル・ラベル不一致）はボタンにならない
+  for(const badLink of [
+    {label:"自販機を見る",url:"https://instagram.com/secretname"},
+    {label:"公式サイトを見る",url:"https://instagram.com/secretname"},
+    {label:"自販機を見る",url:"https://discord.com/channels/9999999999999999999/1587001852271009937"},
+    {label:"開く",url:"https://ipahanbai.dpdns.org/"},
+  ]){
+    const badPanel=vendingLogPanelBody({embeds:[{title:"自販機ログ（SNS拡散・本店）",fields:[{name:"商品",value:"対象URL：https://instagram.com/secretname"}]}]},badLink);
+    if(JSON.stringify(badPanel).includes("secretname")||JSON.stringify(badPanel).includes("instagram.com")
+      ||badPanel.components[0].components.some(c=>c.type===1)) throw new Error("実績パネルのボタンURLに対象URL等が入っている: "+badLink.url);
+  }
+  // リンク先の決め方：公式サイト注文→公式サイト／SNS拡散→その店のSNS自販機／
+  // 通常→買われたカテゴリの自販機→全体パネル／特定できない→公式サイト
+  const linkCfgMain={logChannelId:"1581248595582124046",panelChannelId:"1587000000000000001",
+    panelChannels:{"Discord系":{channelId:"1587001852271009937"},"アプリ":{channelId:"1587000000000000002"}}};
+  const linkSmmPanel={channelId:"1587000000000000003"};
+  const linkUrl=(x)=>x.label+" "+x.url;
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（公式サイト・本店）",linkCfgMain,linkSmmPanel))
+      !=="公式サイトを見る https://ipahanbai.dpdns.org/") throw new Error("実績リンク（公式サイト注文）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（SNS拡散・本店）",linkCfgMain,linkSmmPanel))
+      !=="自販機を見る https://discord.com/channels/1543966492549320707/1587000000000000003") throw new Error("実績リンク（SNS拡散）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（SNS拡散・本店）",linkCfgMain,null))
+      !=="公式サイトを見る https://ipahanbai.dpdns.org/") throw new Error("実績リンク（SNS拡散・パネル未設定）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（本店）",linkCfgMain,linkSmmPanel,{categories:["Discord系"]}))
+      !=="自販機を見る https://discord.com/channels/1543966492549320707/1587001852271009937") throw new Error("実績リンク（カテゴリ自販機）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（本店）",linkCfgMain,linkSmmPanel,{channelId:"1587000000000000002"}))
+      !=="自販機を見る https://discord.com/channels/1543966492549320707/1587000000000000002") throw new Error("実績リンク（買われた自販機チャンネル）が不正");
+  // 注文チケット等の未知チャンネルは受け付けず、カテゴリ→全体パネルへ落とす
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（追加注文・本店）",linkCfgMain,linkSmmPanel,
+      {channelId:"1587000000000000999",categories:["アプリ"]}))
+      !=="自販機を見る https://discord.com/channels/1543966492549320707/1587000000000000002") throw new Error("実績リンク（チケットチャンネル除外）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","🎉 実績報告フォーム（本店）",linkCfgMain,linkSmmPanel))
+      !=="自販機を見る https://discord.com/channels/1543966492549320707/1587000000000000001") throw new Error("実績リンク（全体パネル）が不正");
+  if(linkUrl(vendingLogLinkFor("1582929983246967015","自販機ログ（2号店）",
+      {logChannelId:"1582970847658909876",panelChannelId:"1587001857476268114"},null))
+      !=="自販機を見る https://discord.com/channels/1582929983246967015/1587001857476268114") throw new Error("実績リンク（2号店）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","注文キャンセル（本店）",{logChannelId:"1581248595582124046"},null))
+      !=="公式サイトを見る https://ipahanbai.dpdns.org/") throw new Error("実績リンク（特定できない時）が不正");
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","注文キャンセル（本店）",linkCfgMain,linkSmmPanel,{site:true}))
+      !=="公式サイトを見る https://ipahanbai.dpdns.org/"
+    ||linkUrl(vendingLogLinkFor("1543966492549320707","注文キャンセル（本店）",linkCfgMain,linkSmmPanel,{smm:true}))
+      !=="自販機を見る https://discord.com/channels/1543966492549320707/1587000000000000003") throw new Error("実績リンク（キャンセルhint）が不正");
+  // 実績チャンネル自身が全体パネル設定になっていても、そこへは飛ばさない
+  if(linkUrl(vendingLogLinkFor("1543966492549320707","自販機ログ（本店）",
+      {logChannelId:"1581248595582124046",panelChannelId:"1581248595582124046"},null))
+      !=="公式サイトを見る https://ipahanbai.dpdns.org/") throw new Error("実績リンク（実績チャンネル自身）が不正");
+  // V2形式へもボタンは1つだけ付き、再通過・外部リンクボタンでも対象URLは残らない
+  const v2Linked=vendingLogPanelBody(v2LogBody,{label:"自販機を見る",url:"https://discord.com/channels/1543966492549320707/1587001852271009937"});
+  const v2Relinked=vendingLogPanelBody(v2Linked,{label:"自販機を見る",url:"https://discord.com/channels/1543966492549320707/1587001852271009937"});
+  if(v2Relinked.components[0].components.filter(c=>c.type===1).length!==1
+    ||logLinkBtn(v2Relinked).btn.url!=="https://discord.com/channels/1543966492549320707/1587001852271009937"
+    ||!panelBodyText(v2Relinked).includes("購入者：<@123>")) throw new Error("V2実績パネルのリンクボタンが重複/欠落している");
+  const v2Foreign=panelContainerBody(["## 🏆 購入実績"],
+    [{type:1,components:[{type:2,style:5,label:"開く",url:"https://instagram.com/secretname"}]}]);
+  const v2Cleaned=vendingLogPanelBody(v2Foreign);
+  if(JSON.stringify(v2Cleaned).includes("secretname")||JSON.stringify(v2Cleaned).includes("instagram.com")
+    ||v2Cleaned.components[0].components.filter(c=>c.type===1).length!==1
+    ||logLinkBtn(v2Cleaned).btn.url!=="https://ipahanbai.dpdns.org/") throw new Error("V2実績パネルに外部リンクボタンが残っている");
   // 実績は買われた鯖だけへ出す（本店の分を2号店へ、2号店の分を本店へ出さない。不明は出さない）
   const logGuilds={"1543966492549320707":{logChannelId:"1581248595582124046"},"1582929983246967015":{logChannelId:"1582970847658909876"}};
   if(JSON.stringify(vendingLogTargetChannelIds("1543966492549320707",logGuilds))!==JSON.stringify(["1581248595582124046"])) throw new Error("実績の出し先（本店）が不正");
@@ -8942,13 +9016,89 @@ function sanitizeVendingLogBody(body){
   };
   return walk(copy,"");
 }
+// 実績パネルのリンクボタン（dev-bot自販機実績の「自販機を見る」と同じ形：
+// 枠の中、区切り線の後ろにリンクボタン1つ）。ボタンURLは許可した2種類だけに
+// 限る（公式サイト／本店・2号店のチャンネル）。呼び出し側や明細にSNS対象URL等が
+// 紛れていても、ボタンURLには絶対に入らない。
+function vendingLogLinkButton(link){
+  if(!link||typeof link!=="object") return null;
+  const label=String(link.label||""), url=String(link.url||"");
+  const siteOk=label==="公式サイトを見る"&&url===WEB_ORDER_SITE_ORIGIN+"/";
+  const channelOk=label==="自販機を見る"
+    &&new RegExp("^https://discord\\.com/channels/("+SHOP_GUILD_IDS.join("|")+")/\\d{15,20}$").test(url);
+  if(!siteOk&&!channelOk) return null;
+  return {type:1,components:[{type:2,style:5,label,url}]};
+}
+function vendingLogSiteLink(){ return {label:"公式サイトを見る",url:WEB_ORDER_SITE_ORIGIN+"/"}; }
+function vendingLogChannelLink(guildId,channelId,cfg){
+  const gid=String(guildId||""), cid=String(channelId||"");
+  if(!isShopGuild(gid)||!/^\d{15,20}$/.test(cid)) return null;
+  if(cfg&&String(cfg.logChannelId||"")===cid) return null; // 実績チャンネル自身へは飛ばさない
+  if(isDeadPanelChannel(cid)) return null;
+  return {label:"自販機を見る",url:"https://discord.com/channels/"+gid+"/"+cid};
+}
+// リンク先は、その店で買える場所にする。
+// 公式サイト注文は公式サイト、SNS拡散はその店のSNS拡散自販機チャンネル、
+// 通常・追加・キャンセルは買われたカテゴリの自販機チャンネル（hint.categories）
+// →全体自販機パネル（panelChannelId）の順。特定できない時は公式サイト。
+// hint.channelIdは、既知のパネルチャンネルの時だけ受け付ける（注文チケット等の
+// 非公開チャンネルへのリンクを実績へ出さない）。
+function vendingLogLinkFor(sourceGuildId,title,cfg,smmPanel,hint){
+  const gid=String(sourceGuildId||""), t=String(title||""), h=hint&&typeof hint==="object"?hint:{};
+  if(h.site||t.includes("公式サイト")) return vendingLogSiteLink();
+  if(h.smm||t.includes("SNS拡散")){
+    return vendingLogChannelLink(gid,smmPanel&&smmPanel.channelId,cfg)||vendingLogSiteLink();
+  }
+  const panelChannels=(cfg&&cfg.panelChannels&&typeof cfg.panelChannels==="object")?cfg.panelChannels:{};
+  const knownChannelIds=new Set([cfg&&cfg.panelChannelId,
+    ...Object.values(panelChannels).map(pc=>pc&&pc.channelId),
+    smmPanel&&smmPanel.channelId].filter(Boolean).map(String));
+  if(h.channelId&&knownChannelIds.has(String(h.channelId))){
+    const byChannel=vendingLogChannelLink(gid,h.channelId,cfg);
+    if(byChannel) return byChannel;
+  }
+  for(const cat of (Array.isArray(h.categories)?h.categories:[])){
+    const pc=panelChannels[String(cat||"")];
+    const byCat=vendingLogChannelLink(gid,pc&&pc.channelId,cfg);
+    if(byCat) return byCat;
+  }
+  return vendingLogChannelLink(gid,cfg&&cfg.panelChannelId,cfg)||vendingLogSiteLink();
+}
 // 実績ログ（Embed形式）を枠入りパネル（Components V2 Container）へ変換する。
 // 卵の卵でdev-botが出している自販機実績と同じ形：見出し・区切り線・本文行、
 // 合計／価格は一番下で太字。title・fields・color・timestamp・thumbnailは落とさない。
-// 既にV2形式のbodyはそのまま通す。入口で必ずsanitizeし、対象URLは残さない。
-function vendingLogPanelBody(body){
+// 枠の中の最後に、区切り線＋リンクボタン（自販機を見る／公式サイトを見る）を入れる。
+// link省略時は公式サイト、link=nullの時だけボタンなし。
+// 既にV2形式のbodyは本文そのまま通し、ボタンだけ末尾へ足す（重複させない）。
+// 入口で必ずsanitizeし、対象URLは残さない（sanitizeはリンクボタンのurlも外すため、
+// ボタンはsanitizeの後で、許可リストを通したものだけを付ける）。
+function vendingLogPanelBody(body,link){
   body=sanitizeVendingLogBody(body);
-  if(((Number(body.flags)||0)&COMPONENTS_V2_FLAG)&&Array.isArray(body.components)&&body.components.length) return body;
+  const linkRow=vendingLogLinkButton(link===undefined?vendingLogSiteLink():link);
+  if(((Number(body.flags)||0)&COMPONENTS_V2_FLAG)&&Array.isArray(body.components)&&body.components.length){
+    const container=body.components.find(c=>c&&c.type===17&&Array.isArray(c.components));
+    if(container){
+      // sanitizeでurlが外れたリンクボタンはDiscordが弾くので、行ごと外してから付け直す
+      container.components=container.components.map(c=>{
+        if(c&&c.type===1&&Array.isArray(c.components)){
+          const kept=c.components.filter(b=>!(b&&b.type===2&&b.style===5&&!b.url));
+          return kept.length?{...c,components:kept}:null;
+        }
+        return c;
+      }).filter(Boolean);
+      while(container.components.length&&container.components[container.components.length-1].type===14)
+        container.components.pop();
+    }
+    if(linkRow&&container){
+      const already=container.components.some(c=>c&&c.type===1&&Array.isArray(c.components)
+        &&c.components.some(b=>b&&b.type===2&&b.style===5&&b.url===linkRow.components[0].url));
+      if(!already){
+        if(container.components.length) container.components.push({type:14,divider:true,spacing:1});
+        container.components.push(linkRow);
+      }
+    }
+    return body;
+  }
   const embeds=Array.isArray(body.embeds)?body.embeds.filter(e=>e&&typeof e==="object"):[];
   const chunks=[];
   if(body.content) chunks.push(String(body.content));
@@ -8997,7 +9147,8 @@ function vendingLogPanelBody(body){
     }
   }
   if(!chunks.length) chunks.push("## 🏆 自販機ログ");
-  return panelContainerBody(chunks,[],{accentColor:accentColor==null?PANEL_ACCENT_COLOR:accentColor,allowed_mentions:{parse:[]}});
+  // panelContainerBodyが本文とボタン行の間に区切り線を入れる（dev-botと同じ形）
+  return panelContainerBody(chunks,linkRow?[linkRow]:[],{accentColor:accentColor==null?PANEL_ACCENT_COLOR:accentColor,allowed_mentions:{parse:[]}});
 }
 // 実績は買われた鯖の実績チャンネルだけへ出す（本店の分は本店、2号店の分は2号店）。
 // 買われた鯖が不明な分は、別の鯖の実績へは出さない。
@@ -9005,9 +9156,13 @@ function vendingLogTargetChannelIds(sourceGuildId, guilds){
   const cfg=sourceGuildId&&guilds?guilds[String(sourceGuildId)]:null;
   return cfg&&cfg.logChannelId?[String(cfg.logChannelId)]:[];
 }
-async function postVendingLogAll(body, sourceGuildId){
-  body=vendingLogPanelBody(body);
+async function postVendingLogAll(body, sourceGuildId, hint){
   normalizeVending();
+  const title=((body&&Array.isArray(body.embeds)&&body.embeds[0]&&body.embeds[0].title)||"");
+  const cfg=vending.guilds[String(sourceGuildId||"")]||null;
+  const smmPanel=(vending.config&&vending.config.smm&&vending.config.smm.panels
+    &&vending.config.smm.panels[String(sourceGuildId||"")])||null;
+  body=vendingLogPanelBody(body,vendingLogLinkFor(sourceGuildId,title,cfg,smmPanel,hint));
   const ids=vendingLogTargetChannelIds(sourceGuildId, vending.guilds);
   await Promise.all(ids.map(async (id) => { try{ await api("POST","/channels/"+id+"/messages",{...body,allowed_mentions:{parse:[]}}); }catch(e){ console.error("ログ投稿失敗",id,e.message); } }));
 }
@@ -9095,7 +9250,8 @@ async function handleVendingPayModal(d) {
     vendingSelections.delete(userId); stockReservations.delete(sel.checkoutId);
     if(!existing.isTest) await postVendingLogAll({embeds:[{title:"自販機ログ（追加注文・"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
       {name:"注文番号",value:String(existing.id),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
-      {name:"追加商品",value:addLines.join("\n").slice(0,1024)},{name:"更新後の合計",value:existing.price+"円",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
+      {name:"追加商品",value:addLines.join("\n").slice(0,1024)},{name:"更新後の合計",value:existing.price+"円",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id,
+      {channelId:sel.fromChannelId,categories:entries.map(e=>e.p.category)});
     await replyInteraction(d,{content:"追加注文を受け付けました。更新後の合計は"+existing.price+"円です。"});
     return;
   }
@@ -9138,7 +9294,8 @@ async function handleVendingPayModal(d) {
   }
   if(!isTest) await postVendingLogAll({embeds:[{title:"自販機ログ（"+storeNameFor(d.guild_id)+"）",color:0x8F8CC3,fields:[
     {name:"注文番号",value:String(orderId),inline:true},{name:"購入者",value:"<@"+userId+">",inline:true},
-    {name:"商品",value:itemLines.join("\n").slice(0,1024)},{name:"合計",value:total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id);
+    {name:"商品",value:itemLines.join("\n").slice(0,1024)},{name:"合計",value:total+"円（"+(sel.payType==="lite"?"PayPayマネーライト":"PayPayマネー")+"）",inline:true}],timestamp:new Date().toISOString()}]},d.guild_id,
+    {channelId:sel.fromChannelId,categories:entries.map(e=>e.p.category)});
   await replyInteraction(d,{content:"注文を受け付けました → <#"+ch.id+"> でお待ちください。"});
 }
 
@@ -9515,7 +9672,9 @@ async function handleVendingCancel(d) {
   if(wasEverPaid) revertPendingOrder(o);
   else { releaseCouponReservation(o); o.status="cancelled"; o.pendingAmount=0; o.pendingSince=null; }
   if(!saveVending()){ vending.orders[o.id]=cancelBackup; await replyInteraction(d,{content:"保存に失敗したためキャンセルを止めました。もう一度押してください。"}); return; }
-  if(!o.isTest) await postVendingLogAll({embeds:[{title:(wasEverPaid?"追加注文キャンセル":"注文キャンセル")+"（"+storeNameFor(o.guildId)+"）",color:0xED4245,fields:[{name:"注文番号",value:String(o.id),inline:true},{name:"購入者",value:"<@"+o.userId+">",inline:true}],timestamp:new Date().toISOString()}]},o.guildId);
+  if(!o.isTest) await postVendingLogAll({embeds:[{title:(wasEverPaid?"追加注文キャンセル":"注文キャンセル")+"（"+storeNameFor(o.guildId)+"）",color:0xED4245,fields:[{name:"注文番号",value:String(o.id),inline:true},{name:"購入者",value:"<@"+o.userId+">",inline:true}],timestamp:new Date().toISOString()}]},o.guildId,
+    o.source==="web"?{site:true}:(o.smm||(Array.isArray(o.smmOrders)&&o.smmOrders.length))?{smm:true}
+    :{categories:[...new Set([...(o.itemSnapshots||[]).map(x=>x&&x.id),...(o.productIds||[])].map(id=>(vending.products[id]||{}).category).filter(Boolean))]});
   await api("POST","/channels/"+o.channelId+"/messages",ticketPanelBody(wasEverPaid?"追加注文はキャンセルされました。入金済みの注文はそのままです。":"この注文はキャンセルされました。")).catch(()=>{});
   await replyInteraction(d,{content:wasEverPaid?"追加注文だけキャンセルしたよ。":"注文"+o.id+"をキャンセルしたよ。"});
 }
