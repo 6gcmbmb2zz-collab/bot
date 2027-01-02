@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-jisseki-form-mirror-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-giveaway-admin-panel-v2-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1024,9 +1024,14 @@ function vendingPaymentSectionText(opts){
     +"\n\n金額は確認できるので、不正があった場合、BAN等の対応をします。";
 }
 function adminPanelComponents(){return [
+{text:"-# 🟢 対応状況"},
 {type:1,components:[{type:2,style:3,label:"〇 対応できます",custom_id:"admin-support-status:available"},{type:2,style:4,label:"✕ 対応できません",custom_id:"admin-support-status:unavailable"}]},
+{text:"-# 💤 対応できない理由"},
 {type:1,components:[{type:2,style:2,label:"学校",custom_id:"admin-support-status:school"},{type:2,style:2,label:"お風呂",custom_id:"admin-support-status:bath"},{type:2,style:2,label:"用事",custom_id:"admin-support-status:errand"},{type:2,style:2,label:"寝ます",custom_id:"admin-support-status:sleep"}]},
-{type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"永久更新対象外一覧",custom_id:"vending-permex-list"},{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
+{text:"-# 📢 お知らせ・一覧"},
+{type:1,components:[{type:2,style:1,label:"お知らせ",custom_id:"admin-announcement"},{type:2,style:2,label:"永久更新対象外一覧",custom_id:"vending-permex-list"}]},
+{text:"-# 🔧 パネル更新"},
+{type:1,components:[{type:2,style:2,label:"運営パネル更新",custom_id:"admin-panel-update"}]}];}
 // 導入①②・PC・VPNはボタンが多すぎるためチケット内パネルからは削除済み（2026-12-31）。
 // リンクは /panel の単独パネルに加え、自販機注文・チケット開設時のパネルにも戻す（2026-12-31）。
 // 旧リンクボタンと custom_id を分けるので、/kousin で古いリンクだけ外して新しいリンクに替える。
@@ -2280,7 +2285,7 @@ const GUIDE_BUTTON_SHOP_ONLY_MESSAGE="このガイドボタンは、本店・2�
 function guideGuildAllowed(guildId){ return isOwnShopGuild(guildId); }
 
 if (process.argv.includes("--self-test")) {
-  const buttons=adminPanelComponents().flatMap(row=>row.components);
+  const buttons=adminPanelComponents().flatMap(row=>row.components||[]);
   if (sanitizeHealthText("err https://paypay.ne.jp/x a@b.com 123456789012345678 token=abc").includes("paypay")) throw new Error("health伏せ処理が不正");
   const hp = healthLog.payload();
   if (!hp.ok || typeof hp.restartCount !== "number" || !Array.isArray(hp.recentErrors)) throw new Error("health payloadが不正");
@@ -2608,7 +2613,7 @@ if (process.argv.includes("--self-test")) {
     if(innerTypes[0]!==10) throw new Error(panelName+"パネルの本文が枠の中にない");
     if(firstId&&panelBodyCustomIds(panelBody)[0]!==firstId) throw new Error(panelName+"パネルのボタンcustom_idが変わっている");
     const panelText=panelBodyText(panelBody);
-    if(!panelText||(!["認証","チケット作成","実績報告","SNS拡散説明"].includes(panelName)&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
+    if(!panelText||(!["認証","チケット作成","実績報告","SNS拡散説明","運営","クーポン・抽選"].includes(panelName)&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
     if(panelText.length>4000) throw new Error(panelName+"パネル本文が4000字を超えている");
   }
   if(!panelBodyText(smmDescriptionBody([])).includes("準備中")||panelBodyText(smmDescriptionBody([])).includes("手数料込み")) throw new Error("SNS拡散説明に手数料込み表記がある");
@@ -2673,18 +2678,20 @@ if (process.argv.includes("--self-test")) {
   backfillCouponExpiries(expiryStore,5000); backfillCouponExpiries(expiryStore,999999);
   if(expiryStore["DEV-UNKNOWN"].expiresAt!==5000+30*couponDayMs||expiryStore["DEV-KNOWN"].expiresAt!==1000+30*couponDayMs||expiryStore["DEV-SET"].expiresAt!==123) throw new Error("既存クーポンの有効期限移行が不正");
   if(couponExpiryDateLabel(Date.UTC(2026,0,30,15,0))!=="2026年1月31日") throw new Error("クーポン有効期限表示が不正");
-  const giveawayTestBody=giveawayBody({prize:"テスト賞品",winners:1,entries:[],endsAt:Date.now()+60000,ended:false,winnerIds:[],coupon:{type:"yen",value:100}});
-  if(giveawayTestBody.content!=="@everyone"||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
+  const giveawayTestBody=giveawayBody({prize:"テスト賞品",winners:1,entries:[],endsAt:Date.now()+60000,ended:false,winnerIds:[],coupon:{type:"yen",value:100}},"123456789012345678");
+  if(giveawayTestBody.flags!==COMPONENTS_V2_FLAG||"content" in giveawayTestBody||"embeds" in giveawayTestBody||!panelBodyText(giveawayTestBody).startsWith("@everyone")||JSON.stringify(giveawayTestBody.allowed_mentions)!==JSON.stringify({parse:["everyone"]})) throw new Error("抽選投稿の@everyoneメンションが不正");
+  if(giveawayTestBody.components.length!==1||giveawayTestBody.components[0].type!==17||!panelBodyCustomIds(giveawayTestBody).includes("giveaway-join:123456789012345678")||!panelBodyCustomIds(giveawayTestBody).includes("giveaway-cancel:123456789012345678")) throw new Error("抽選ボタンが枠の中にない");
+  if(!panelBodyText(giveawayTestBody).includes("# 🎉 抽選")||!panelBodyText(giveawayTestBody).includes("**賞品：テスト賞品**")) throw new Error("抽選パネルの文字装飾が不正");
   if(!COMMANDS.some(c=>c.name==="giveaway-cancel"&&c.default_member_permissions==="8")) throw new Error("抽選取消コマンドがない");
   const giveawayCancelComponents=giveawayComponents("123456789012345678",{ended:false,cancelled:false})[0].components;
   if(!giveawayCancelComponents.some(b=>b.custom_id==="giveaway-cancel:123456789012345678")||!giveawayCancelComponents.some(b=>b.custom_id==="giveaway-join:123456789012345678"&&!b.disabled)) throw new Error("抽選取消ボタンがない");
   const giveawayCancelledComponents=giveawayComponents("123456789012345678",{ended:true,cancelled:true})[0].components;
   if(giveawayCancelledComponents.some(b=>b.custom_id.startsWith("giveaway-cancel:"))||!giveawayCancelledComponents[0].disabled||giveawayCancelledComponents[0].label!=="抽選は取り消されました") throw new Error("抽選取消後のボタン表示が不正");
-  const giveawayCancelledBody=giveawayBody({prize:"テスト賞品",winners:1,entries:["111"],endsAt:Date.now()+60000,ended:true,cancelled:true,winnerIds:[],coupon:{type:"yen",value:100}});
-  if(!giveawayCancelledBody.embeds[0].footer.text.includes("取り消されました")||giveawayCancelledBody.embeds[0].fields.some(f=>f.value.includes("<@111>"))) throw new Error("抽選取消後の表示が不正");
-  if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
-  if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-lottery-create")) throw new Error("単店抽選ボタンが消えている");
-  if(!couponPanelComponents()[0].components.some(b=>b.custom_id==="coupon-winners-check"&&b.label==="当選クーポン確認")) throw new Error("当選クーポン確認ボタンがない");
+  const giveawayCancelledBody=giveawayBody({prize:"テスト賞品",winners:1,entries:["111"],endsAt:Date.now()+60000,ended:true,cancelled:true,winnerIds:[],coupon:{type:"yen",value:100}},"123456789012345678");
+  if(!panelBodyText(giveawayCancelledBody).includes("取り消されました")||panelBodyText(giveawayCancelledBody).includes("<@111>")) throw new Error("抽選取消後の表示が不正");
+  if(!couponPanelComponents().flatMap(r=>r.components||[]).some(b=>b.custom_id==="coupon-lottery-both-create"&&b.label==="両店抽選を作成")) throw new Error("両店抽選ボタンがない");
+  if(!couponPanelComponents().flatMap(r=>r.components||[]).some(b=>b.custom_id==="coupon-lottery-create")) throw new Error("単店抽選ボタンが消えている");
+  if(!couponPanelComponents().flatMap(r=>r.components||[]).some(b=>b.custom_id==="coupon-winners-check"&&b.label==="当選クーポン確認")) throw new Error("当選クーポン確認ボタンがない");
   if(!staleConfirmButtonMessage(1000).includes("再抽選")||!staleConfirmButtonMessage(1000).includes("1000円")||staleConfirmButtonMessage(1000).includes("だよ")) throw new Error("古い入金確認ボタンの案内が不正");
   if(zeroTotalPaymentNote(0).includes("割引")||!zeroTotalPaymentNote(300).includes("クーポンで全額割引")) throw new Error("合計0円の案内が不正");
   if(!GUIDE_BUTTON_CUSTOMER_MESSAGE.includes("運営が導入ガイドを投稿")||!GUIDE_BUTTON_CUSTOMER_MESSAGE.includes("お声がけください")) throw new Error("ガイドボタンの客向け案内が不正");
@@ -3668,7 +3675,7 @@ async function handleCreateForum(d) {
 
 function adminPanelBody(){
   return panelContainerBody(
-    panelTextOverride("admin")||"運営パネル\n\n対応状況の切り替えと、お知らせの投稿を行う運営用パネルです。\n\n対応状況\nボタンで現在の対応状況を切り替えます。両店に反映されます。\n\nお知らせ\n両店のお知らせチャンネルへ投稿します。\n\n永久更新対象外一覧\n永久更新の対象外になっている商品の一覧を表示します。",
+    panelTextOverride("admin")||"# 👑 運営パネル ✨\n\n> 対応状況の切り替えと、お知らせの投稿を行う運営用パネルです。\n\n## 🟢 対応状況\nボタンで現在の対応状況を切り替えます。両店に反映されます。\n\n## 📢 お知らせ\n両店のお知らせチャンネルへ投稿します。\n\n## 📋 永久更新対象外一覧\n永久更新の対象外になっている商品の一覧を表示します。",
     adminPanelComponents());
 }
 async function handleAdminPanelUpdate(d){if(!isAdmin(d)){await replyInteraction(d,{content:"管理者だけができるよ。"});return;}
@@ -6563,24 +6570,36 @@ function scheduleGiveawayEnd(messageId) {
     finishGiveaway(messageId).catch((e) => console.error("抽選の終了に失敗:", e.message));
   }, wait));
 }
-function giveawayBody(g) {
+function giveawayBody(g, messageId) {
   const endUnix = Math.floor(g.endsAt / 1000);
-  const fields = [
-    { name: "当選者", value: g.winners + "人", inline: true },
-    { name: "参加者", value: g.entries.length + "人", inline: true },
-    { name: "締め切り", value: "<t:" + endUnix + ":F>（<t:" + endUnix + ":R>）" },
+  const lines = [
+    "@everyone",
+    "# 🎉 抽選 ✨",
+    "",
+    "## 🎁 賞品",
+    "> **賞品：" + g.prize + "**",
   ];
+  if (g.coupon) lines.push("> 当選者にはクーポンをDMでお送りします。");
+  lines.push("", "## 👥 当選者・参加者",
+    "**当選者：" + g.winners + "人**",
+    "**参加者：" + g.entries.length + "人**",
+    "", "## ⏰ 締め切り",
+    "<t:" + endUnix + ":F>（<t:" + endUnix + ":R>）");
   if (g.ended && !g.cancelled) {
-    fields.push({ name: "当選者", value: g.winnerIds && g.winnerIds.length
-      ? g.winnerIds.map((id) => "<@" + id + ">").join(" ")
-      : "参加者がいなかったため、当選者はいません。" });
+    lines.push("", "## 🏆 当選者",
+      g.winnerIds && g.winnerIds.length
+        ? g.winnerIds.map((id) => "<@"+id+">").join(" ")
+        : "参加者がいなかったため、当選者はいません。");
   }
+  lines.push("", g.cancelled
+    ? "⚠️ **この抽選は取り消されました。当選処理は行われません。**"
+    : g.ended ? "⚠️ **この抽選は終了しました。**"
+    : "👇 **下のボタンで参加できます。もう一度押すと参加を取り消せます。**");
   // 投稿時に@everyoneで知らせる。参加・終了時の編集（refresh）では再通知されない。
-  return { content: "@everyone", embeds: [{ title: "🎉 抽選", color: PANEL_EMBED_COLOR,
-    description: "**賞品：" + g.prize + "**" + (g.coupon ? "\n当選者にはクーポンをDMでお送りします。" : ""),
-    fields,
-    footer: { text: g.cancelled ? "この抽選は取り消されました。当選処理は行われません。" : g.ended ? "この抽選は終了しました。" : "下のボタンで参加できます。もう一度押すと参加を取り消せます。" } }],
-    allowed_mentions: { parse: ["everyone"] } };
+  // ボタンは枠の中。messageIdが無い初回投稿だけボタンなしで出し、直後のrefreshで付ける。
+  return panelContainerBody(lines.join("\n"),
+    messageId ? giveawayComponents(messageId, g) : [],
+    { allowed_mentions: { parse: ["everyone"] } });
 }
 function giveawayComponents(messageId, state) {
   const ended = !!(state && typeof state === "object" ? state.ended : state);
@@ -6619,14 +6638,14 @@ async function refreshGiveawayMessage(messageId) {
     for (const c of g.channels) {
       if (!c.messageId) continue;
       await api("PATCH", "/channels/" + c.channelId + "/messages/" + c.messageId,
-        Object.assign(giveawayBody(g), { components: giveawayComponents(c.messageId, g) }))
+        giveawayBody(g, c.messageId))
         .catch((e) => { if(!String(e.message).includes("Unknown Message")) console.error("抽選メッセージ更新に失敗:", e.message); });
     }
     return;
   }
   if(!isShopGuild(g.guildId)) return;
   await api("PATCH", "/channels/" + g.channelId + "/messages/" + messageId,
-    Object.assign(giveawayBody(g), { components: giveawayComponents(messageId, g) }));
+    giveawayBody(g, messageId));
 }
 async function finishGiveaway(messageId) {
   const found = findGiveaway(messageId);
@@ -6884,15 +6903,20 @@ function consumeCoupon(order){
   const c=couponStore()[order.couponCode];
   if(c&&String(c.reservedOrderId)===String(order.id)){ c.usedAt=Date.now(); c.usedBy=order.userId; c.usedOrderId=order.id; c.reservedOrderId=null; c.reservedBy=null; }
 }
-function couponPanelComponents(){return [{type:1,components:[
+function couponPanelComponents(){return [
+{text:"-# 🎉 抽選"},
+{type:1,components:[
   {type:2,style:1,label:"抽選を作成",custom_id:"coupon-lottery-create"},
   {type:2,style:1,label:"両店抽選を作成",custom_id:"coupon-lottery-both-create"},
+]},
+{text:"-# 🎟️ クーポン"},
+{type:1,components:[
   {type:2,style:3,label:"クーポン生成",custom_id:"coupon-create"},
   {type:2,style:2,label:"当選クーポン確認",custom_id:"coupon-winners-check"},
 ]}];}
 function couponPanelBody(){
   return panelContainerBody(
-    panelTextOverride("coupon")||COUPON_PANEL_MARKER+"\n\nクーポンの配布と生成を行う運営用パネルです。\n\n抽選を作成\nこの店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。\n\n両店抽選を作成\n本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。\n\nクーポン生成\n金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。\n\n当選クーポン確認\n当選者・コード・DM送信状況を運営だけに見える形で確認します。\nDMを送れなかった当選者へは、チケットでコードをお渡しください。\n\n抽選を取り消す\n抽選投稿の「抽選を取り消す（運営のみ）」ボタン、または /giveaway-cancel で取り消せます。\n取消後は当選処理・結果投稿・クーポンDMは行われません。\n\nクーポンは自販機のカート画面で入力できます。",
+    panelTextOverride("coupon")||"# 🎁 "+COUPON_PANEL_MARKER+" ✨\n\n> クーポンの配布と生成を行う運営用パネルです。\n\n## 🎉 抽選を作成\nこの店の配布チャンネルに抽選を出します。\n当選者へクーポンをDMで送ります。\n\n## 🎉 両店抽選を作成\n本店・2号店の配布チャンネルへ同じ抽選を出します。\n参加・当選は両店共通です。\n\n## 🎟️ クーポン生成\n金額引き／割合引きのクーポンを生成します。\n1回使い切り・両店共通・有効期限30日です。\n\n## 🔍 当選クーポン確認\n当選者・コード・DM送信状況を運営だけに見える形で確認します。\nDMを送れなかった当選者へは、チケットでコードをお渡しください。\n\n## ⚠️ 抽選を取り消す\n抽選投稿の「抽選を取り消す（運営のみ）」ボタン、または /giveaway-cancel で取り消せます。\n取消後は当選処理・結果投稿・クーポンDMは行われません。\n\n**クーポンは自販機のカート画面で入力できます。**",
     couponPanelComponents());
 }
 async function findShopChannel(guildId,bareName){
