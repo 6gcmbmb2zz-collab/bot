@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-dev-access-both-shops-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-shop-member-api-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -268,6 +268,11 @@ const DEV_ACCESS_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, DEV_GUILD_ID
 function devAccessShouldGrant(state){
   const s = state || {};
   return !s.isBot && !!s.inMain && !!s.inSecond && !!s.inDev && !s.hasRole;
+}
+// 両店参加判定API（GET /api/shop-member）用。参加可否だけを返し、メンバー情報は出さない。
+function isValidShopMemberUserId(userId){ return /^\d{15,20}$/.test(String(userId || "")); }
+function shopMemberStatus(inMain, inSecond){
+  return { inMain: !!inMain, inSecond: !!inSecond, both: !!inMain && !!inSecond };
 }
 // devメンバー一覧から、両店参加済み・ロールなし・botでない人のユーザーIDを拾う（起動時走査用）。
 function devAccessCandidateUserIds(devMembers, mainUserIds, secondUserIds){
@@ -1998,6 +2003,7 @@ function startPublicProductsServer() {
   const port = Number(process.env.PORT) || 3000;
   const hits = new Map(); // ip -> {count, resetAt} 簡易レート制限（120回/分）
   const webOrderStartHits=new Map();
+  const shopMemberCache=new Map(); // userId -> {at, body} 両店参加判定の60秒キャッシュ
   const server = http.createServer(async (req, res) => {
     const headers = {
       "Access-Control-Allow-Origin": "*",
@@ -2047,6 +2053,23 @@ function startPublicProductsServer() {
       if (hits.size > 10000) { for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k); }
       cleanupWebOrderSessions(now);
 
+      if(pathname==="/api/shop-member"){
+        // 卵の卵代行の両店参加判定用。本店・2号店の参加可否だけを返す（既存レート制限内）。
+        const noStore={"Cache-Control":"no-store"};
+        if(req.method!=="GET"&&req.method!=="HEAD"){send(405,{error:"method not allowed"},noStore);return;}
+        const userId=String(url.searchParams.get("user_id")||"");
+        if(!isValidShopMemberUserId(userId)){send(400,{error:"invalid user_id"},noStore);return;}
+        const cached=shopMemberCache.get(userId);
+        if(cached&&now-cached.at<60000){send(200,cached.body,noStore);return;}
+        const [mainMember,secondMember]=await Promise.all([
+          fetchGuildMemberOrNull(MAIN_GUILD_ID,userId),
+          fetchGuildMemberOrNull(SECOND_GUILD_ID_EARLY,userId),
+        ]);
+        const body=shopMemberStatus(!!mainMember,!!secondMember);
+        shopMemberCache.set(userId,{at:now,body});
+        if(shopMemberCache.size>10000){for(const [k,v] of shopMemberCache) if(now-v.at>=60000) shopMemberCache.delete(k);}
+        send(200,body,noStore); return;
+      }
       if(pathname==="/api/web-order/start"){
         const cors={"Access-Control-Allow-Origin":origin===WEB_ORDER_SITE_ORIGIN?origin:"null","Vary":"Origin","Cache-Control":"no-store"};
         if(req.method!=="POST"){send(405,{error:"method not allowed"},cors);return;}
@@ -2264,6 +2287,13 @@ if (process.argv.includes("--self-test")) {
     {roles:[]}];
   const devAccessTestCandidates=devAccessCandidateUserIds(devAccessTestMembers,new Set(["111","222","333","444"]),new Set(["111","222","333","555"]));
   if(devAccessTestCandidates.join(",")!=="111") throw new Error("dev利用ロール起動時走査の候補抽出が不正: "+devAccessTestCandidates.join(","));
+  // 両店参加判定APIの入力検証と返却形。
+  if(!isValidShopMemberUserId("1539610672558510241")||!isValidShopMemberUserId("123456789012345")||!isValidShopMemberUserId("12345678901234567890")) throw new Error("shop-member user_id検証（正常系）が不正");
+  if(isValidShopMemberUserId("")||isValidShopMemberUserId("12345678901234")||isValidShopMemberUserId("123456789012345678901")||isValidShopMemberUserId("153961067255851024a")||isValidShopMemberUserId(null)||isValidShopMemberUserId(undefined)) throw new Error("shop-member user_id検証（異常系）が不正");
+  if(JSON.stringify(shopMemberStatus(true,true))!==JSON.stringify({inMain:true,inSecond:true,both:true})) throw new Error("shop-member 両店参加の返却形が不正");
+  if(JSON.stringify(shopMemberStatus(true,false))!==JSON.stringify({inMain:true,inSecond:false,both:false})) throw new Error("shop-member 本店のみの返却形が不正");
+  if(JSON.stringify(shopMemberStatus(false,true))!==JSON.stringify({inMain:false,inSecond:true,both:false})) throw new Error("shop-member 2号店のみの返却形が不正");
+  if(JSON.stringify(shopMemberStatus(false,false))!==JSON.stringify({inMain:false,inSecond:false,both:false})) throw new Error("shop-member 両店未参加の返却形が不正");
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(buttons.filter(b=>b.custom_id==="vending-permex-list"&&b.label==="永久更新対象外一覧").length!==1) throw new Error("運営パネルに永久更新対象外一覧ボタンが1つない");
