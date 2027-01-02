@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-smm-description-decorated-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-panel-achievement-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -1096,7 +1096,7 @@ function panelCommandComponents(order,isSupportTicket){
   if(order) actionButtons.push(...smmPanelButtons(order));
   const groups=[
     {label:"-# 対応",buttons:actionButtons},
-    {label:"-# 返信・定型文",buttons:[replyButton,...ticketTemplateButtons()]},
+    {label:"-# 返信・定型文",buttons:[replyButton,...ticketTemplateButtons(),panelAchievementButton()]},
     {label:"-# 案内",buttons:[paypayLinkButton(),panelSupportButton()]},
     {label:"-# ガイド",buttons:guidePanelComponents()[0].components},
   ];
@@ -1130,6 +1130,14 @@ const TICKET_TEMPLATES=[
 ];
 function ticketTemplateButtons(){
   return TICKET_TEMPLATES.map(t=>({type:2,style:2,label:t.label,custom_id:"ticket-template:"+t.kind}));
+}
+// /panel 専用の実績催促ボタン。チケット開設時パネルには出さず、/panel の定型文の行に足す（2027-01-02）。
+function panelAchievementButton(){return {type:2,style:2,label:"定型文・実績",custom_id:"panel-achievement-request"};}
+function panelAchievementRequestText(guildId){
+  const achievementChannelId=ACHIEVEMENT_WRITE_CHANNEL_IDS[String(guildId||"")]||"";
+  return "実績のご記入をお願いいたします。\n\n"
+    +"実績の記入は必須です。実績チャンネル"+(achievementChannelId?"（<#"+achievementChannelId+">）":"")+"へ、購入した商品名と感想を必ず書いてください。\n\n"
+    +"実績を書いていただけない場合、サポートを終了させていただくことがあり、BANの対象となりますので、あらかじめご了承ください。";
 }
 function ticketTemplateRow(){return {type:1,components:[...ticketTemplateButtons(),paypayLinkButton()]};}
 // チケットを開いた直後のパネル。1行目（閉じる／入金確認など＋返信）の次に定型文＋リンク、その下に導入ガイド。
@@ -2375,12 +2383,12 @@ if (process.argv.includes("--self-test")) {
   const panelCmdButtons=panelOrderRows.filter(r=>r.type===1).flatMap(row=>row.components);
   if(panelOrderRows.filter(r=>r.type===1).length!==4||panelOrderRows.some(r=>r.type===1&&r.components.length>5)) throw new Error("/panel注文パネルの段・ボタン数が不正");
   if(panelOrderRows.filter(r=>r.text).map(r=>r.text).join(",")!=="-# 対応,-# 返信・定型文,-# 案内,-# ガイド"||panelOrderRows.filter(r=>r.separator).length!==3) throw new Error("/panel注文パネルの種類分け（小見出し・区切り線）が不正");
-  if(panelOrderRows.filter(r=>r.type===1).map(r=>r.components.map(b=>b.label).join("/")).join("|")!=="入金確認（運営のみ）/チケット削除（運営のみ）|返信（運営のみ）/定型文・受け渡し/定型文・夜対応の断り|リンク（運営のみ）/サポート|新導入/SideStore修正版ガイド/Feather導入ガイド") throw new Error("/panel注文パネルの段ごとのボタンが不正");
-  if(panelCmdButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケット削除（運営のみ）,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel注文パネルのボタンが不正");
-  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,ticket-delete-ask,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
+  if(panelOrderRows.filter(r=>r.type===1).map(r=>r.components.map(b=>b.label).join("/")).join("|")!=="入金確認（運営のみ）/チケット削除（運営のみ）|返信（運営のみ）/定型文・受け渡し/定型文・夜対応の断り/定型文・実績|リンク（運営のみ）/サポート|新導入/SideStore修正版ガイド/Feather導入ガイド") throw new Error("/panel注文パネルの段ごとのボタンが不正");
+  if(panelCmdButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケット削除（運営のみ）,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,定型文・実績,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel注文パネルのボタンが不正");
+  if(panelCmdButtons.map(b=>b.custom_id).join(",")!=="vending-confirm:99:850,ticket-delete-ask,ticket-reply,ticket-template:delivery,ticket-template:night,panel-achievement-request,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel注文パネルのcustom_idが不正");
   const panelSupportButtons=panelCommandComponents().filter(r=>r.type===1).flatMap(row=>row.components);
-  if(panelSupportButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケットを閉じる,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel問い合わせパネルのボタンが不正");
-  if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="panel-command-payment-confirm,support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
+  if(panelSupportButtons.map(b=>b.label).join(",")!=="入金確認（運営のみ）,チケットを閉じる,返信（運営のみ）,定型文・受け渡し,定型文・夜対応の断り,定型文・実績,リンク（運営のみ）,サポート,新導入,SideStore修正版ガイド,Feather導入ガイド") throw new Error("/panel問い合わせパネルのボタンが不正");
+  if(panelSupportButtons.map(b=>b.custom_id).join(",")!=="panel-command-payment-confirm,support-ticket-close,ticket-reply,ticket-template:delivery,ticket-template:night,panel-achievement-request,panel-paypay-link-post,panel-support-expired,guide-file:05_Zeus.html,guide-file:06_SideStoreFix.html,guide-file:07_Feather.html") throw new Error("/panel問い合わせパネルのcustom_idが不正");
   if(panelSupportButtons.filter(b=>b.custom_id==="panel-command-payment-confirm").length!==1||panelCommandPaymentConfirmButton().style!==3) throw new Error("/panel問い合わせパネルの入金確認ボタンが不正");
   if(panelCmdButtons.some(b=>["panel-payment-confirm","panel-command-payment-confirm"].includes(b.custom_id))) throw new Error("/panel注文パネルに入金確認ボタンが重複している");
   if(panelCmdButtons.some(b=>b.label==="キャンセル"||b.label==="追加注文"||b.custom_id.startsWith("vending-cancel:")||b.custom_id==="vending-open")) throw new Error("/panel注文パネルにキャンセル・追加注文が残っている");
@@ -2392,6 +2400,9 @@ if (process.argv.includes("--self-test")) {
   if(panelSupportButton().label!=="サポート"||panelSupportButton().custom_id!=="panel-support-expired") throw new Error("/panelサポートボタンが不正");
   if(!panelSupportExpiredText().includes("月が変わりましたので")||!panelSupportExpiredText().includes("サポート期間は終了")||!panelSupportExpiredText().includes("新しいサポートをご購入ください")||!panelSupportExpiredText().includes("導入サポート：500円")||!panelSupportExpiredText().includes("完全サポート：300円")||panelSupportExpiredText().includes("だよ")) throw new Error("/panelサポート文が不正");
   if(ticketPanelComponents([ticketReplyButton()]).flatMap(r=>r.components).some(b=>b.custom_id==="panel-support-expired")) throw new Error("チケット開設時パネルにサポートボタンが混ざっている");
+  if(panelAchievementButton().label!=="定型文・実績"||panelAchievementButton().custom_id!=="panel-achievement-request") throw new Error("/panel実績ボタンが不正");
+  if(!panelAchievementRequestText("1543966492549320707").includes("実績のご記入をお願いいたします")||!panelAchievementRequestText("1543966492549320707").includes("<#1581256624901853256>")||!panelAchievementRequestText("1582929983246967015").includes("<#1582970839094272131>")||!panelAchievementRequestText("1543966492549320707").includes("サポートを終了させていただくことがあり、BANの対象となります")||panelAchievementRequestText("1543966492549320707").includes("だよ")) throw new Error("/panel実績催促文が不正");
+  if(ticketPanelComponents([ticketReplyButton()]).flatMap(r=>r.components).some(b=>b.custom_id==="panel-achievement-request")) throw new Error("チケット開設時パネルに実績ボタンが混ざっている");
   const panelPaidButtons=panelCommandComponents({id:99,pendingAmount:0,price:850,paidAmount:850,status:"paid",everPaid:true,permanentIds:["x"]},true).filter(r=>r.type===1).flatMap(row=>row.components);
   if(!panelPaidButtons.some(b=>b.custom_id==="support-ticket-close")||!panelPaidButtons.some(b=>b.custom_id==="vending-role-retry:99")) throw new Error("/panel入金済みパネルの追加ボタンが不正");
   if(guideButtons.some(b=>["panel-paypay-link-post","ticket-reply"].includes(b.custom_id))) throw new Error("チケット内ガイド行にリンク・返信が混ざっている");
@@ -4601,8 +4612,9 @@ async function handleTicketReply(d){
 }
 async function handleTicketTemplate(d){
   const isPanelSupport=String(d.data.custom_id||"")==="panel-support-expired";
-  const kind=isPanelSupport?"support-expired":(String(d.data.custom_id||"").split(":")[1]||"");
-  const template=isPanelSupport?{kind,label:"サポート"}:TICKET_TEMPLATES.find(t=>t.kind===kind);
+  const isPanelAchievement=String(d.data.custom_id||"")==="panel-achievement-request";
+  const kind=isPanelSupport?"support-expired":isPanelAchievement?"achievement-request":(String(d.data.custom_id||"").split(":")[1]||"");
+  const template=isPanelSupport?{kind,label:"サポート"}:isPanelAchievement?{kind,label:"定型文・実績"}:TICKET_TEMPLATES.find(t=>t.kind===kind);
   if(!template){ await replyInteraction(d,{content:"その定型文はないよ。"}); return; }
   if(!isAdmin(d)){ await replyInteraction(d,{content:"このボタンは、運営が定型文を送るためのものです。ご質問はこのチケットに書いてください。運営が確認して対応いたします。"}); return; }
   if(!isShopGuild(d.guild_id)){ await replyInteraction(d,{content:"本店・2号店のチケット内で押してください。"}); return; }
@@ -4614,7 +4626,7 @@ async function handleTicketTemplate(d){
   ticketTemplateCooldown.set(cooldownKey,now);
   await deferInteraction(d);
   try{
-    const text=isPanelSupport?panelSupportExpiredText():ticketTemplateText(kind,order,null,d.guild_id);
+    const text=isPanelSupport?panelSupportExpiredText():isPanelAchievement?panelAchievementRequestText(d.guild_id):ticketTemplateText(kind,order,null,d.guild_id);
     if(!text) throw new Error("定型文を作れなかった");
     await api("POST","/channels/"+d.channel_id+"/messages",ticketPanelBody("<@"+customerId+"> "+text,[],{users:[String(customerId)],parse:[]}));
     await editDeferred(d,"定型文を送ったよ。"+(kind==="delivery"?"案内文だけの送信で、お渡しの処理自体はしていないよ。":""));
@@ -10526,7 +10538,7 @@ function connect() {
         try { await withDeferredInteraction(d,()=>handleSupportTicketOpen(d)); } catch (e) { console.error("チケット作成に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "ticket-reply") {
         try { await handleTicketReply(d); } catch (e) { console.error("チケット返信に失敗:", e.message); }
-      } else if (d.type === 3 && d.data && (String(d.data.custom_id || "").startsWith("ticket-template:") || d.data.custom_id === "panel-support-expired")) {
+      } else if (d.type === 3 && d.data && (String(d.data.custom_id || "").startsWith("ticket-template:") || d.data.custom_id === "panel-support-expired" || d.data.custom_id === "panel-achievement-request")) {
         try { await handleTicketTemplate(d); } catch (e) { console.error("チケット定型文に失敗:", e.message); }
       } else if (d.type === 3 && d.data && d.data.custom_id === "support-ticket-close") {
         try { await handleSupportTicketCloseAsk(d); } catch (e) { console.error("チケット閉じる確認に失敗:", e.message); }
