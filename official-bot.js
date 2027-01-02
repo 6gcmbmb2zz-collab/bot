@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-giveaway-admin-panel-v2-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-giveaway-admin-panel-v2-v2"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -6637,15 +6637,13 @@ async function refreshGiveawayMessage(messageId) {
   if (Array.isArray(g.channels) && g.channels.length) {
     for (const c of g.channels) {
       if (!c.messageId) continue;
-      await api("PATCH", "/channels/" + c.channelId + "/messages/" + c.messageId,
-        giveawayBody(g, c.messageId))
+      await patchPanelMessage(c.channelId, c.messageId, giveawayBody(g, c.messageId))
         .catch((e) => { if(!String(e.message).includes("Unknown Message")) console.error("抽選メッセージ更新に失敗:", e.message); });
     }
     return;
   }
   if(!isShopGuild(g.guildId)) return;
-  await api("PATCH", "/channels/" + g.channelId + "/messages/" + messageId,
-    giveawayBody(g, messageId));
+  await patchPanelMessage(g.channelId, messageId, giveawayBody(g, messageId));
 }
 async function finishGiveaway(messageId) {
   const found = findGiveaway(messageId);
