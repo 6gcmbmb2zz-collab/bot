@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-egg-support-status-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-shop-member-negative-cache-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -274,6 +274,8 @@ function isValidShopMemberUserId(userId){ return /^\d{15,20}$/.test(String(userI
 function shopMemberStatus(inMain, inSecond){
   return { inMain: !!inMain, inSecond: !!inSecond, both: !!inMain && !!inSecond };
 }
+// 両店参加済み（both=true）は60秒キャッシュ、未参加（both=false）は参加直後にすぐ反映できるよう10秒だけキャッシュする。
+function shopMemberCacheTtlMs(body){ return body && body.both ? 60000 : 10000; }
 // devメンバー一覧から、両店参加済み・ロールなし・botでない人のユーザーIDを拾う（起動時走査用）。
 function devAccessCandidateUserIds(devMembers, mainUserIds, secondUserIds){
   const out = [];
@@ -2009,7 +2011,7 @@ function startPublicProductsServer() {
   const port = Number(process.env.PORT) || 3000;
   const hits = new Map(); // ip -> {count, resetAt} 簡易レート制限（120回/分）
   const webOrderStartHits=new Map();
-  const shopMemberCache=new Map(); // userId -> {at, body} 両店参加判定の60秒キャッシュ
+  const shopMemberCache=new Map(); // userId -> {at, body} 両店参加判定キャッシュ（both=trueは60秒、both=falseは10秒）
   const server = http.createServer(async (req, res) => {
     const headers = {
       "Access-Control-Allow-Origin": "*",
@@ -2066,14 +2068,14 @@ function startPublicProductsServer() {
         const userId=String(url.searchParams.get("user_id")||"");
         if(!isValidShopMemberUserId(userId)){send(400,{error:"invalid user_id"},noStore);return;}
         const cached=shopMemberCache.get(userId);
-        if(cached&&now-cached.at<60000){send(200,cached.body,noStore);return;}
+        if(cached&&now-cached.at<shopMemberCacheTtlMs(cached.body)){send(200,cached.body,noStore);return;}
         const [mainMember,secondMember]=await Promise.all([
           fetchGuildMemberOrNull(MAIN_GUILD_ID,userId),
           fetchGuildMemberOrNull(SECOND_GUILD_ID_EARLY,userId),
         ]);
         const body=shopMemberStatus(!!mainMember,!!secondMember);
         shopMemberCache.set(userId,{at:now,body});
-        if(shopMemberCache.size>10000){for(const [k,v] of shopMemberCache) if(now-v.at>=60000) shopMemberCache.delete(k);}
+        if(shopMemberCache.size>10000){for(const [k,v] of shopMemberCache) if(now-v.at>=shopMemberCacheTtlMs(v.body)) shopMemberCache.delete(k);}
         send(200,body,noStore); return;
       }
       if(pathname==="/api/web-order/start"){
@@ -2300,6 +2302,8 @@ if (process.argv.includes("--self-test")) {
   if(JSON.stringify(shopMemberStatus(true,false))!==JSON.stringify({inMain:true,inSecond:false,both:false})) throw new Error("shop-member 本店のみの返却形が不正");
   if(JSON.stringify(shopMemberStatus(false,true))!==JSON.stringify({inMain:false,inSecond:true,both:false})) throw new Error("shop-member 2号店のみの返却形が不正");
   if(JSON.stringify(shopMemberStatus(false,false))!==JSON.stringify({inMain:false,inSecond:false,both:false})) throw new Error("shop-member 両店未参加の返却形が不正");
+  if(shopMemberCacheTtlMs(shopMemberStatus(true,true))!==60000) throw new Error("shop-member 両店参加のキャッシュ期間が不正");
+  if(shopMemberCacheTtlMs(shopMemberStatus(true,false))!==10000||shopMemberCacheTtlMs(shopMemberStatus(false,true))!==10000||shopMemberCacheTtlMs(shopMemberStatus(false,false))!==10000) throw new Error("shop-member 未参加のキャッシュ期間が不正");
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(buttons.filter(b=>b.custom_id==="vending-permex-list"&&b.label==="永久更新対象外一覧").length!==1) throw new Error("運営パネルに永久更新対象外一覧ボタンが1つない");
