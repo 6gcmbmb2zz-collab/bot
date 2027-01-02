@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-confirming-no-expire-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-dev-access-both-shops-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -14,7 +14,8 @@ const { createHealthLog, sanitizeHealthText } = require("./health-log");
 const healthLog = createHealthLog({ dataDir: process.env.DATA_DIR || __dirname, selfTest: process.argv.includes("--self-test") });
 if (!process.argv.includes("--self-test")) healthLog.install();
 // 起動時処理・未入金24時間キャンセルの件数をhealthで読み取れる形で残す（件数と時刻だけ）。
-const maintenanceStats={startupExpireOrders:null,lastExpireOrders:null,totalExpireOrders:0};
+const maintenanceStats={startupExpireOrders:null,lastExpireOrders:null,totalExpireOrders:0,
+  devAccessRole:{startupScan:null,totalGranted:0,joinGranted:0,startupGranted:0,lastGrantedAt:null}};
 function recordExpireOrdersRun(count,cancelled,reverted){
   const run={at:new Date().toISOString(),count,cancelled,reverted};
   if(!maintenanceStats.startupExpireOrders) maintenanceStats.startupExpireOrders=run;
@@ -260,6 +261,33 @@ function ticketOverwrites(guildId,userId,botId,notifyUserId){
 // Server Stats（メンバー数等をチャンネル名で表示）。本店・2号店のみ。
 // dev鯖分はdev-botへ移管したため公式botでは更新しない（既存チャンネルは消さない）。
 const DEV_GUILD_ID = "1586260844306628692";
+// dev鯖の利用条件: 本店・2号店の両方に参加していれば「ゲーム代行利用可」ロールを自動付与する。
+// 既にロールを持っている人はそのまま使える。退室してもロールは剥奪しない。
+const DEV_ACCESS_ROLE_ID = "1586883150884118639";
+const DEV_ACCESS_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY, DEV_GUILD_ID];
+function devAccessShouldGrant(state){
+  const s = state || {};
+  return !s.isBot && !!s.inMain && !!s.inSecond && !!s.inDev && !s.hasRole;
+}
+// devメンバー一覧から、両店参加済み・ロールなし・botでない人のユーザーIDを拾う（起動時走査用）。
+function devAccessCandidateUserIds(devMembers, mainUserIds, secondUserIds){
+  const out = [];
+  for (const m of devMembers || []) {
+    const user = m && m.user;
+    if (!user || !user.id) continue;
+    const userId = String(user.id);
+    if (devAccessShouldGrant({ isBot: !!user.bot, inMain: mainUserIds.has(userId),
+      inSecond: secondUserIds.has(userId), inDev: true,
+      hasRole: Array.isArray(m.roles) && m.roles.map(String).includes(DEV_ACCESS_ROLE_ID) })) out.push(userId);
+  }
+  return out;
+}
+function recordDevAccessGrant(source){
+  const st = maintenanceStats.devAccessRole;
+  st.totalGranted++;
+  if (source === "startup") st.startupGranted++; else st.joinGranted++;
+  st.lastGrantedAt = new Date().toISOString();
+}
 const SERVER_STATS_GUILD_IDS = [MAIN_GUILD_ID, SECOND_GUILD_ID_EARLY];
 const SERVER_STATS_CATEGORY_NAME = "📊 Server Stats 📊";
 const SERVER_STATS_DEFS = [
@@ -2219,6 +2247,23 @@ if (process.argv.includes("--self-test")) {
   if (!hp.ok || typeof hp.restartCount !== "number" || !Array.isArray(hp.recentErrors)) throw new Error("health payloadが不正");
   const maintRun=recordExpireOrdersRun(2,1,1);
   if(maintenanceStats.startupExpireOrders!==maintRun||maintenanceStats.lastExpireOrders!==maintRun||maintenanceStats.totalExpireOrders!==2||maintRun.count!==2) throw new Error("maintenance件数記録が不正");
+  // dev鯖利用条件（本店・2号店両方参加で自動付与）の判定。
+  if(DEV_ACCESS_ROLE_ID!=="1586883150884118639"||DEV_ACCESS_GUILD_IDS.join(",")!==[MAIN_GUILD_ID,SECOND_GUILD_ID_EARLY,DEV_GUILD_ID].join(",")) throw new Error("dev利用ロールの対象IDが不正");
+  if(!devAccessShouldGrant({isBot:false,inMain:true,inSecond:true,inDev:true,hasRole:false})) throw new Error("dev利用ロール付与判定（両店参加）が不正");
+  if(devAccessShouldGrant({isBot:true,inMain:true,inSecond:true,inDev:true,hasRole:false})) throw new Error("dev利用ロール付与判定（bot除外）が不正");
+  if(devAccessShouldGrant({isBot:false,inMain:true,inSecond:false,inDev:true,hasRole:false})) throw new Error("dev利用ロール付与判定（2号店未参加）が不正");
+  if(devAccessShouldGrant({isBot:false,inMain:false,inSecond:true,inDev:true,hasRole:false})) throw new Error("dev利用ロール付与判定（本店未参加）が不正");
+  if(devAccessShouldGrant({isBot:false,inMain:true,inSecond:true,inDev:false,hasRole:false})) throw new Error("dev利用ロール付与判定（dev未参加）が不正");
+  if(devAccessShouldGrant({isBot:false,inMain:true,inSecond:true,inDev:true,hasRole:true})) throw new Error("dev利用ロール付与判定（既存ロール保持）が不正");
+  const devAccessTestMembers=[
+    {user:{id:"111"},roles:[]},
+    {user:{id:"222",bot:true},roles:[]},
+    {user:{id:"333"},roles:[DEV_ACCESS_ROLE_ID]},
+    {user:{id:"444"},roles:[]},
+    {user:{id:"555"},roles:[]},
+    {roles:[]}];
+  const devAccessTestCandidates=devAccessCandidateUserIds(devAccessTestMembers,new Set(["111","222","333","444"]),new Set(["111","222","333","555"]));
+  if(devAccessTestCandidates.join(",")!=="111") throw new Error("dev利用ロール起動時走査の候補抽出が不正: "+devAccessTestCandidates.join(","));
   if(buttons.some(b=>b.label==="自販機パネル更新")) throw new Error("運営パネルに自販機パネル更新ボタンが残っている");
   if(!buttons.some(b=>b.custom_id==="admin-announcement"&&b.label==="お知らせ")) throw new Error("運営パネルにお知らせボタンがない");
   if(buttons.filter(b=>b.custom_id==="vending-permex-list"&&b.label==="永久更新対象外一覧").length!==1) throw new Error("運営パネルに永久更新対象外一覧ボタンが1つない");
@@ -4996,6 +5041,64 @@ async function fetchAllGuildMembers(guildId){
     if(!after) break;
   }
   return out;
+}
+// ---- dev鯖利用ロール（本店・2号店両方参加で自動付与） ----
+// 付与だけを行い、剥奪はしない。失敗は呼び出し側でログのみにし、入室ログ等を壊さない。
+async function fetchGuildMemberOrNull(guildId, userId){
+  try { return await api("GET", "/guilds/" + guildId + "/members/" + userId); }
+  catch (e) { if (/-> 404\b/.test(String(e && e.message || ""))) return null; throw e; }
+}
+const devAccessGrantInFlight = new Set(); // 同じ人への同時付与を防ぐ
+async function grantDevAccessRoleIfEligible(userId){
+  const uid = String(userId || "");
+  if (!uid || devAccessGrantInFlight.has(uid)) return false;
+  devAccessGrantInFlight.add(uid);
+  try {
+    const devMember = await fetchGuildMemberOrNull(DEV_GUILD_ID, uid);
+    if (!devMember || !devMember.user || devMember.user.bot) return false;
+    if (Array.isArray(devMember.roles) && devMember.roles.map(String).includes(DEV_ACCESS_ROLE_ID)) return false;
+    const [mainMember, secondMember] = await Promise.all([
+      fetchGuildMemberOrNull(MAIN_GUILD_ID, uid),
+      fetchGuildMemberOrNull(SECOND_GUILD_ID_EARLY, uid),
+    ]);
+    if (!devAccessShouldGrant({ isBot: !!devMember.user.bot, inMain: !!mainMember,
+      inSecond: !!secondMember, inDev: true, hasRole: false })) return false;
+    await api("PUT", "/guilds/" + DEV_GUILD_ID + "/members/" + uid + "/roles/" + DEV_ACCESS_ROLE_ID);
+    recordDevAccessGrant("join");
+    console.log("dev利用ロール付与（入室時）: user=" + uid);
+    return true;
+  } finally { devAccessGrantInFlight.delete(uid); }
+}
+let devAccessStartupScanRunning = false;
+let devAccessStartupScanScheduled = false; // 再接続のREADYで走査を繰り返さない
+async function scanDevAccessRoleOnStartup(){
+  if (devAccessStartupScanRunning) return null;
+  devAccessStartupScanRunning = true;
+  try {
+    const [devMembers, mainMembers, secondMembers] = await Promise.all([
+      fetchAllGuildMembers(DEV_GUILD_ID),
+      fetchAllGuildMembers(MAIN_GUILD_ID),
+      fetchAllGuildMembers(SECOND_GUILD_ID_EARLY),
+    ]);
+    const userIdSet = (members) => new Set((members || []).map(m => m && m.user && String(m.user.id)).filter(Boolean));
+    const candidates = devAccessCandidateUserIds(devMembers, userIdSet(mainMembers), userIdSet(secondMembers));
+    const alreadyHadRole = (devMembers || []).filter(m => m && m.user && !m.user.bot
+      && Array.isArray(m.roles) && m.roles.map(String).includes(DEV_ACCESS_ROLE_ID)).length;
+    let granted = 0, failed = 0;
+    for (const uid of candidates) {
+      try {
+        await api("PUT", "/guilds/" + DEV_GUILD_ID + "/members/" + uid + "/roles/" + DEV_ACCESS_ROLE_ID);
+        granted++; recordDevAccessGrant("startup");
+      } catch (e) { failed++; console.error("dev利用ロール付与失敗（起動時走査） user=" + uid + ": " + e.message); }
+      await sleep(100); // 一括付与でレート制限に当たらないよう少し間隔を空ける
+    }
+    const run = { at: new Date().toISOString(), devMembers: devMembers.length,
+      mainMembers: mainMembers.length, secondMembers: secondMembers.length,
+      alreadyHadRole, eligible: candidates.length, granted, failed };
+    maintenanceStats.devAccessRole.startupScan = run;
+    console.log("dev利用ロール起動時走査: " + JSON.stringify(run));
+    return run;
+  } finally { devAccessStartupScanRunning = false; }
 }
 const guildMembersCache=new Map(); // guildId -> {at,members}（bot/user数の再取得を減らす）
 async function fetchGuildMembersCached(guildId){
@@ -10106,6 +10209,13 @@ function connect() {
       reconnectDelay = 1000;
       for (const g of d.guilds || []) refreshTicketChannelParents(g.id);
       console.log("ログインOK: " + d.user.username + "（/ping で試してね）");
+      // dev鯖利用ロール: 既存devメンバーで両店参加済み・ロールなしの人に付与する（初回READYだけ、少し遅らせて）。
+      if (!devAccessStartupScanScheduled) {
+        devAccessStartupScanScheduled = true;
+        setTimeout(() => {
+          scanDevAccessRoleOnStartup().catch(e => console.error("dev利用ロール起動時走査に失敗: " + e.message));
+        }, 15000).unref?.();
+      }
     } else if (op === 0 && t === "GUILD_CREATE") {
       // 起動後に招待された鯖（2号店など）でも再起動なしでコマンドを使えるようにする。
       // 起動時登録済みの鯖は集合に入っているので、READY直後の既存鯖分は触らない。
@@ -10142,6 +10252,12 @@ function connect() {
       } else {
         try { await withBackgroundLock(null, () => handleMemberJoinLog(d)); }
         catch (e) { console.error("入室ログ・招待記録に失敗 guild=" + d.guild_id + ": " + e.message); }
+        // dev鯖利用ロール: 本店・2号店・dev鯖のどれに入っても、全部参加済みなら付与する。
+        // 入室ログを壊さないよう後段で非同期に回し、失敗はログのみ。
+        if (d.user && !d.user.bot && DEV_ACCESS_GUILD_IDS.includes(String(d.guild_id || ""))) {
+          grantDevAccessRoleIfEligible(d.user.id)
+            .catch(e => console.error("dev利用ロール付与判定に失敗 guild=" + d.guild_id + ": " + e.message));
+        }
       }
     } else if (op === 0 && t === "GUILD_MEMBER_REMOVE") {
       guildMembersCache.delete(String(d.guild_id||""));
