@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-shop-member-api-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-egg-support-status-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -383,7 +383,7 @@ const SUPPORT_STATUS_TARGETS = [
   { guildId: "1582929983246967015", storeName: "2号店", channelId: "1582970814406463488" },
 ];
 // dev鯖の対応状況はdev-bot名義で出すため、制御チャンネル経由で中継する
-const DEV_SUPPORT_STATUS = { controlChannelId: "1586354538422603818", devBotId: "1586261543820070985", channelId: "1587749645449306253" };
+const DEV_SUPPORT_STATUS = { controlChannelId: "1586354538422603818", devBotId: "1586261543820070985", channelId: "1587749645449306253", eggChannelId: "1586016037382656051" };
 const SUPPORT_STATUS_MESSAGES = {
   available: "# 🟢 対応できます\n\n> 現在、対応できます。\n> お気軽にお問い合わせください。",
   unavailable: "# 🔴 対応できません\n\n> 現在、対応できません。\n> ご購入は自販機と公式サイトをご利用ください。\n> 対応できるようになりましたら、こちらでお知らせします。",
@@ -417,6 +417,12 @@ function isSupportStatusMessage(m) {
   const text = supportStatusMessageText(m);
   if (!text || text.length > 500) return false;
   return SUPPORT_STATUS_HEADINGS.some(h => text === h || text.startsWith(h + "\n"));
+}
+async function relayEggSupportStatus(content) {
+  await api("POST", "/channels/" + DEV_SUPPORT_STATUS.controlChannelId + "/messages", {
+    content: "<@" + DEV_SUPPORT_STATUS.devBotId + "> DEV_CONTROL_V1 " + JSON.stringify({ action: "egg-support-status-panel", channelId: DEV_SUPPORT_STATUS.eggChannelId, content }),
+    allowed_mentions: { users: [DEV_SUPPORT_STATUS.devBotId], parse: [] },
+  });
 }
 function currentSupportStatus() {
   const st = (typeof vending !== "undefined" && vending.config && vending.config.supportStatus) || null;
@@ -3755,6 +3761,10 @@ async function handleAdminSupportStatus(d, key) {
     });
     lines.push("✅ dev鯖の対応状況チャンネルへ投稿したよ。");
   } catch (e) { lines.push("❌ dev鯖への投稿に失敗したよ: " + String(e.message || e).slice(0, 300)); }
+  try {
+    await relayEggSupportStatus(content);
+    lines.push("✅ 卵の対応状況パネルへ反映したよ。");
+  } catch (e) { lines.push("❌ 卵への反映に失敗したよ: " + String(e.message || e).slice(0, 300)); }
   lines.push(panelOk ? "✅ 自販機パネルにも反映したよ。" : "⚠️ 自販機パネルの更新に失敗したよ。");
   await editDeferred(d, lines.join("\n"));
 }
@@ -4186,6 +4196,9 @@ async function ensureProductDescPanels(force){
 // 内容・装飾そのままで同じ投稿のまま枠入りパネルへ編集する。
 // 人の投稿や対応状況以外の投稿は触らない。既にパネルなら何もしない。
 async function ensureSupportStatusPanels() {
+  // 卵のパネル1件も現在値へそろえる（無ければdev-botが作り、あれば編集）。
+  try { await relayEggSupportStatus(currentSupportStatus().message); }
+  catch (e) { console.error("卵対応状況パネル同期失敗:", e.message); }
   await Promise.all(SUPPORT_STATUS_TARGETS.map((target) => withPanelWork("support-status-panel:" + target.guildId, async () => {
     try {
       const msgs = await api("GET", "/channels/" + target.channelId + "/messages?limit=100");
