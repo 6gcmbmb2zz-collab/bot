@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-giveaway-admin-panel-v2-v2"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-giveaway-admin-panel-v2-v3"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -6549,7 +6549,10 @@ function loadGiveaways() {
       // 既存の抽選投稿にも取消ボタンを付ける。投稿削除済みでも失敗を無視し、取消は /giveaway-cancel でできる。
       setTimeout(()=>refreshGiveawayMessage(messageId).catch(e=>console.error("抽選投稿の更新に失敗:",e.message)),20000);
     }
-    else if (g.coupon && g.winnerIds && g.winnerIds.length) {
+    else {
+      // 終了・取消済みの旧形式（embed）抽選も、枠入りへ1回だけ変換する。
+      setTimeout(()=>refreshGiveawayMessage(messageId,{onlyIfLegacy:true}).catch(e=>console.error("抽選投稿の更新に失敗:",e.message)),20000);
+      if (g.coupon && g.winnerIds && g.winnerIds.length) {
       // 旧データ（DM送信済みフラグなし）でコード発行済みの分は、再起動で再DMしないよう送信済み扱いにする。
       // 実際に届いたか分からない分は、クーポンパネルの「当選クーポン確認」で運営が確認できる。
       if (!Array.isArray(g.couponDmSent) && Array.isArray(g.couponCodes) && g.couponCodes.length >= g.winnerIds.length) {
@@ -6558,6 +6561,7 @@ function loadGiveaways() {
       const sent = Array.isArray(g.couponDmSent) ? g.couponDmSent : [];
       if (g.winnerIds.some((_, i) => !sent[i]))
         setTimeout(()=>deliverLotteryCoupons(g).catch(e=>console.error("抽選クーポン再送失敗:",e.message)),30000);
+      }
     }
   }
 }
@@ -6630,20 +6634,28 @@ function pickWinners(entries, count, exclude) {
   }
   return pool.slice(0, Math.min(count, pool.length));
 }
-async function refreshGiveawayMessage(messageId) {
+async function refreshGiveawayMessage(messageId, opts) {
   const found = findGiveaway(messageId);
   if (!found) return;
   const g = found.g;
+  const onlyIfLegacy = !!(opts && opts.onlyIfLegacy);
+  const patchOne = async (channelId, mid) => {
+    if (onlyIfLegacy) {
+      const cur = await api("GET", "/channels/" + channelId + "/messages/" + mid);
+      if ((Number(cur.flags) || 0) & COMPONENTS_V2_FLAG) return; // 既に枠入りなら触らない
+    }
+    await patchPanelMessage(channelId, mid, giveawayBody(g, mid));
+  };
   if (Array.isArray(g.channels) && g.channels.length) {
     for (const c of g.channels) {
       if (!c.messageId) continue;
-      await patchPanelMessage(c.channelId, c.messageId, giveawayBody(g, c.messageId))
+      await patchOne(c.channelId, c.messageId)
         .catch((e) => { if(!String(e.message).includes("Unknown Message")) console.error("抽選メッセージ更新に失敗:", e.message); });
     }
     return;
   }
   if(!isShopGuild(g.guildId)) return;
-  await patchPanelMessage(g.channelId, messageId, giveawayBody(g, messageId));
+  await patchOne(g.channelId, messageId);
 }
 async function finishGiveaway(messageId) {
   const found = findGiveaway(messageId);
