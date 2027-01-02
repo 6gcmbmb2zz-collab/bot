@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-shop-member-negative-cache-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-esim-service-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -8156,6 +8156,7 @@ function vendingSortedProducts(items) {
 const VENDING_OPTION_NAMES = {
   "Androidエミュレータ": ["APK（アプリ）"],
   "有料証明書": ["1年保証"],
+  "eSIM 3GB（1か月）": ["eSIM 5GB（1か月）"],
   "PSPエミュレータ": ["PSP ROM（ソフト）"],
   "PSVitaエミュレータ": ["PSVita ROM（ソフト）", "PSVita firmware", "PSVita フォントパッケージ"],
   "3DSエミュレータ": ["3DS ROM（ソフト）", "3DS seed＆key", "3DS firmware"],
@@ -8201,7 +8202,7 @@ function vendingOptionsFor(productIds) {
   }
   return Object.values(vending.products).filter((p) => names.includes(p.name) && !inCart.has(p.id));
 }
-const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita ROM（ソフト）","PSVita firmware","PSVita フォントパッケージ","3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
+const VENDING_OPTION_ONLY_NAMES = new Set(["PSP ROM（ソフト）","PSVita ROM（ソフト）","PSVita firmware","PSVita フォントパッケージ","3DS ROM（ソフト）","3DS seed＆key","3DS firmware","Switch ROM（ソフト）","Switch firmware","Switch prod＆titleキー","導入サポート","完全サポート","APK（アプリ）","サブスク見放題アドオン","1年保証","eSIM 5GB（1か月）","Nintendo Switch Online 個人＋追加パック 12ヶ月","Nintendo Switch Online ファミリー＋追加パック 12ヶ月","Spotify Premium 6ヶ月","Spotify Premium 12ヶ月","フォートナイト V-Bucks 12,500個","フォートナイト V-Bucks 25,000個","フォートナイト V-Bucks 50,000個","フォートナイト V-Bucks 62,500個","フォートナイト V-Bucks 125,000個","Fortnite Crew 6ヶ月","ポケモンGO ポケコイン 5,600個","ポケモンGO ポケコイン 15,500個","ポケモンGO ポケコイン 31,000個","ポケモンGO ポケコイン 46,500個","ポケモンGO ポケコイン 62,000個","ツムツムソスコ","ぷにぷにソスコ","プロスピソスコ","にゃんこソスコ","自販機BOTソスコ"]);
 function vendingOptionShortLabel(baseName, optionName) {
   let s = optionName.replace("（ソフト）","").replace("（アプリ）","").replace("サブスク見放題","");
   if (s.includes("＋追加パック")) return "追加パック";
@@ -8215,7 +8216,7 @@ function vendingOptionShortLabel(baseName, optionName) {
 function vendingPanelOptionLabel(baseName, optionName) {
   if (optionName.endsWith("ソスコ")) return "ソスコ付き";
   if (optionName.includes("追加パック")) return "追加パック付きへ変更（差額）";
-  const m = optionName.match(/(\d+ヶ月|[\d,]+個)$/);
+  const m = optionName.match(/(\d+ヶ月|[\d,]+個|\d+GB)/);
   if (m && baseName !== optionName) return m[1] + "へ変更（差額）";
   return optionName;
 }
@@ -8278,6 +8279,8 @@ const VENDING_DESCRIPTIONS = {
   "Switch firmware": "Switchで必須のfirmwareです。",
   "Switch prod＆titleキー": "",
   "3アプリ制限突破": "3アプリ制限を突破できます。",
+  "eSIM 3GB（1か月）": "日本で使えるeSIMです。3GB・1か月、5GBへ変更もできます。",
+  "eSIM 5GB（1か月）": "eSIMを5GB・1か月へ変更する差額です。",
   "Netflix改造版": "Netflixの改造版です。",
   "ブロスタ改造版": "ブロスタの改造版です。",
   "アプリ複製（1種類）": "同じアプリを2つ以上入れて別アカウントで使えます。",
@@ -8611,6 +8614,7 @@ async function handleVendingSeedRenewal(d) {
     ["エミュレータ","3DS seed＆key",100,1],["エミュレータ","3DS firmware",100,1],
     ["エミュレータ","Switchエミュレータ",300],["エミュレータ","Switch ROM（ソフト）",200,1],["エミュレータ","Switch firmware",200,1],["エミュレータ","Switch prod＆titleキー",200,1],
     ["サービス","アプリ複製（1種類）",100],["サービス","3アプリ制限突破",200,1],["サービス","仕入れ先（1つ）",100,1],["サービス","導入サポート",500,1],
+    ["サービス","eSIM 3GB（1か月）",500,1],["サービス","eSIM 5GB（1か月）",250,1],
     ["サービス","脱獄プロンプト（各）",100,1],["サービス","完全サポート",300,1],["サービス","有料証明書",1500,1],["サービス","1年保証",2500,1],
     ["Discord系","ツムツム貸出",1000,1],["Discord系","ツムツムソスコ",1000,1],
     ["Discord系","ぷにぷに貸出",1000,1],["Discord系","ぷにぷにソスコ",1000,1],
@@ -11004,6 +11008,8 @@ process.on("SIGINT", () => { stopped = true; process.exit(0); });
     const EXTRA_PRODUCTS=[
       ["エミュレータ","Switch prod＆titleキー",200,1],
       ["サービス","3アプリ制限突破",200,1],
+      ["サービス","eSIM 3GB（1か月）",500,1],
+      ["サービス","eSIM 5GB（1か月）",250,1],
       ["サービス","導入サポート",500,1],
       ["サービス","完全サポート",300,1],
       // PSVitaと3DSは別商品。PSVitaはROM・firmware・フォントパッケージ、3DSはROM・firmware・seed＆keyがオプション。
