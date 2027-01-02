@@ -5,7 +5,7 @@
 // 2回目以降: node --experimental-websocket official-bot.js
 // サーバー限定で即反映させたい時: node --experimental-websocket official-bot.js --register-guild=<サーバーID>
 // 止め方: pkill -f official-bot.js
-const BOT_BUILD = "2027-01-02-esim-service-v1"; // healthで再デプロイ反映を確認するための印
+const BOT_BUILD = "2027-01-02-smm-description-decorated-v1"; // healthで再デプロイ反映を確認するための印
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
@@ -2587,7 +2587,7 @@ if (process.argv.includes("--self-test")) {
   if(!replyShot.includes("送っていただいた画面")||replyShot.includes("スクリーンショットを送ってください")) throw new Error("返信文のスクショ済み判定が不正");
   if(supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS)!==true||supportTicketIdleExpired({lastCustomerAt:1000},1000+SUPPORT_TICKET_IDLE_MS-1)!==false) throw new Error("チケット3日判定が不正");
   // 常設パネルはComponents V2 Container形式。ボタンは枠の中、content/embedsなし。
-  // 本文は装飾なしが原則で、案内文と統合した1枚パネル（認証・購入お問い合わせ・実績報告）だけ装飾を残す。
+  // 本文は装飾なしが原則で、案内文と統合した1枚パネル（認証・購入お問い合わせ・実績報告）とSNS拡散商品説明だけ装飾を残す。
   const v2Panels=[["認証",verifyPanelBody(),"verify"],["チケット作成",supportTicketPanelBody(),"support-ticket-open"],["運営",adminPanelBody(),"admin-support-status:available"],["クーポン・抽選",couponPanelBody(),"coupon-lottery-create"],["実績報告",jissekiPanelBody(),"jisseki-open"],["SNS拡散説明",smmDescriptionBody([]),null]];
   for(const [panelName,panelBody,firstId] of v2Panels){
     if(panelBody.flags!==COMPONENTS_V2_FLAG||"content" in panelBody||"embeds" in panelBody) throw new Error(panelName+"パネルがV2形式になっていない");
@@ -2597,7 +2597,7 @@ if (process.argv.includes("--self-test")) {
     if(innerTypes[0]!==10) throw new Error(panelName+"パネルの本文が枠の中にない");
     if(firstId&&panelBodyCustomIds(panelBody)[0]!==firstId) throw new Error(panelName+"パネルのボタンcustom_idが変わっている");
     const panelText=panelBodyText(panelBody);
-    if(!panelText||(!["認証","チケット作成","実績報告"].includes(panelName)&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
+    if(!panelText||(!["認証","チケット作成","実績報告","SNS拡散説明"].includes(panelName)&&(panelText.includes("**")||panelText.includes("-#")||/(^|\n)#/.test(panelText)||/(^|\n)>/.test(panelText)))) throw new Error(panelName+"パネル本文に装飾記号が残っている");
     if(panelText.length>4000) throw new Error(panelName+"パネル本文が4000字を超えている");
   }
   if(!panelBodyText(smmDescriptionBody([])).includes("準備中")||panelBodyText(smmDescriptionBody([])).includes("手数料込み")) throw new Error("SNS拡散説明に手数料込み表記がある");
@@ -7092,12 +7092,13 @@ function smmDescriptionBody(servicesArg){
     ? "1,000件あたり "+Math.min(...services.map(x=>smmUnitPrice1000(x))).toLocaleString()+"円〜（商品ごとに異なります。購入画面でご確認ください）"
     : "準備が整い次第、自販機チャンネルでご案内いたします。";
   return panelContainerBody(
-    SMM_DESCRIPTION_MARKER+"\n\nInstagram・TikTok・Xのフォロワー、いいねなどを増やすサービスです。減少保証あり／なしから選べます。"
-      +(services.length?"":"\n現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
-      +"\n\nご購入の流れ\n1. 自販機カテゴリのSNS拡散・フォロ爆自販機チャンネルで「購入する」を押してください\n2. 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n3. 合計を確認して入金し、「支払い完了」を押してください\n4. マネーライトは＋20%です。入金確認後に発注いたします"
-      +"\n\nご注意\nフォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です。\n減少保証ありの商品は、保証期間内に減った分を補充申請できます。"
-      +"\n\n価格\n"+priceLine
-      +"\n\n登録商品："+services.length+"件"+(cats.length?"（"+cats.join("・")+"）":""),
+    "# 📈 "+SMM_DESCRIPTION_MARKER+" ✨"
+      +"\n\n## ✨ サービス内容\n> **Instagram・TikTok・Xのフォロワー、いいねなどを増やすサービスです。**\n> **減少保証あり／なしから選べます。**"
+      +(services.length?"":"\n> 現在、商品を準備中です。購入ボタンは準備が整い次第使えるようになります。")
+      +"\n\n## 🛒 ご購入の流れ\n> **1.** 自販機カテゴリのSNS拡散・フォロ爆自販機チャンネルで「購入する」を押してください\n> **2.** 減少保証あり／なし → カテゴリ → 商品 → 数量と対象URLを入力してください\n> **3.** 合計を確認して入金し、「支払い完了」を押してください\n> **4.** マネーライトは＋20%です。入金確認後に発注いたします"
+      +"\n\n## ⚠️ ご注意\n> フォロワー等の購入は各SNSの規約に触れる場合があり、アカウントの凍結・制限のリスクは自己責任となります。\n> 対象URLの入力間違いや、購入後のID変更・削除による不達は補償対象外です。\n> 減少保証ありの商品は、保証期間内に減った分を補充申請できます。"
+      +"\n\n## 📱 登録商品\n> **"+services.length+"件**"+(cats.length?"（"+cats.join("・")+"）":"")
+      +"\n\n### 💰 価格\n> **"+priceLine+"**",
     []);
 }
 async function ensureSmmShopChannels(){
